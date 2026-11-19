@@ -1,0 +1,270 @@
+//! 도트 서버 엔진 HTTP/WebSocket API.
+//!
+//! 로컬 데스크톱 WebView와 원격 브라우저가 같은 API와 같은 웹 UI를 사용한다. (DECISIONS D-003, D-009)
+//! 핸들러는 인증 미들웨어가 넣어 준 [`Principal`]과 함께 코어 서비스 함수를 호출하기만 한다.
+
+mod auth;
+mod error;
+mod ui;
+
+use std::sync::Arc;
+
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    middleware,
+    response::IntoResponse,
+    routing::get,
+};
+use dse_core::{
+    BedrockDefaults, CreateBedrockRequest, Engine, EngineInfo, InstanceId, InstanceSummary,
+    Principal, instance::Channel, provision::bedrock::BedrockRelease, task::TaskInfo,
+};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::net::TcpListener;
+
+pub use auth::generate_token;
+use error::ApiResult;
+
+/// 엔진 API 기본 포트. (마인크래프트 25565 근처, Windows Hyper-V/WSL 예약 포트 범위에 자주 걸리는 8xxx대 회피)
+pub const DEFAULT_PORT: u16 = 25580;
+
+/// 바인딩 실패 원인에 대한 사용자용 힌트
+pub fn bind_error_hint(err: &std::io::Error) -> Option<&'static str> {
+    match err.kind() {
+        std::io::ErrorKind::AddrInUse => Some("다른 프로그램이 이 포트를 사용 중입니다. 다른 포트를 지정하세요."),
+        std::io::ErrorKind::PermissionDenied => Some(
+            "Windows가 예약한 포트일 수 있습니다 (Hyper-V/WSL). \
+             `netsh int ipv4 show excludedportrange protocol=tcp`로 확인 후 다른 포트를 지정하세요.",
+        ),
+        _ => None,
+    }
+}
+
+/// API 계층이 공유하는 상태
+#[derive(Clone)]
+pub struct ApiState {
+    engine: Arc<Engine>,
+    local_token: Arc<str>,
+}
+
+impl ApiState {
+    /// `local_token`: 이번 실행에서만 유효한 로컬 UI 토큰 ([`generate_token`])
+    pub fn new(engine: Arc<Engine>, local_token: impl Into<Arc<str>>) -> Self {
+        Self {
+            engine,
+            local_token: local_token.into(),
+        }
+    }
+}
+
+/// 전체 라우터: `/api/v1/*` + 그 외 경로는 내장 웹 UI
+pub fn router(state: ApiState) -> Router {
+    let api = Router::new()
+        .route("/engine", get(engine_info))
+        .route("/instances", get(list_instances).post(create_instance))
+        .route("/instances/{id}", get(get_instance))
+        .route("/tasks/{id}", get(get_task))
+        .route("/provision/bedrock/defaults", get(bedrock_defaults))
+        .route("/provision/bedrock/latest", get(bedrock_latest))
+        // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_local_token,
+        ))
+        .route("/health", get(health))
+        .fallback(api_not_found);
+
+    Router::new()
+        .nest("/api/v1", api)
+        .fallback(ui::static_handler)
+        .with_state(state)
+}
+
+/// 리스너에서 API·웹 UI 서빙 (종료될 때까지 대기)
+pub async fn serve(listener: TcpListener, state: ApiState) -> std::io::Result<()> {
+    axum::serve(listener, router(state)).await
+}
+
+async fn health() -> impl IntoResponse {
+    Json(json!({ "status": "ok" }))
+}
+
+async fn engine_info(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<EngineInfo>> {
+    Ok(Json(state.engine.info(&who)?))
+}
+
+async fn list_instances(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<Vec<InstanceSummary>>> {
+    Ok(Json(state.engine.list_instances(&who)?))
+}
+
+async fn get_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<InstanceSummary>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.get_instance(&who, &id)?))
+}
+
+/// `POST /instances` 본문: `{ "kind": "bedrock", ...생성 마법사 입력값 }`
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum CreateInstanceBody {
+    Bedrock(CreateBedrockRequest),
+}
+
+/// 생성 작업을 시작하고 202 + 작업 정보를 반환한다. 진행 상황은 `/tasks/{id}`로 조회.
+async fn create_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<CreateInstanceBody>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let task = match body {
+        CreateInstanceBody::Bedrock(req) => state.engine.create_bedrock_instance(&who, req)?,
+    };
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+async fn get_task(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<TaskInfo>> {
+    Ok(Json(state.engine.get_task(&who, &id)?))
+}
+
+async fn bedrock_defaults(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<BedrockDefaults>> {
+    Ok(Json(state.engine.bedrock_defaults(&who)?))
+}
+
+#[derive(Deserialize)]
+struct ChannelQuery {
+    channel: Option<Channel>,
+}
+
+async fn bedrock_latest(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Query(q): Query<ChannelQuery>,
+) -> ApiResult<Json<BedrockRelease>> {
+    let channel = q.channel.unwrap_or(Channel::Release);
+    Ok(Json(state.engine.bedrock_latest(&who, channel).await?))
+}
+
+async fn api_not_found() -> impl IntoResponse {
+    (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+        response::Response,
+    };
+    use dse_core::{DataRoot, DataRootMode};
+    use tower::ServiceExt;
+
+    struct TestApp {
+        _tmp: tempfile::TempDir,
+        router: Router,
+    }
+
+    fn app() -> TestApp {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = DataRoot::at(tmp.path().join("dse"), DataRootMode::Custom);
+        let engine = Engine::open(root).unwrap();
+        TestApp {
+            _tmp: tmp,
+            router: router(ApiState::new(Arc::new(engine), "secret")),
+        }
+    }
+
+    async fn call(app: &TestApp, path: &str, token: Option<&str>) -> Response {
+        let mut req = Request::get(path);
+        if let Some(t) = token {
+            req = req.header("authorization", format!("Bearer {t}"));
+        }
+        app.router
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn json_body(res: Response) -> serde_json::Value {
+        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn health_is_public() {
+        let app = app();
+        assert_eq!(call(&app, "/api/v1/health", None).await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn engine_requires_token() {
+        let app = app();
+        let s = |r: Response| r.status();
+        assert_eq!(s(call(&app, "/api/v1/engine", None).await), StatusCode::UNAUTHORIZED);
+        assert_eq!(s(call(&app, "/api/v1/engine", Some("wrong")).await), StatusCode::UNAUTHORIZED);
+        let res = call(&app, "/api/v1/engine", Some("secret")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["dataRootMode"], "custom");
+    }
+
+    #[tokio::test]
+    async fn instances_list_and_errors() {
+        let app = app();
+        let res = call(&app, "/api/v1/instances", Some("secret")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await, serde_json::json!([]));
+
+        let res = call(&app, "/api/v1/instances/not-an-id", Some("secret")).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_body(res).await["error"], "invalid_input");
+
+        let res = call(&app, "/api/v1/instances/01JD0000000000000000000000", Some("secret")).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(json_body(res).await["error"], "instance_not_found");
+    }
+
+    #[tokio::test]
+    async fn create_requires_eula_and_unknown_task_is_404() {
+        let app = app();
+        let req = Request::post("/api/v1/instances")
+            .header("authorization", "Bearer secret")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"kind":"bedrock","name":"x","acceptEula":false}"#))
+            .unwrap();
+        let res = app.router.clone().oneshot(req).await.unwrap();
+        // 베드락 미지원 플랫폼(예: macOS CI)에서는 501
+        assert!(matches!(res.status(), StatusCode::BAD_REQUEST | StatusCode::NOT_IMPLEMENTED));
+
+        let res = call(&app, "/api/v1/tasks/nope", Some("secret")).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        let res = call(&app, "/api/v1/provision/bedrock/defaults", Some("secret")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn unknown_api_path_is_404_not_ui() {
+        let app = app();
+        assert_eq!(call(&app, "/api/v1/nope", None).await.status(), StatusCode::NOT_FOUND);
+    }
+}

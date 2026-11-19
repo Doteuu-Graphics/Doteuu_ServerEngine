@@ -1,0 +1,293 @@
+mod create;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Mutex, RwLock},
+    time::Instant,
+};
+
+use serde::Serialize;
+
+pub use create::{BedrockDefaults, CreateBedrockRequest, Difficulty, GameMode};
+
+use crate::{
+    CoreError, CoreResult, ENGINE_NAME, ENGINE_VERSION, Principal,
+    authz::{Access, authorize},
+    config::EngineConfig,
+    instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
+    paths::{DataRoot, DataRootMode},
+    task::TaskManager,
+};
+
+/// 엔진 루트 객체. 셸(데스크톱/Headless/모바일)이 `Arc`로 하나 만들어 API·MCP 계층과 공유한다.
+#[derive(Debug)]
+pub struct Engine {
+    started_at: Instant,
+    data_root: DataRoot,
+    config: RwLock<EngineConfig>,
+    instances: RwLock<BTreeMap<InstanceId, InstanceRecord>>,
+    tasks: TaskManager,
+    /// 생성 중인 인스턴스가 예약한 포트
+    reserved_ports: Mutex<HashSet<u16>>,
+}
+
+#[derive(Debug, Clone)]
+struct InstanceRecord {
+    manifest: InstanceManifest,
+}
+
+/// 엔진 기본 정보
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineInfo {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub uptime_secs: u64,
+    pub data_root: PathBuf,
+    pub data_root_mode: DataRootMode,
+    pub instance_count: usize,
+}
+
+/// 서버 실행 상태 (M1-4 Supervisor가 갱신)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstanceStatus {
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    Crashed,
+}
+
+/// UI·API·MCP에 보여주는 인스턴스 요약
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceSummary {
+    pub id: InstanceId,
+    pub name: String,
+    pub kind: ServerKind,
+    pub source_type: SourceType,
+    pub version: Option<String>,
+    pub created_at: String,
+    pub status: InstanceStatus,
+}
+
+impl Engine {
+    /// DataRoot를 열어 엔진을 준비한다: 폴더 구조 보장 → 설정 로드 → 인스턴스 스캔.
+    pub fn open(data_root: DataRoot) -> CoreResult<Self> {
+        data_root
+            .ensure_layout()
+            .map_err(|e| CoreError::io(data_root.path(), e))?;
+        let config = EngineConfig::load_or_create(&data_root.config_file())?;
+        cleanup_leftovers(&data_root);
+        let instances = scan_instances(&data_root.instances_dir())?;
+        tracing::info!(
+            "data root {} ({:?}), {} instance(s)",
+            data_root.path().display(),
+            data_root.mode(),
+            instances.len()
+        );
+        Ok(Self {
+            started_at: Instant::now(),
+            data_root,
+            config: RwLock::new(config),
+            instances: RwLock::new(instances),
+            tasks: TaskManager::default(),
+            reserved_ports: Mutex::new(HashSet::new()),
+        })
+    }
+
+    pub fn data_root(&self) -> &DataRoot {
+        &self.data_root
+    }
+
+    /// 셸이 시작할 때 쓰는 설정 사본 (API 포트 등)
+    pub fn config(&self) -> EngineConfig {
+        self.config.read().expect("config lock").clone()
+    }
+
+    /// 엔진 정보
+    pub fn info(&self, who: &Principal) -> CoreResult<EngineInfo> {
+        authorize(who, Access::Read)?;
+        Ok(EngineInfo {
+            name: ENGINE_NAME,
+            version: ENGINE_VERSION,
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+            uptime_secs: self.started_at.elapsed().as_secs(),
+            data_root: self.data_root.path().to_owned(),
+            data_root_mode: self.data_root.mode(),
+            instance_count: self.instances.read().expect("instances lock").len(),
+        })
+    }
+
+    /// 인스턴스 목록 (생성 순)
+    pub fn list_instances(&self, who: &Principal) -> CoreResult<Vec<InstanceSummary>> {
+        authorize(who, Access::Read)?;
+        let instances = self.instances.read().expect("instances lock");
+        Ok(instances.values().map(summarize).collect())
+    }
+
+    /// 인스턴스 하나
+    pub fn get_instance(&self, who: &Principal, id: &InstanceId) -> CoreResult<InstanceSummary> {
+        authorize(who, Access::Read)?;
+        let instances = self.instances.read().expect("instances lock");
+        instances
+            .get(id)
+            .map(summarize)
+            .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))
+    }
+
+    /// 인스턴스 폴더 경로
+    pub fn instance_dir(&self, id: &InstanceId) -> PathBuf {
+        self.data_root.instances_dir().join(id.as_str())
+    }
+}
+
+fn summarize(record: &InstanceRecord) -> InstanceSummary {
+    let m = &record.manifest;
+    InstanceSummary {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        kind: m.kind,
+        source_type: m.source.source_type,
+        version: m.source.version.clone(),
+        created_at: m.created_at.clone(),
+        status: InstanceStatus::Stopped,
+    }
+}
+
+/// 이전 실행이 중단되며 남긴 생성 중 폴더(`.staging-*`)와 받다 만 파일(`*.part`)을 지운다.
+fn cleanup_leftovers(root: &DataRoot) {
+    if let Ok(entries) = std::fs::read_dir(root.instances_dir()) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(create::STAGING_PREFIX) {
+                tracing::info!("removing leftover {}", entry.path().display());
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(root.downloads_dir()) {
+        for entry in entries.flatten() {
+            if entry.path().extension().is_some_and(|e| e == "part") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// `instances/` 아래의 `<ULID>/instance.toml`을 읽는다.
+/// 형식이 틀린 폴더·파일은 경고만 남기고 건너뛴다 (엔진 시작을 막지 않음).
+fn scan_instances(dir: &Path) -> CoreResult<BTreeMap<InstanceId, InstanceRecord>> {
+    let mut found = BTreeMap::new();
+    let entries = std::fs::read_dir(dir).map_err(|e| CoreError::io(dir, e))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(folder) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Ok(id) = InstanceId::parse(folder) else {
+            tracing::warn!("skipping non-instance folder {}", path.display());
+            continue;
+        };
+        let manifest_path = path.join(INSTANCE_FILE);
+        match InstanceManifest::load(&manifest_path) {
+            Ok(manifest) if manifest.id == id => {
+                found.insert(id, InstanceRecord { manifest });
+            }
+            Ok(manifest) => tracing::warn!(
+                "skipping {}: id {} does not match folder name",
+                manifest_path.display(),
+                manifest.id
+            ),
+            Err(e) => tracing::warn!("skipping instance: {e}"),
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instance::{Channel, Source};
+
+    fn temp_engine() -> (tempfile::TempDir, DataRoot) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = DataRoot::at(tmp.path().join("dse"), DataRootMode::Custom);
+        (tmp, root)
+    }
+
+    fn write_instance(root: &DataRoot, name: &str) -> InstanceManifest {
+        let m = InstanceManifest::new(
+            name,
+            ServerKind::Bedrock,
+            Source {
+                source_type: SourceType::Vanilla,
+                channel: Some(Channel::Release),
+                version: Some("1.21.120.4".into()),
+            },
+        )
+        .unwrap();
+        let dir = root.instances_dir().join(m.id.as_str());
+        std::fs::create_dir_all(&dir).unwrap();
+        m.save(&dir.join(INSTANCE_FILE)).unwrap();
+        m
+    }
+
+    #[test]
+    fn open_creates_layout_and_config() {
+        let (_tmp, root) = temp_engine();
+        let engine = Engine::open(root.clone()).unwrap();
+        assert!(root.config_file().is_file());
+        let info = engine.info(&Principal::LocalUi).unwrap();
+        assert_eq!(info.version, ENGINE_VERSION);
+        assert_eq!(info.instance_count, 0);
+    }
+
+    #[test]
+    fn lists_valid_instances_and_skips_broken() {
+        let (_tmp, root) = temp_engine();
+        root.ensure_layout().unwrap();
+        let a = write_instance(&root, "첫 서버");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let b = write_instance(&root, "둘째 서버");
+        // 잘못된 폴더들
+        std::fs::create_dir_all(root.instances_dir().join("not-an-id")).unwrap();
+        let broken = root.instances_dir().join(InstanceId::generate().as_str());
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join(INSTANCE_FILE), "garbage = [").unwrap();
+
+        let engine = Engine::open(root).unwrap();
+        let list = engine.list_instances(&Principal::LocalUi).unwrap();
+        let names: Vec<_> = list.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["첫 서버", "둘째 서버"]);
+        assert_eq!(list[0].status, InstanceStatus::Stopped);
+
+        let got = engine.get_instance(&Principal::LocalUi, &b.id).unwrap();
+        assert_eq!(got.id, b.id);
+        assert!(engine.get_instance(&Principal::LocalUi, &a.id).is_ok());
+        assert!(matches!(
+            engine.get_instance(&Principal::LocalUi, &InstanceId::generate()),
+            Err(CoreError::InstanceNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn agents_are_denied_until_scopes_exist() {
+        let (_tmp, root) = temp_engine();
+        let engine = Engine::open(root).unwrap();
+        let agent = Principal::Agent {
+            token_id: "t".into(),
+        };
+        assert!(matches!(
+            engine.list_instances(&agent),
+            Err(CoreError::PermissionDenied)
+        ));
+    }
+}

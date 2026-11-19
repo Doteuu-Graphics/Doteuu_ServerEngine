@@ -1,0 +1,288 @@
+//! 인스턴스 모델: `instances/<id>/instance.toml` (ARCHITECTURE.md §6)
+//!
+//! 실제 서버 파일은 `instances/<id>/server/`에 순정 구조 그대로 둔다.
+
+use std::{fmt, path::Path};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    CoreError, CoreResult,
+    util::{is_ulid, new_ulid, now_rfc3339, write_atomic},
+};
+
+/// 인스턴스 메타데이터 파일 이름
+pub const INSTANCE_FILE: &str = "instance.toml";
+/// 실제 마인크래프트 서버 폴더 이름
+pub const SERVER_DIR: &str = "server";
+pub const INSTANCE_SCHEMA_VERSION: u32 = 1;
+/// 서버 이름 최대 길이 (문자 수)
+pub const MAX_NAME_CHARS: usize = 32;
+
+/// 인스턴스 ID (ULID). 폴더 이름으로도 쓰이므로 형식을 엄격히 검사한다 (경로 조작 방지).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct InstanceId(String);
+
+impl InstanceId {
+    pub fn generate() -> Self {
+        Self(new_ulid())
+    }
+
+    pub fn parse(s: &str) -> CoreResult<Self> {
+        if is_ulid(s) {
+            Ok(Self(s.to_owned()))
+        } else {
+            Err(CoreError::InvalidInput(format!("invalid instance id: {s:?}")))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for InstanceId {
+    type Error = CoreError;
+    fn try_from(s: String) -> CoreResult<Self> {
+        Self::parse(&s)
+    }
+}
+
+impl From<InstanceId> for String {
+    fn from(id: InstanceId) -> Self {
+        id.0
+    }
+}
+
+impl fmt::Display for InstanceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerKind {
+    Bedrock,
+    Java,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceType {
+    /// 공식 서버 자동 설치
+    Vanilla,
+    /// 사용자가 제공한 서버 파일 (Paper 등)
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Release,
+    Preview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    #[serde(rename = "type")]
+    pub source_type: SourceType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<Channel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunConfig {
+    #[serde(default)]
+    pub auto_start: bool,
+    #[serde(default = "default_true")]
+    pub restart_on_crash: bool,
+    #[serde(default = "default_max_restarts")]
+    pub max_restarts: u32,
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self {
+            auto_start: false,
+            restart_on_crash: true,
+            max_restarts: default_max_restarts(),
+        }
+    }
+}
+
+/// 사용자가 직접 EULA에 동의한 기록 (자동 동의 금지, 에이전트 대리 동의 불가)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EulaConsent {
+    pub accepted: bool,
+    pub accepted_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupPolicy {
+    /// `off` 또는 예약 표현 (M3에서 형식 확정)
+    #[serde(default = "default_schedule")]
+    pub schedule: String,
+    #[serde(default = "default_keep_last")]
+    pub keep_last: u32,
+}
+
+impl Default for BackupPolicy {
+    fn default() -> Self {
+        Self {
+            schedule: default_schedule(),
+            keep_last: default_keep_last(),
+        }
+    }
+}
+
+/// `instance.toml` 내용
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceManifest {
+    #[serde(default = "schema_v1")]
+    pub schema_version: u32,
+    pub id: InstanceId,
+    pub name: String,
+    pub kind: ServerKind,
+    pub created_at: String,
+    pub source: Source,
+    #[serde(default)]
+    pub run: RunConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eula: Option<EulaConsent>,
+    #[serde(default)]
+    pub backup: BackupPolicy,
+}
+
+impl InstanceManifest {
+    /// 새 인스턴스 메타데이터 (ID·생성 시각 자동). 이름은 [`validate_name`]으로 검사한다.
+    pub fn new(name: &str, kind: ServerKind, source: Source) -> CoreResult<Self> {
+        Ok(Self {
+            schema_version: INSTANCE_SCHEMA_VERSION,
+            id: InstanceId::generate(),
+            name: validate_name(name)?,
+            kind,
+            created_at: now_rfc3339(),
+            source,
+            run: RunConfig::default(),
+            eula: None,
+            backup: BackupPolicy::default(),
+        })
+    }
+
+    pub fn load(path: &Path) -> CoreResult<Self> {
+        let text = std::fs::read_to_string(path).map_err(|e| CoreError::io(path, e))?;
+        toml::from_str(&text).map_err(|e| CoreError::InvalidFile {
+            path: path.to_owned(),
+            message: e.to_string(),
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> CoreResult<()> {
+        let text = toml::to_string_pretty(self).expect("manifest serializes");
+        write_atomic(path, text.as_bytes()).map_err(|e| CoreError::io(path, e))
+    }
+}
+
+/// 서버 이름 검사: 앞뒤 공백 제거, 1~32자, 제어 문자 금지
+pub fn validate_name(name: &str) -> CoreResult<String> {
+    let name = name.trim();
+    let chars = name.chars().count();
+    if chars == 0 || chars > MAX_NAME_CHARS {
+        return Err(CoreError::InvalidInput(format!(
+            "server name must be 1-{MAX_NAME_CHARS} characters"
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(CoreError::InvalidInput(
+            "server name must not contain control characters".into(),
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+fn schema_v1() -> u32 {
+    INSTANCE_SCHEMA_VERSION
+}
+fn default_true() -> bool {
+    true
+}
+fn default_max_restarts() -> u32 {
+    3
+}
+fn default_schedule() -> String {
+    "off".into()
+}
+fn default_keep_last() -> u32 {
+    10
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bedrock_source() -> Source {
+        Source {
+            source_type: SourceType::Vanilla,
+            channel: Some(Channel::Release),
+            version: Some("1.21.120.4".into()),
+        }
+    }
+
+    #[test]
+    fn manifest_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INSTANCE_FILE);
+        let mut m = InstanceManifest::new("  친구서버 ", ServerKind::Bedrock, bedrock_source()).unwrap();
+        m.eula = Some(EulaConsent {
+            accepted: true,
+            accepted_at: now_rfc3339(),
+        });
+        m.save(&path).unwrap();
+        let loaded = InstanceManifest::load(&path).unwrap();
+        assert_eq!(loaded, m);
+        assert_eq!(loaded.name, "친구서버");
+    }
+
+    #[test]
+    fn minimal_manifest_gets_defaults() {
+        let text = r#"
+            id = "01JD0000000000000000000000"
+            name = "test"
+            kind = "bedrock"
+            created_at = "2026-11-19T00:00:00Z"
+            [source]
+            type = "vanilla"
+        "#;
+        let m: InstanceManifest = toml::from_str(text).unwrap();
+        assert_eq!(m.run, RunConfig::default());
+        assert_eq!(m.backup.schedule, "off");
+        assert!(m.eula.is_none());
+    }
+
+    #[test]
+    fn rejects_path_like_ids() {
+        let text = r#"
+            id = "../../evil"
+            name = "x"
+            kind = "java"
+            created_at = "2026-11-19T00:00:00Z"
+            [source]
+            type = "custom"
+        "#;
+        assert!(toml::from_str::<InstanceManifest>(text).is_err());
+        assert!(InstanceId::parse("..\\evil").is_err());
+    }
+
+    #[test]
+    fn name_validation() {
+        assert!(validate_name("").is_err());
+        assert!(validate_name("   ").is_err());
+        assert!(validate_name(&"가".repeat(33)).is_err());
+        assert!(validate_name("a\nb").is_err());
+        assert_eq!(validate_name(&"가".repeat(32)).unwrap().chars().count(), 32);
+    }
+}

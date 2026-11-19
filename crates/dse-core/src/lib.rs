@@ -1,0 +1,31 @@
+//! 도트 서버 엔진 코어.
+//!
+//! 플랫폼·UI·네트워크와 무관한 엔진 기능(인스턴스, 프로세스 감독, 프로비저닝, 백업, 모니터링)을 담는다.
+//! HTTP API(`dse-api`)와 MCP(`dse-mcp`)는 이 크레이트의 서비스 함수를 호출하는 얇은 어댑터다.
+//! 모든 서비스 함수는 호출 주체([`Principal`])를 받아 [`authz::authorize`]로 검사한다.
+//! (docs/planning/ARCHITECTURE.md §1-5, §10.1)
+
+pub mod authz;
+pub mod config;
+mod engine;
+mod error;
+pub mod instance;
+pub mod paths;
+mod principal;
+pub mod provision;
+pub mod task;
+pub mod util;
+
+pub use engine::{
+    BedrockDefaults, CreateBedrockRequest, Difficulty, Engine, EngineInfo, GameMode,
+    InstanceStatus, InstanceSummary,
+};
+pub use error::{CoreError, CoreResult};
+pub use instance::InstanceId;
+pub use paths::{DataRoot, DataRootMode};
+pub use principal::Principal;
+
+/// 제품 이름
+pub const ENGINE_NAME: &str = "Doteuu Server Engine";
+/// 엔진 버전 (워크스페이스 버전)
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
