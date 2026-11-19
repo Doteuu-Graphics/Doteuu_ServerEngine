@@ -7,7 +7,7 @@ use std::{net::Ipv4Addr, sync::Arc};
 
 use dse_api::ApiState;
 use dse_core::{DataRoot, Engine};
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::net::TcpListener;
 
 /// 개발 빌드는 Vite 개발 서버의 프록시 대상(기본 포트)에 고정, 배포 빌드는 임의 포트.
@@ -30,6 +30,7 @@ pub fn run() {
                 engine.config().api.port.unwrap_or(API_PORT)
             };
             let token = dse_api::generate_token();
+            app.manage(Arc::clone(&engine));
             let state = ApiState::new(engine, token.clone());
 
             let listener = tauri::async_runtime::block_on(TcpListener::bind((
@@ -60,6 +61,15 @@ pub fn run() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Doteuu Server Engine");
+        .build(tauri::generate_context!())
+        .expect("error while building Doteuu Server Engine")
+        .run(|app, event| {
+            // 앱이 끝나기 전에 실행 중인 마인크래프트 서버를 저장·정상 종료시킨다
+            // (트레이 최소화 동작은 M1-7에서 추가)
+            if let tauri::RunEvent::Exit = event
+                && let Some(engine) = app.try_state::<Arc<Engine>>()
+            {
+                tauri::async_runtime::block_on(engine.shutdown());
+            }
+        });
 }

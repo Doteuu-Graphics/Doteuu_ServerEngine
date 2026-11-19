@@ -99,23 +99,27 @@ fn main() -> ExitCode {
         let addr = listener.local_addr().expect("local addr");
         let token = dse_api::generate_token();
         let data_dir = engine.data_root().path().display().to_string();
-        let state = ApiState::new(engine, token.clone());
+        let state = ApiState::new(Arc::clone(&engine), token.clone());
 
         println!("{ENGINE_NAME} {ENGINE_VERSION} (headless)");
         println!("Data: {data_dir}");
         println!("Open: http://{addr}/#token={token}");
 
-        tokio::select! {
-            res = dse_api::serve(listener, state) => {
-                if let Err(e) = res {
+        let code = tokio::select! {
+            res = dse_api::serve(listener, state) => match res {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
                     eprintln!("error: server stopped: {e}");
-                    return ExitCode::FAILURE;
+                    ExitCode::FAILURE
                 }
-            }
+            },
             _ = tokio::signal::ctrl_c() => {
-                println!("Shutting down");
+                println!("Shutting down (stopping running servers, up to {}s)…", dse_core::STOP_GRACE.as_secs());
+                ExitCode::SUCCESS
             }
-        }
-        ExitCode::SUCCESS
+        };
+        // 실행 중인 마인크래프트 서버를 저장·정상 종료시킨 뒤 끝낸다
+        engine.shutdown().await;
+        code
     })
 }

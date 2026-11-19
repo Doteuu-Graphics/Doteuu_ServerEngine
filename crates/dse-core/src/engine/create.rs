@@ -89,6 +89,10 @@ pub struct CreateBedrockRequest {
     pub port_v4: Option<u16>,
     pub port_v6: Option<u16>,
     pub level_name: Option<String>,
+    /// 허용 목록(allowlist) 사용. BDS 1.26 기본값은 켜짐이라 목록이 비면 아무도 못 들어온다 →
+    /// 빠른 시작을 위해 기본 꺼짐. 켜면 `allowlist add <이름>`으로 추가해야 접속 가능.
+    #[serde(default)]
+    pub allow_list: bool,
     /// 사용자가 Minecraft EULA·개인정보 처리방침에 직접 동의했는지
     pub accept_eula: bool,
 }
@@ -106,6 +110,7 @@ pub struct BedrockDefaults {
     pub port_v4: Option<u16>,
     pub port_v6: Option<u16>,
     pub level_name: &'static str,
+    pub allow_list: bool,
     pub eula_url: &'static str,
     pub privacy_url: &'static str,
 }
@@ -120,6 +125,7 @@ struct BedrockSettings {
     max_players: u32,
     ports: (u16, u16),
     level_name: String,
+    allow_list: bool,
 }
 
 fn default_channel() -> Channel {
@@ -145,6 +151,7 @@ impl Engine {
             port_v4: ports.map(|p| p.0),
             port_v6: ports.map(|p| p.1),
             level_name: DEFAULT_LEVEL_NAME,
+            allow_list: false,
             eula_url: "https://www.minecraft.net/eula",
             privacy_url: "https://go.microsoft.com/fwlink/?LinkId=521839",
         })
@@ -199,6 +206,7 @@ impl Engine {
             max_players: req.max_players,
             ports,
             level_name,
+            allow_list: req.allow_list,
         };
         let mut manifest = match InstanceManifest::new(
             &name,
@@ -334,6 +342,7 @@ impl Engine {
                 ("server-port", s.ports.0.to_string()),
                 ("server-portv6", s.ports.1.to_string()),
                 ("level-name", s.level_name.clone()),
+                ("allow-list", s.allow_list.to_string()),
             ],
         );
         write_atomic(&props_path, updated.as_bytes()).map_err(|e| CoreError::io(&props_path, e))?;
@@ -477,6 +486,7 @@ mod tests {
             port_v4: None,
             port_v6: None,
             level_name: None,
+            allow_list: false,
             accept_eula: true,
         }
     }

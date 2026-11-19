@@ -1,22 +1,27 @@
+mod control;
 mod create;
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Mutex, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::Instant,
 };
 
 use serde::Serialize;
+use tokio::sync::broadcast;
 
+pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use create::{BedrockDefaults, CreateBedrockRequest, Difficulty, GameMode};
 
 use crate::{
     CoreError, CoreResult, ENGINE_NAME, ENGINE_VERSION, Principal,
     authz::{Access, authorize},
     config::EngineConfig,
+    events::{EVENT_CAPACITY, EngineEvent},
     instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
     paths::{DataRoot, DataRootMode},
+    runtime::InstanceRuntime,
     task::TaskManager,
 };
 
@@ -30,6 +35,9 @@ pub struct Engine {
     tasks: TaskManager,
     /// 생성 중인 인스턴스가 예약한 포트
     reserved_ports: Mutex<HashSet<u16>>,
+    /// 인스턴스별 실행 상태 (처음 제어할 때 만든다)
+    runtimes: Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>,
+    events: broadcast::Sender<EngineEvent>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,7 +59,7 @@ pub struct EngineInfo {
     pub instance_count: usize,
 }
 
-/// 서버 실행 상태 (M1-4 Supervisor가 갱신)
+/// 서버 실행 상태 (runtime 모듈이 갱신)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InstanceStatus {
@@ -73,6 +81,10 @@ pub struct InstanceSummary {
     pub version: Option<String>,
     pub created_at: String,
     pub status: InstanceStatus,
+    pub pid: Option<u32>,
+    /// 현재 실행이 시작된 시각
+    pub started_at: Option<String>,
+    pub last_exit_code: Option<i32>,
 }
 
 impl Engine {
@@ -97,6 +109,8 @@ impl Engine {
             instances: RwLock::new(instances),
             tasks: TaskManager::default(),
             reserved_ports: Mutex::new(HashSet::new()),
+            runtimes: Mutex::new(HashMap::new()),
+            events: broadcast::channel(EVENT_CAPACITY).0,
         })
     }
 
@@ -128,16 +142,21 @@ impl Engine {
     pub fn list_instances(&self, who: &Principal) -> CoreResult<Vec<InstanceSummary>> {
         authorize(who, Access::Read)?;
         let instances = self.instances.read().expect("instances lock");
-        Ok(instances.values().map(summarize).collect())
+        let runtimes = self.runtimes.lock().expect("runtimes lock");
+        Ok(instances
+            .values()
+            .map(|r| summarize(r, runtimes.get(&r.manifest.id).map(Arc::as_ref)))
+            .collect())
     }
 
     /// 인스턴스 하나
     pub fn get_instance(&self, who: &Principal, id: &InstanceId) -> CoreResult<InstanceSummary> {
         authorize(who, Access::Read)?;
         let instances = self.instances.read().expect("instances lock");
+        let runtimes = self.runtimes.lock().expect("runtimes lock");
         instances
             .get(id)
-            .map(summarize)
+            .map(|r| summarize(r, runtimes.get(id).map(Arc::as_ref)))
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))
     }
 
@@ -147,8 +166,12 @@ impl Engine {
     }
 }
 
-fn summarize(record: &InstanceRecord) -> InstanceSummary {
+fn summarize(record: &InstanceRecord, runtime: Option<&InstanceRuntime>) -> InstanceSummary {
     let m = &record.manifest;
+    let (status, snap) = runtime.map_or_else(
+        || (InstanceStatus::Stopped, Default::default()),
+        |r| (r.status(), r.snapshot()),
+    );
     InstanceSummary {
         id: m.id.clone(),
         name: m.name.clone(),
@@ -156,7 +179,10 @@ fn summarize(record: &InstanceRecord) -> InstanceSummary {
         source_type: m.source.source_type,
         version: m.source.version.clone(),
         created_at: m.created_at.clone(),
-        status: InstanceStatus::Stopped,
+        status,
+        pid: snap.pid,
+        started_at: snap.started_at,
+        last_exit_code: snap.last_exit_code,
     }
 }
 

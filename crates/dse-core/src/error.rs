@@ -25,6 +25,9 @@ pub enum CoreError {
     TaskNotFound(String),
     #[error("internal error: {0}")]
     Internal(String),
+    /// 현재 상태에서 할 수 없는 작업 (예: 이미 실행 중인 서버 시작)
+    #[error("{0}")]
+    Conflict(String),
 }
 
 impl CoreError {
@@ -47,6 +50,7 @@ impl CoreError {
             Self::Unsupported(_) => "unsupported",
             Self::TaskNotFound(_) => "task_not_found",
             Self::Internal(_) => "internal_error",
+            Self::Conflict(_) => "conflict",
         }
     }
 }

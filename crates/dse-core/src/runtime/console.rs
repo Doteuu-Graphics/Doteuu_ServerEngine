@@ -1,0 +1,129 @@
+//! 서버 콘솔 출력 링 버퍼
+
+use std::collections::VecDeque;
+
+use serde::Serialize;
+
+use crate::util::now_rfc3339;
+
+/// 인스턴스마다 메모리에 보관하는 최대 줄 수 (ARCHITECTURE.md §7)
+pub const CONSOLE_CAPACITY: usize = 5_000;
+/// 한 줄 최대 길이 (바이트). 넘으면 잘라낸다.
+pub const MAX_LINE_BYTES: usize = 8 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConsoleStream {
+    Stdout,
+    Stderr,
+    /// 엔진이 남기는 안내 (시작/종료 등)
+    Engine,
+    /// 사용자가 보낸 명령 (에코)
+    Command,
+}
+
+/// 콘솔 한 줄. `text`는 서버 출력(플레이어 채팅 포함)이므로 신뢰할 수 없는 데이터다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleLine {
+    /// 인스턴스 안에서 단조 증가하는 번호 (재시작해도 이어짐)
+    pub seq: u64,
+    pub time: String,
+    pub stream: ConsoleStream,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsolePage {
+    pub lines: Vec<ConsoleLine>,
+    /// 다음 조회 때 `after`로 넘길 값
+    pub last_seq: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct ConsoleBuffer {
+    lines: VecDeque<ConsoleLine>,
+    next_seq: u64,
+}
+
+impl ConsoleBuffer {
+    pub fn push(&mut self, stream: ConsoleStream, text: &str) -> ConsoleLine {
+        self.next_seq += 1;
+        let line = ConsoleLine {
+            seq: self.next_seq,
+            time: now_rfc3339(),
+            stream,
+            text: truncate(text, MAX_LINE_BYTES).to_owned(),
+        };
+        if self.lines.len() == CONSOLE_CAPACITY {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(line.clone());
+        line
+    }
+
+    /// `after` 이후의 줄 (없으면 최근 줄). 최대 `limit`개, 최근 쪽을 우선한다.
+    pub fn page(&self, after: Option<u64>, limit: usize) -> ConsolePage {
+        let start = match after {
+            Some(after) => self.lines.partition_point(|l| l.seq <= after),
+            None => 0,
+        };
+        let available = self.lines.len() - start;
+        let skip = start + available.saturating_sub(limit);
+        ConsolePage {
+            lines: self.lines.range(skip..).cloned().collect(),
+            last_seq: self.next_seq,
+        }
+    }
+}
+
+fn truncate(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_buffer_drops_oldest() {
+        let mut b = ConsoleBuffer::default();
+        for i in 0..CONSOLE_CAPACITY + 10 {
+            b.push(ConsoleStream::Stdout, &i.to_string());
+        }
+        let page = b.page(None, usize::MAX);
+        assert_eq!(page.lines.len(), CONSOLE_CAPACITY);
+        assert_eq!(page.lines[0].text, "10");
+        assert_eq!(page.last_seq, (CONSOLE_CAPACITY + 10) as u64);
+    }
+
+    #[test]
+    fn paging_after_seq_and_limit() {
+        let mut b = ConsoleBuffer::default();
+        for i in 1..=10 {
+            b.push(ConsoleStream::Stdout, &format!("l{i}"));
+        }
+        let texts = |p: ConsolePage| p.lines.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        assert_eq!(texts(b.page(Some(7), 100)), ["l8", "l9", "l10"]);
+        assert_eq!(texts(b.page(None, 2)), ["l9", "l10"]);
+        assert_eq!(texts(b.page(Some(10), 100)), Vec::<String>::new());
+        // 너무 오래된 after는 남아있는 것부터
+        assert_eq!(b.page(Some(0), 3).lines.len(), 3);
+    }
+
+    #[test]
+    fn long_lines_are_truncated_on_char_boundary() {
+        let mut b = ConsoleBuffer::default();
+        let line = b.push(ConsoleStream::Stdout, &"가".repeat(5000));
+        assert!(line.text.len() <= MAX_LINE_BYTES);
+        assert!(line.text.chars().all(|c| c == '가'));
+    }
+}

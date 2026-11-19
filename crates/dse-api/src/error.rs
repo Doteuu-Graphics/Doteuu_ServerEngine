@@ -23,6 +23,7 @@ impl IntoResponse for ApiError {
             CoreError::PermissionDenied => StatusCode::FORBIDDEN,
             CoreError::Network(_) => StatusCode::BAD_GATEWAY,
             CoreError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
+            CoreError::Conflict(_) => StatusCode::CONFLICT,
             CoreError::Io { .. } | CoreError::InvalidFile { .. } | CoreError::Internal(_) => {
                 tracing::error!("{}", self.0);
                 StatusCode::INTERNAL_SERVER_ERROR

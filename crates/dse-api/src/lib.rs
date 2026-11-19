@@ -17,9 +17,11 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+use axum::routing::post;
 use dse_core::{
     BedrockDefaults, CreateBedrockRequest, Engine, EngineInfo, InstanceId, InstanceSummary,
-    Principal, instance::Channel, provision::bedrock::BedrockRelease, task::TaskInfo,
+    Principal, instance::Channel, provision::bedrock::BedrockRelease,
+    runtime::console::ConsolePage, task::TaskInfo,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -66,6 +68,12 @@ pub fn router(state: ApiState) -> Router {
         .route("/engine", get(engine_info))
         .route("/instances", get(list_instances).post(create_instance))
         .route("/instances/{id}", get(get_instance))
+        .route("/instances/{id}/start", post(start_instance))
+        .route("/instances/{id}/stop", post(stop_instance))
+        .route("/instances/{id}/kill", post(kill_instance))
+        .route("/instances/{id}/restart", post(restart_instance))
+        .route("/instances/{id}/command", post(send_command))
+        .route("/instances/{id}/console", get(console))
         .route("/tasks/{id}", get(get_task))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
@@ -113,6 +121,75 @@ async fn get_instance(
 ) -> ApiResult<Json<InstanceSummary>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.get_instance(&who, &id)?))
+}
+
+async fn start_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<InstanceSummary>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.start_instance(&who, &id)?))
+}
+
+async fn stop_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<InstanceSummary>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.stop_instance(&who, &id)?))
+}
+
+async fn kill_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<InstanceSummary>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.kill_instance(&who, &id)?))
+}
+
+async fn restart_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<InstanceSummary>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.restart_instance(&who, &id)?))
+}
+
+#[derive(Deserialize)]
+struct CommandBody {
+    command: String,
+}
+
+async fn send_command(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<CommandBody>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.send_command(&who, &id, &body.command)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ConsoleQuery {
+    after: Option<u64>,
+    limit: Option<usize>,
+}
+
+async fn console(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<ConsoleQuery>,
+) -> ApiResult<Json<ConsolePage>> {
+    let id = InstanceId::parse(&id)?;
+    let limit = q.limit.unwrap_or(500);
+    Ok(Json(state.engine.console(&who, &id, q.after, limit)?))
 }
 
 /// `POST /instances` 본문: `{ "kind": "bedrock", ...생성 마법사 입력값 }`
