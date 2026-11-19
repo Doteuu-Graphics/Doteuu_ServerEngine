@@ -20,6 +20,7 @@ use crate::{
     config::EngineConfig,
     events::{EVENT_CAPACITY, EngineEvent},
     instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
+    monitor::{StatsGuard, StatsHub},
     paths::{DataRoot, DataRootMode},
     runtime::InstanceRuntime,
     task::TaskManager,
@@ -36,8 +37,10 @@ pub struct Engine {
     /// 생성 중인 인스턴스가 예약한 포트
     reserved_ports: Mutex<HashSet<u16>>,
     /// 인스턴스별 실행 상태 (처음 제어할 때 만든다)
-    runtimes: Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>,
+    runtimes: Arc<Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>>,
     events: broadcast::Sender<EngineEvent>,
+    /// 자원 사용량 샘플링 (구독 중일 때만)
+    stats: Arc<StatsHub>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,16 +105,44 @@ impl Engine {
             data_root.mode(),
             instances.len()
         );
+        let events = broadcast::channel(EVENT_CAPACITY).0;
+        let runtimes: Arc<Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>> = Arc::default();
+        let pid_of = {
+            let runtimes = Arc::clone(&runtimes);
+            Arc::new(move |id: &InstanceId| {
+                runtimes
+                    .lock()
+                    .expect("runtimes lock")
+                    .get(id)
+                    .and_then(|r| r.snapshot().pid)
+            })
+        };
         Ok(Self {
             started_at: Instant::now(),
             data_root,
             config: RwLock::new(config),
             instances: RwLock::new(instances),
-            tasks: TaskManager::default(),
+            tasks: TaskManager::new(events.clone()),
             reserved_ports: Mutex::new(HashSet::new()),
-            runtimes: Mutex::new(HashMap::new()),
-            events: broadcast::channel(EVENT_CAPACITY).0,
+            runtimes,
+            stats: StatsHub::new(events.clone(), pid_of),
+            events,
         })
+    }
+
+    /// 인스턴스 자원 사용량 구독. 가드를 버리면 해제되고, 구독자가 없으면 샘플링이 멈춘다.
+    pub fn watch_instance_stats(&self, who: &Principal, id: &InstanceId) -> CoreResult<StatsGuard> {
+        authorize(who, Access::Read)?;
+        if !self.instances.read().expect("instances lock").contains_key(id) {
+            return Err(CoreError::InstanceNotFound(id.to_string()));
+        }
+        Ok(self.stats.watch_instance(id.clone()))
+    }
+
+    /// 호스트 자원 사용량 구독
+    pub fn watch_host_stats(&self, who: &Principal) -> CoreResult<StatsGuard> {
+        authorize(who, Access::Read)?;
+        Ok(self.stats.watch_host())
     }
 
     pub fn data_root(&self) -> &DataRoot {

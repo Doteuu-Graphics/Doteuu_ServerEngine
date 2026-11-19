@@ -6,6 +6,7 @@
 mod auth;
 mod error;
 mod ui;
+mod ws;
 
 use std::sync::Arc;
 
@@ -83,6 +84,8 @@ pub fn router(state: ApiState) -> Router {
             auth::require_local_token,
         ))
         .route("/health", get(health))
+        // WebSocket은 헤더 대신 하위 프로토콜로 토큰을 받으므로 자체 인증 (ws.rs)
+        .route("/events", get(ws::events))
         .fallback(api_not_found);
 
     Router::new()

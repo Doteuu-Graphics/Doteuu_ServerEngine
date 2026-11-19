@@ -30,6 +30,7 @@ export function captureTokenFromUrl(): void {
 export class ApiError extends Error {
   constructor(
     readonly status: number,
+    readonly code: string | null,
     message: string,
   ) {
     super(message);
@@ -39,10 +40,26 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body) headers.set('Content-Type', 'application/json');
   const res = await fetch(`/api/v1${path}`, { ...init, headers });
-  if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    let code: string | null = null;
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      code = body.error ?? null;
+      message = body.message ?? message;
+    } catch {
+      /* 본문이 JSON이 아님 */
+    }
+    throw new ApiError(res.status, code, message);
+  }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 
 // ---- 타입 (추후 Rust 타입에서 자동 생성 예정) ----
 
@@ -68,10 +85,137 @@ export interface InstanceSummary {
   version: string | null;
   createdAt: string;
   status: InstanceStatus;
+  pid: number | null;
+  startedAt: string | null;
+  lastExitCode: number | null;
 }
+
+export interface ProcessStats {
+  cpuPercent: number;
+  memoryBytes: number;
+}
+
+export interface HostStats {
+  cpuPercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  cpuCount: number;
+}
+
+export interface ConsoleLine {
+  seq: number;
+  time: string;
+  stream: 'stdout' | 'stderr' | 'engine' | 'command';
+  text: string;
+}
+
+export type EngineEvent =
+  | { type: 'hello'; version: string }
+  | { type: 'resync' }
+  | { type: 'error'; message: string }
+  | { type: 'status'; instanceId: string; status: InstanceStatus }
+  | { type: 'console'; instanceId: string; line: ConsoleLine }
+  | { type: 'task'; task: unknown }
+  | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
+  | { type: 'host'; stats: HostStats };
+
+const id = (v: string) => encodeURIComponent(v);
 
 export const api = {
   engine: () => request<EngineInfo>('/engine'),
   instances: () => request<InstanceSummary[]>('/instances'),
-  instance: (id: string) => request<InstanceSummary>(`/instances/${encodeURIComponent(id)}`),
+  instance: (i: string) => request<InstanceSummary>(`/instances/${id(i)}`),
+  start: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/start`),
+  stop: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/stop`),
+  restart: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/restart`),
+  kill: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/kill`),
 };
+
+// ---- 실시간 이벤트 ----
+
+export interface Subscription {
+  console?: string[];
+  stats?: string[];
+  host?: boolean;
+}
+
+export interface EventConnection {
+  /** 구독 전체를 교체한다 (재연결 시 자동으로 다시 보냄) */
+  subscribe(sub: Subscription): void;
+  close(): void;
+}
+
+/**
+ * `/api/v1/events` WebSocket 연결. 끊기면 점점 늦춰 가며(최대 10초) 다시 연결한다.
+ * 토큰은 URL이 아니라 WebSocket 하위 프로토콜(`auth.<토큰>`)로 보낸다.
+ */
+export function connectEvents(
+  onEvents: (events: EngineEvent[]) => void,
+  onConnection?: (connected: boolean) => void,
+): EventConnection {
+  let ws: WebSocket | null = null;
+  let current: Subscription = {};
+  let closed = false;
+  let retry = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const send = () => {
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'subscribe', ...current }));
+    }
+  };
+
+  const open = () => {
+    if (closed || !token) return;
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${scheme}://${location.host}/api/v1/events`, ['dse.v1', `auth.${token}`]);
+    ws.onopen = () => {
+      retry = 0;
+      onConnection?.(true);
+      send();
+    };
+    ws.onmessage = (e) => {
+      try {
+        onEvents(JSON.parse(e.data) as EngineEvent[]);
+      } catch {
+        /* 무시 */
+      }
+    };
+    ws.onclose = () => {
+      onConnection?.(false);
+      if (closed) return;
+      const delay = Math.min(10_000, 500 * 2 ** retry++);
+      timer = setTimeout(open, delay);
+    };
+  };
+
+  open();
+  return {
+    subscribe(sub) {
+      current = sub;
+      send();
+    },
+    close() {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      ws?.close();
+    },
+  };
+}
+
+// ---- 표시 도우미 ----
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+export function formatUptime(since: string | null, now: number): string {
+  if (!since) return '-';
+  const secs = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  return h > 0 ? `${h}시간 ${m}분` : m > 0 ? `${m}분 ${s}초` : `${s}초`;
+}

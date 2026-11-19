@@ -3,9 +3,11 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use serde::Serialize;
+use tokio::sync::broadcast;
 
 use crate::{
     CoreError, InstanceId,
+    events::EngineEvent,
     util::{new_ulid, now_rfc3339},
 };
 
@@ -69,12 +71,25 @@ pub struct TaskInfo {
     pub finished_at: Option<String>,
 }
 
-#[derive(Debug, Default)]
+/// 작업 목록. 변화가 생길 때마다 [`EngineEvent::Task`]를 발행한다.
+#[derive(Debug)]
 pub(crate) struct TaskManager {
     tasks: Mutex<HashMap<String, TaskInfo>>,
+    events: broadcast::Sender<EngineEvent>,
 }
 
 impl TaskManager {
+    pub fn new(events: broadcast::Sender<EngineEvent>) -> Self {
+        Self {
+            tasks: Mutex::new(HashMap::new()),
+            events,
+        }
+    }
+
+    fn emit(&self, task: TaskInfo) {
+        let _ = self.events.send(EngineEvent::Task { task });
+    }
+
     pub fn start(&self, kind: TaskKind, instance_id: Option<InstanceId>) -> TaskInfo {
         let info = TaskInfo {
             id: new_ulid(),
@@ -88,15 +103,26 @@ impl TaskManager {
             created_at: now_rfc3339(),
             finished_at: None,
         };
-        let mut tasks = self.tasks.lock().expect("tasks lock");
-        prune(&mut tasks);
-        tasks.insert(info.id.clone(), info.clone());
+        {
+            let mut tasks = self.tasks.lock().expect("tasks lock");
+            prune(&mut tasks);
+            tasks.insert(info.id.clone(), info.clone());
+        }
+        self.emit(info.clone());
         info
     }
 
+    /// 작업 정보를 바꾸고 이벤트를 발행한다 (다운로드 진행률은 호출 측에서 512KB 간격으로 제한됨)
     pub fn update(&self, id: &str, f: impl FnOnce(&mut TaskInfo)) {
-        if let Some(task) = self.tasks.lock().expect("tasks lock").get_mut(id) {
-            f(task);
+        let updated = {
+            let mut tasks = self.tasks.lock().expect("tasks lock");
+            tasks.get_mut(id).map(|task| {
+                f(task);
+                task.clone()
+            })
+        };
+        if let Some(task) = updated {
+            self.emit(task);
         }
     }
 
@@ -153,7 +179,7 @@ mod tests {
 
     #[test]
     fn lifecycle() {
-        let m = TaskManager::default();
+        let m = TaskManager::new(broadcast::channel(16).0);
         let t = m.start(TaskKind::CreateInstance, None);
         m.set_step(&t.id, TaskStep::Download);
         m.update(&t.id, |t| {
@@ -172,7 +198,7 @@ mod tests {
 
     #[test]
     fn prunes_old_finished_tasks() {
-        let m = TaskManager::default();
+        let m = TaskManager::new(broadcast::channel(16).0);
         for _ in 0..KEEP_FINISHED + 10 {
             let t = m.start(TaskKind::CreateInstance, None);
             m.succeed(&t.id);

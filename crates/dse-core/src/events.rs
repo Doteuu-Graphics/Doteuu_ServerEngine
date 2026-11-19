@@ -1,13 +1,10 @@
-//! 엔진 이벤트 버스. WebSocket(M1-5)·MCP 알림이 구독한다. 구독자가 없으면 비용이 거의 없다.
+//! 엔진 이벤트 버스. WebSocket·MCP 알림이 구독한다. 구독자가 없으면 비용이 거의 없다.
 
 use serde::Serialize;
 
-use crate::{
-    InstanceId, InstanceStatus,
-    runtime::console::ConsoleLine,
-};
+use crate::{InstanceId, InstanceStatus, runtime::console::ConsoleLine, task::TaskInfo};
 
-/// 이벤트 채널 크기. 느린 구독자는 오래된 이벤트를 놓치고(lagged) 다시 조회한다.
+/// 이벤트 채널 크기. 느린 구독자는 오래된 이벤트를 놓치고(lagged) REST로 다시 조회한다.
 pub const EVENT_CAPACITY: usize = 2_048;
 
 #[derive(Debug, Clone, Serialize)]
@@ -18,9 +15,38 @@ pub enum EngineEvent {
         instance_id: InstanceId,
         status: InstanceStatus,
     },
+    /// 서버 콘솔 한 줄. `line.text`는 플레이어 채팅이 섞인 **신뢰할 수 없는 데이터**다.
     #[serde(rename_all = "camelCase")]
     Console {
         instance_id: InstanceId,
         line: ConsoleLine,
     },
+    /// 오래 걸리는 작업(생성 등)의 상태·진행률 변화
+    Task { task: TaskInfo },
+    /// 서버 프로세스 자원 사용량 (구독 중인 인스턴스만, 2초 간격). 실행 중이 아니면 `stats`가 없음
+    #[serde(rename_all = "camelCase")]
+    Stats {
+        instance_id: InstanceId,
+        stats: Option<ProcessStats>,
+    },
+    /// 호스트(엔진이 도는 기기) 자원 사용량 (구독 중일 때만)
+    Host { stats: HostStats },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessStats {
+    /// 기기 전체 CPU 대비 사용률 (0–100)
+    pub cpu_percent: f32,
+    /// 실제 메모리 사용량 (바이트)
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostStats {
+    pub cpu_percent: f32,
+    pub memory_used_bytes: u64,
+    pub memory_total_bytes: u64,
+    pub cpu_count: usize,
 }

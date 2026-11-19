@@ -28,13 +28,18 @@ pub async fn require_local_token(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
 
-    match presented {
-        Some(token) if constant_time_eq(token.as_bytes(), state.local_token.as_bytes()) => {
-            req.extensions_mut().insert(Principal::LocalUi);
+    match presented.and_then(|t| principal_for(&state, t)) {
+        Some(who) => {
+            req.extensions_mut().insert(who);
             Ok(next.run(req).await)
         }
-        _ => Err(StatusCode::UNAUTHORIZED),
+        None => Err(StatusCode::UNAUTHORIZED),
     }
+}
+
+/// 토큰에 해당하는 호출 주체 (M1: 로컬 토큰 → LocalUi만)
+pub fn principal_for(state: &ApiState, token: &str) -> Option<Principal> {
+    constant_time_eq(token.as_bytes(), state.local_token.as_bytes()).then_some(Principal::LocalUi)
 }
 
 /// 길이가 같을 때 비교 시간이 내용과 무관한 비교

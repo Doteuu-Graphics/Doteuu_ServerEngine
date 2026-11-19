@@ -11,6 +11,7 @@ mod engine;
 mod error;
 pub mod events;
 pub mod instance;
+pub mod monitor;
 pub mod paths;
 mod principal;
 pub mod provision;
