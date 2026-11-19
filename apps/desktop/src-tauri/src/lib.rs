@@ -58,6 +58,15 @@ pub fn run() {
                 .title("도트 서버 엔진")
                 .inner_size(1200.0, 780.0)
                 .min_inner_size(820.0, 560.0)
+                // 새 창으로 여는 링크(EULA 등)는 앱 안에 창을 띄우지 않고 기본 브라우저로 연다
+                .on_new_window(|url, _features| {
+                    if matches!(url.scheme(), "http" | "https")
+                        && let Err(e) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+                    {
+                        tracing::warn!("cannot open {url} in browser: {e}");
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .build()?;
             Ok(())
         })

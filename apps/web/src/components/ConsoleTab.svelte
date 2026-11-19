@@ -1,0 +1,252 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { api, ApiError, type ConsoleLine, type InstanceSummary } from '../lib/api';
+  import { friendlyError } from '../lib/labels';
+  import { store } from '../lib/store.svelte';
+
+  let { instance }: { instance: InstanceSummary } = $props();
+
+  /** 한 줄 높이(px) — 가상 스크롤은 줄 높이가 고정이라는 전제로 보이는 줄만 그린다 */
+  const ROW = 20;
+  const OVERSCAN = 30;
+  const HISTORY_MAX = 50;
+
+  let viewport = $state<HTMLDivElement | null>(null);
+  let height = $state(400);
+  let scrollTop = $state(0);
+  let follow = $state(true);
+  let input = $state('');
+  let sendError = $state<string | null>(null);
+  let sending = $state(false);
+  let history: string[] = [];
+  let historyIndex = -1;
+
+  let total = $derived.by(() => {
+    void store.consoleVersion;
+    return store.consoleLines(instance.id).length;
+  });
+  let first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN));
+  let last = $derived(Math.min(total, Math.ceil((scrollTop + height) / ROW) + OVERSCAN));
+  let visible = $derived.by(() => {
+    void store.consoleVersion;
+    return store.consoleLines(instance.id).slice(first, last);
+  });
+  let canSend = $derived(instance.status === 'starting' || instance.status === 'running');
+
+  // 서버를 바꾸면 기록을 불러오고 맨 아래로
+  $effect(() => {
+    const id = instance.id;
+    follow = true;
+    history = [];
+    historyIndex = -1;
+    store.loadConsole(id).catch(() => {});
+  });
+
+  // 새 줄이 오면 맨 아래를 보고 있을 때만 따라간다
+  $effect(() => {
+    void total;
+    if (follow && viewport) {
+      tick().then(() => {
+        if (viewport) viewport.scrollTop = viewport.scrollHeight;
+      });
+    }
+  });
+
+  function onScroll() {
+    if (!viewport) return;
+    scrollTop = viewport.scrollTop;
+    follow = viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - ROW;
+  }
+
+  function jumpToEnd() {
+    follow = true;
+    if (viewport) viewport.scrollTop = viewport.scrollHeight;
+  }
+
+  function lineClass(l: ConsoleLine): string {
+    if (l.stream !== 'stdout') return l.stream;
+    if (l.text.includes(' ERROR]')) return 'error';
+    if (l.text.includes(' WARN]')) return 'warn';
+    return '';
+  }
+
+  async function send() {
+    const command = input.trim();
+    if (!command || !canSend) return;
+    sending = true;
+    sendError = null;
+    try {
+      await api.command(instance.id, command);
+      if (history[0] !== command) history = [command, ...history].slice(0, HISTORY_MAX);
+      historyIndex = -1;
+      input = '';
+      jumpToEnd();
+    } catch (e) {
+      sendError = e instanceof ApiError ? `${friendlyError(e.code)} (${e.message})` : '보내지 못했어요.';
+    } finally {
+      sending = false;
+    }
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      send();
+    } else if (e.key === 'ArrowUp' && history.length > 0) {
+      e.preventDefault();
+      historyIndex = Math.min(history.length - 1, historyIndex + 1);
+      input = history[historyIndex];
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      historyIndex = Math.max(-1, historyIndex - 1);
+      input = historyIndex >= 0 ? history[historyIndex] : '';
+    }
+  }
+</script>
+
+<div class="console">
+  <div
+    class="viewport"
+    bind:this={viewport}
+    bind:clientHeight={height}
+    onscroll={onScroll}
+    role="log"
+    aria-live="off"
+  >
+    <div class="spacer" style:height="{total * ROW}px">
+      <div class="rows" style:transform="translateY({first * ROW}px)">
+        {#each visible as line (line.seq)}
+          <div class="row {lineClass(line)}" style:height="{ROW}px" title={line.time}>
+            {line.stream === 'command' ? `> ${line.text}` : line.text}
+          </div>
+        {/each}
+      </div>
+    </div>
+    {#if total === 0}
+      <p class="empty muted">아직 출력이 없어요. 서버를 시작하면 여기에 로그가 보여요.</p>
+    {/if}
+  </div>
+
+  {#if !follow}
+    <button class="jump" onclick={jumpToEnd}>맨 아래로 ↓</button>
+  {/if}
+
+  {#if sendError}
+    <div class="banner danger">{sendError}</div>
+  {/if}
+
+  <form class="input" onsubmit={(e) => { e.preventDefault(); send(); }}>
+    <span class="prompt">&gt;</span>
+    <input
+      bind:value={input}
+      onkeydown={onKey}
+      placeholder={canSend ? '명령 입력 (예: list, say 안녕하세요) — 앞에 / 없이, ↑↓ 이전 명령' : '서버가 실행 중일 때 명령을 보낼 수 있어요'}
+      disabled={!canSend || sending}
+      maxlength="1024"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <button class="primary" type="submit" disabled={!canSend || sending || !input.trim()}>보내기</button>
+  </form>
+</div>
+
+<style>
+  .console {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    /* 화면 높이에 맞춘 고정 높이 (머리글·탭·입력창·하단 정보 제외) */
+    height: max(300px, calc(100vh - 250px));
+  }
+
+  @media (max-width: 720px) {
+    .console {
+      height: max(300px, 65vh);
+    }
+  }
+
+  .viewport {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    background: #0b0d11;
+    color: #d6dae2;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-family: ui-monospace, 'Cascadia Mono', 'D2Coding', Consolas, monospace;
+    font-size: 13px;
+    position: relative;
+  }
+
+  .spacer {
+    position: relative;
+    min-width: max-content;
+  }
+
+  .rows {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+  }
+
+  .row {
+    line-height: 20px;
+    padding: 0 10px;
+    white-space: pre;
+  }
+
+  .row.engine {
+    color: #7aa2ff;
+  }
+  .row.command {
+    color: #e6c07b;
+  }
+  .row.stderr,
+  .row.error {
+    color: #ff7b7b;
+  }
+  .row.warn {
+    color: #e5b567;
+  }
+
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    font-family: inherit;
+  }
+
+  .jump {
+    position: absolute;
+    right: 16px;
+    bottom: 64px;
+    font-size: 0.8rem;
+    padding: 4px 10px;
+  }
+
+  .input {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .prompt {
+    font-family: ui-monospace, Consolas, monospace;
+    color: var(--muted);
+  }
+
+  .input input {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+</style>

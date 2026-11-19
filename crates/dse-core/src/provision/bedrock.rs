@@ -141,11 +141,21 @@ pub fn parse_links(
 
 /// `.../bedrock-server-1.26.66.1.zip` → `1.26.66.1`
 fn version_from_url(url: &str) -> Option<String> {
-    let file = url.rsplit('/').next()?;
+    version_from_file_name(url.rsplit('/').next()?)
+}
+
+/// `bedrock-server-1.26.66.1.zip` → `1.26.66.1` (브라우저가 붙이는 ` (1)` 같은 꼬리는 허용하지 않음)
+pub fn version_from_file_name(file: &str) -> Option<String> {
+    let file = file.rsplit(['/', '\\']).next()?;
     let version = file.strip_prefix("bedrock-server-")?.strip_suffix(".zip")?;
-    let valid = !version.is_empty()
-        && version.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    valid.then(|| version.to_owned())
+    is_valid_version(version).then(|| version.to_owned())
+}
+
+/// 숫자와 점으로 된 버전 (`1.26.66.1`)
+pub fn is_valid_version(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 32
+        && v.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// zip이 열리고 필수 파일(실행 파일, server.properties)이 있는지
@@ -259,6 +269,8 @@ mod tests {
         assert_eq!(version_from_url("https://x/bedrock-server-1..3.zip"), None);
         assert_eq!(version_from_url("https://x/bedrock-server-../a.zip"), None);
         assert_eq!(version_from_url("https://x/server.jar"), None);
+        assert_eq!(version_from_file_name(r"C:\Down\bedrock-server-1.26.66.1.zip").as_deref(), Some("1.26.66.1"));
+        assert_eq!(version_from_file_name("bedrock-server-1.26.66.1 (1).zip"), None);
     }
 
     fn make_zip(path: &Path, entries: &[(&str, &[u8])]) {

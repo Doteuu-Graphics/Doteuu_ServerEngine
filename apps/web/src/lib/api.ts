@@ -27,6 +27,9 @@ export function captureTokenFromUrl(): void {
   }
 }
 
+// 이 모듈을 처음 불러올 때 바로 토큰을 읽는다. (다른 모듈이 import 시점에 연결을 시작해도 토큰이 준비돼 있도록)
+captureTokenFromUrl();
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -109,13 +112,77 @@ export interface ConsoleLine {
   text: string;
 }
 
+export type TaskStep = 'resolve' | 'download' | 'verify' | 'install' | 'configure' | 'register';
+
+export interface TaskInfo {
+  id: string;
+  kind: 'createInstance';
+  state: 'running' | 'succeeded' | 'failed';
+  step: TaskStep | null;
+  progress: { done: number; total: number | null } | null;
+  instanceId: string | null;
+  detail: string | null;
+  error: { code: string; message: string } | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export type GameMode = 'survival' | 'creative' | 'adventure';
+export type Difficulty = 'peaceful' | 'easy' | 'normal' | 'hard';
+
+export interface BedrockDefaults {
+  supported: boolean;
+  platform: 'windows' | 'linux' | null;
+  name: string;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  maxPlayers: number;
+  portV4: number | null;
+  portV6: number | null;
+  levelName: string;
+  allowList: boolean;
+  eulaUrl: string;
+  privacyUrl: string;
+}
+
+export interface CreateBedrockRequest {
+  kind: 'bedrock';
+  name: string;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  maxPlayers: number;
+  portV4?: number;
+  portV6?: number;
+  levelName?: string;
+  allowList: boolean;
+  version?: string;
+  acceptEula: boolean;
+}
+
+export interface ConsolePage {
+  lines: ConsoleLine[];
+  lastSeq: number;
+}
+
+export interface HostAddress {
+  ip: string;
+  kind: 'loopback' | 'lan' | 'tailscale' | 'other' | 'virtual';
+  interface: string;
+}
+
+export interface ConnectionInfo {
+  portV4: number | null;
+  portV6: number | null;
+  addresses: HostAddress[];
+}
+
 export type EngineEvent =
   | { type: 'hello'; version: string }
   | { type: 'resync' }
   | { type: 'error'; message: string }
   | { type: 'status'; instanceId: string; status: InstanceStatus }
   | { type: 'console'; instanceId: string; line: ConsoleLine }
-  | { type: 'task'; task: unknown }
+  | { type: 'task'; task: TaskInfo }
   | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
   | { type: 'host'; stats: HostStats };
 
@@ -129,7 +196,48 @@ export const api = {
   stop: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/stop`),
   restart: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/restart`),
   kill: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/kill`),
+  console: (i: string, after?: number, limit = 1000) =>
+    request<ConsolePage>(
+      `/instances/${id(i)}/console?limit=${limit}${after !== undefined ? `&after=${after}` : ''}`,
+    ),
+  command: (i: string, command: string) => post<void>(`/instances/${id(i)}/command`, { command }),
+  connection: (i: string) => request<ConnectionInfo>(`/instances/${id(i)}/connection`),
+  bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
+  create: (req: CreateBedrockRequest) => post<TaskInfo>('/instances', req),
+  task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),
 };
+
+/**
+ * 직접 받은 BDS zip 올리기 (자동 다운로드 대체 경로). 업로드 진행률을 받으려고 XHR을 쓴다.
+ * 성공하면 등록된 버전을 돌려준다.
+ */
+export function uploadBedrockArchive(
+  file: File,
+  onProgress: (sent: number, total: number) => void,
+): Promise<{ version: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/v1/provision/bedrock/archive?fileName=${encodeURIComponent(file.name)}`);
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total);
+    xhr.onload = () => {
+      let body: { version?: string; error?: string; message?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* 본문 없음 */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body.version) {
+        resolve({ version: body.version });
+      } else {
+        reject(new ApiError(xhr.status, body.error ?? null, body.message ?? `${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError(0, null, '업로드 중 연결이 끊겼어요.'));
+    xhr.send(file);
+  });
+}
 
 // ---- 실시간 이벤트 ----
 

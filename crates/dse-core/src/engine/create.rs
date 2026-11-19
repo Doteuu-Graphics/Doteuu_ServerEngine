@@ -93,8 +93,29 @@ pub struct CreateBedrockRequest {
     /// 빠른 시작을 위해 기본 꺼짐. 켜면 `allowlist add <이름>`으로 추가해야 접속 가능.
     #[serde(default)]
     pub allow_list: bool,
+    /// 지정하면 최신 버전 조회 없이, 이미 받아 두었거나 직접 올린 이 버전의 서버 파일로 만든다
+    /// ([`Engine::import_bedrock_archive`] 대체 경로)
+    #[serde(default)]
+    pub version: Option<String>,
     /// 사용자가 Minecraft EULA·개인정보 처리방침에 직접 동의했는지
     pub accept_eula: bool,
+}
+
+/// 직접 올린 서버 파일 등록 결과
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedArchive {
+    pub version: String,
+    pub channel: Channel,
+}
+
+/// 서버 접속 안내
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionInfo {
+    pub port_v4: Option<u16>,
+    pub port_v6: Option<u16>,
+    pub addresses: Vec<crate::network::HostAddress>,
 }
 
 /// 생성 마법사 기본값
@@ -126,6 +147,8 @@ struct BedrockSettings {
     ports: (u16, u16),
     level_name: String,
     allow_list: bool,
+    /// 고정 버전 (없으면 최신 조회)
+    version: Option<String>,
 }
 
 fn default_channel() -> Channel {
@@ -196,6 +219,17 @@ impl Engine {
                 "max players must be 1-{MAX_PLAYERS_LIMIT}"
             )));
         }
+        if let Some(v) = &req.version {
+            if !bedrock::is_valid_version(v) {
+                return Err(CoreError::InvalidInput(format!("invalid version: {v}")));
+            }
+            let cached = self.bedrock_cache_path(platform, req.channel, v);
+            if !cached.is_file() {
+                return Err(CoreError::InvalidInput(format!(
+                    "no server archive for version {v}; upload it first"
+                )));
+            }
+        }
 
         let ports = self.reserve_ports(req.port_v4, req.port_v6)?;
         let settings = BedrockSettings {
@@ -207,6 +241,7 @@ impl Engine {
             ports,
             level_name,
             allow_list: req.allow_list,
+            version: req.version.clone(),
         };
         let mut manifest = match InstanceManifest::new(
             &name,
@@ -276,9 +311,17 @@ impl Engine {
     ) -> CoreResult<()> {
         let client = http_client()?;
 
-        // 1. resolve
+        // 1. resolve (버전을 지정했으면 네트워크 조회 생략 — 캐시 파일을 쓴다)
         self.tasks.set_step(task_id, TaskStep::Resolve);
-        let release = bedrock::resolve_latest(client, s.channel, platform).await?;
+        let release = match &s.version {
+            Some(version) => BedrockRelease {
+                version: version.clone(),
+                url: String::new(),
+                channel: s.channel,
+                platform,
+            },
+            None => bedrock::resolve_latest(client, s.channel, platform).await?,
+        };
         self.tasks
             .update(task_id, |t| t.detail = Some(release.version.clone()));
         manifest.source.version = Some(release.version.clone());
@@ -292,6 +335,11 @@ impl Engine {
         }
         let downloaded = if zip_path.is_file() {
             false
+        } else if s.version.is_some() {
+            return Err(CoreError::InvalidInput(format!(
+                "server archive for version {} is missing or broken; upload it again",
+                release.version
+            )));
         } else {
             download_to(client, &release.url, &zip_path, task_id, |done, total| {
                 self.tasks
@@ -361,6 +409,78 @@ impl Engine {
             },
         );
         Ok(())
+    }
+
+    /// 업로드 파일을 받아 둘 임시 경로 (`*.part`는 엔진 시작 시 정리된다)
+    pub fn upload_temp_path(&self) -> std::path::PathBuf {
+        self.data_root
+            .downloads_dir()
+            .join(format!("upload-{}.part", crate::util::new_ulid()))
+    }
+
+    /// 사용자가 직접 받은 BDS zip 등록 (자동 다운로드가 안 될 때의 대체 경로).
+    /// `file_name`(예: `bedrock-server-1.26.66.1.zip`)에서 버전을 읽고, 검증 후 다운로드 캐시로 옮긴다.
+    /// 이후 [`CreateBedrockRequest::version`]에 그 버전을 넣어 생성한다.
+    pub async fn import_bedrock_archive(
+        &self,
+        who: &Principal,
+        file_name: &str,
+        uploaded: &Path,
+        channel: Channel,
+    ) -> CoreResult<ImportedArchive> {
+        let result = async {
+            authorize(who, Access::Manage)?;
+            let platform = current_platform()?;
+            let version = bedrock::version_from_file_name(file_name).ok_or_else(|| {
+                CoreError::InvalidInput(
+                    "file name must look like bedrock-server-<version>.zip".into(),
+                )
+            })?;
+            let up = uploaded.to_owned();
+            blocking(move || bedrock::verify_zip(&up, platform)).await?;
+            let dest = self.bedrock_cache_path(platform, channel, &version);
+            tokio::fs::rename(uploaded, &dest)
+                .await
+                .map_err(|e| CoreError::io(&dest, e))?;
+            tracing::info!("imported bedrock server archive {version}");
+            Ok(ImportedArchive { version, channel })
+        }
+        .await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(uploaded).await;
+        }
+        result
+    }
+
+    /// 접속 주소 안내: 포트(server.properties)와 이 기기의 주소들
+    pub fn connection_info(&self, who: &Principal, id: &InstanceId) -> CoreResult<ConnectionInfo> {
+        authorize(who, Access::Read)?;
+        if !self.instances.read().expect("instances lock").contains_key(id) {
+            return Err(CoreError::InstanceNotFound(id.to_string()));
+        }
+        let props = self.instance_dir(id).join(SERVER_DIR).join("server.properties");
+        let text = std::fs::read_to_string(&props).unwrap_or_default();
+        let port = |key| properties::get(&text, key).and_then(|v| v.parse().ok());
+        Ok(ConnectionInfo {
+            port_v4: port("server-port"),
+            port_v6: port("server-portv6"),
+            addresses: crate::network::host_addresses(),
+        })
+    }
+
+    fn bedrock_cache_path(
+        &self,
+        platform: BedrockPlatform,
+        channel: Channel,
+        version: &str,
+    ) -> std::path::PathBuf {
+        let release = BedrockRelease {
+            version: version.to_owned(),
+            url: String::new(),
+            channel,
+            platform,
+        };
+        self.data_root.downloads_dir().join(release.cache_file_name())
     }
 
     /// 작업 상태 조회
@@ -487,6 +607,7 @@ mod tests {
             port_v6: None,
             level_name: None,
             allow_list: false,
+            version: None,
             accept_eula: true,
         }
     }
@@ -514,6 +635,14 @@ mod tests {
 
         let mut r = request();
         r.port_v6 = Some(30000);
+        assert!(engine.create_bedrock_instance(&who, r).is_err());
+
+        // 받아 둔 파일이 없는 버전 지정은 거부
+        let mut r = request();
+        r.version = Some("1.2.3".into());
+        assert!(engine.create_bedrock_instance(&who, r).is_err());
+        let mut r = request();
+        r.version = Some("../x".into());
         assert!(engine.create_bedrock_instance(&who, r).is_err());
 
         // 실패한 검증은 포트를 예약한 채로 남기지 않는다

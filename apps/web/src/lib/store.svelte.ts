@@ -1,0 +1,137 @@
+// 화면 전체가 공유하는 엔진 상태. REST로 처음 읽고, 이후는 이벤트 WebSocket으로 갱신한다.
+
+import {
+  api,
+  ApiError,
+  connectEvents,
+  type ConsoleLine,
+  type EngineEvent,
+  type EngineInfo,
+  type HostStats,
+  type InstanceSummary,
+  type ProcessStats,
+  type TaskInfo,
+} from './api';
+
+/** 화면에 보관하는 콘솔 최대 줄 수 (엔진과 같음) */
+const CONSOLE_KEEP = 5000;
+
+class EngineStore {
+  info = $state<EngineInfo | null>(null);
+  instances = $state<InstanceSummary[]>([]);
+  error = $state<string | null>(null);
+  live = $state(false);
+  stats = $state<Record<string, ProcessStats | null>>({});
+  host = $state<HostStats | null>(null);
+  tasks = $state<Record<string, TaskInfo>>({});
+  /** 콘솔 줄은 양이 많아 반응형 배열 대신 일반 Map에 두고, 바뀔 때 이 숫자만 올린다 */
+  consoleVersion = $state(0);
+
+  #consoles = new Map<string, ConsoleLine[]>();
+  #watch: { stats: string | null; console: string | null } = { stats: null, console: null };
+  #events = connectEvents(
+    (events) => this.#onEvents(events),
+    (connected) => {
+      this.live = connected;
+      if (connected) this.load();
+    },
+  );
+
+  async load() {
+    try {
+      const [info, instances] = await Promise.all([api.engine(), api.instances()]);
+      this.info = info;
+      this.instances = instances;
+      this.error = null;
+    } catch (e) {
+      this.error =
+        e instanceof ApiError && e.status === 401
+          ? '인증 토큰이 없거나 만료되었습니다. 엔진이 알려준 주소로 다시 접속해 주세요.'
+          : '엔진에 연결할 수 없습니다.';
+    }
+  }
+
+  instance(id: string | null): InstanceSummary | null {
+    return this.instances.find((i) => i.id === id) ?? null;
+  }
+
+  upsert(inst: InstanceSummary) {
+    const exists = this.instances.some((i) => i.id === inst.id);
+    this.instances = exists
+      ? this.instances.map((i) => (i.id === inst.id ? inst : i))
+      : [...this.instances, inst];
+  }
+
+  /** 보고 있는 인스턴스의 통계·콘솔만 구독 (엔진은 구독 중일 때만 샘플링) */
+  watch(stats: string | null, console: string | null) {
+    this.#watch = { stats, console };
+    this.#events.subscribe({
+      stats: stats ? [stats] : [],
+      console: console ? [console] : [],
+      host: true,
+    });
+  }
+
+  consoleLines(id: string): ConsoleLine[] {
+    return this.#consoles.get(id) ?? [];
+  }
+
+  /** 콘솔 기록을 REST로 불러와 이미 받은 실시간 줄과 합친다 */
+  async loadConsole(id: string) {
+    const page = await api.console(id, undefined, 1000);
+    const live = (this.#consoles.get(id) ?? []).filter(
+      (l) => l.seq > (page.lines.at(-1)?.seq ?? 0),
+    );
+    this.#consoles.set(id, [...page.lines, ...live].slice(-CONSOLE_KEEP));
+    this.consoleVersion++;
+  }
+
+  async #refresh(id: string) {
+    try {
+      this.upsert(await api.instance(id));
+    } catch {
+      /* 다음 이벤트에서 다시 */
+    }
+  }
+
+  #onEvents(events: EngineEvent[]) {
+    let consoleChanged = false;
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'status':
+          this.instances = this.instances.map((i) =>
+            i.id === ev.instanceId ? { ...i, status: ev.status } : i,
+          );
+          this.#refresh(ev.instanceId); // PID·시작 시각·종료 코드
+          break;
+        case 'console': {
+          const lines = this.#consoles.get(ev.instanceId) ?? [];
+          if ((lines.at(-1)?.seq ?? 0) < ev.line.seq) {
+            lines.push(ev.line);
+            if (lines.length > CONSOLE_KEEP) lines.splice(0, lines.length - CONSOLE_KEEP);
+            this.#consoles.set(ev.instanceId, lines);
+            consoleChanged = true;
+          }
+          break;
+        }
+        case 'stats':
+          this.stats = { ...this.stats, [ev.instanceId]: ev.stats };
+          break;
+        case 'host':
+          this.host = ev.stats;
+          break;
+        case 'task':
+          this.tasks = { ...this.tasks, [ev.task.id]: ev.task };
+          if (ev.task.state === 'succeeded' && ev.task.instanceId) this.#refresh(ev.task.instanceId);
+          break;
+        case 'resync':
+          this.load();
+          if (this.#watch.console) this.loadConsole(this.#watch.console);
+          break;
+      }
+    }
+    if (consoleChanged) this.consoleVersion++;
+  }
+}
+
+export const store = new EngineStore();

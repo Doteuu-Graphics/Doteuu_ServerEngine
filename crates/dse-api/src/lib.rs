@@ -18,11 +18,11 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use axum::routing::post;
+use axum::{extract::DefaultBodyLimit, routing::post};
 use dse_core::{
-    BedrockDefaults, CreateBedrockRequest, Engine, EngineInfo, InstanceId, InstanceSummary,
-    Principal, instance::Channel, provision::bedrock::BedrockRelease,
-    runtime::console::ConsolePage, task::TaskInfo,
+    BedrockDefaults, ConnectionInfo, CoreError, CreateBedrockRequest, Engine, EngineInfo,
+    ImportedArchive, InstanceId, InstanceSummary, Principal, instance::Channel,
+    provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -75,6 +75,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/restart", post(restart_instance))
         .route("/instances/{id}/command", post(send_command))
         .route("/instances/{id}/console", get(console))
+        .route("/instances/{id}/connection", get(connection))
+        .route(
+            "/provision/bedrock/archive",
+            post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
+        )
         .route("/tasks/{id}", get(get_task))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
@@ -193,6 +198,66 @@ async fn console(
     let id = InstanceId::parse(&id)?;
     let limit = q.limit.unwrap_or(500);
     Ok(Json(state.engine.console(&who, &id, q.after, limit)?))
+}
+
+async fn connection(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ConnectionInfo>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.connection_info(&who, &id)?))
+}
+
+/// 직접 받은 서버 zip 최대 크기
+const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveQuery {
+    file_name: String,
+    channel: Option<Channel>,
+}
+
+/// `POST /provision/bedrock/archive?fileName=bedrock-server-<버전>.zip` (본문: zip 바이트)
+/// 자동 다운로드가 안 될 때 사용자가 직접 받은 BDS zip을 올리는 대체 경로. 디스크로 바로 스트리밍한다.
+async fn upload_bedrock_archive(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Query(q): Query<ArchiveQuery>,
+    body: axum::body::Body,
+) -> ApiResult<Json<ImportedArchive>> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    // 큰 파일을 받기 전에 권한부터 확인
+    dse_core::authz::authorize(&who, dse_core::authz::Access::Manage)?;
+    let path = state.engine.upload_temp_path();
+    let io_err = |e: std::io::Error| CoreError::Io {
+        path: path.clone(),
+        source: e,
+    };
+    let write = async {
+        let mut file = tokio::fs::File::create(&path).await.map_err(io_err)?;
+        let mut stream = body.into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| CoreError::InvalidInput(format!("upload failed: {e}")))?;
+            file.write_all(&chunk).await.map_err(io_err)?;
+        }
+        file.sync_all().await.map_err(io_err)
+    }
+    .await;
+    if let Err(e) = write {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(e.into());
+    }
+    let channel = q.channel.unwrap_or(Channel::Release);
+    Ok(Json(
+        state
+            .engine
+            .import_bedrock_archive(&who, &q.file_name, &path, channel)
+            .await?,
+    ))
 }
 
 /// `POST /instances` 본문: `{ "kind": "bedrock", ...생성 마법사 입력값 }`

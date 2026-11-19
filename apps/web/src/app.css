@@ -65,3 +65,48 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.banner {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  margin: 12px 0;
+}
+
+.danger-text {
+  color: var(--danger);
+}
+
+.badge {
+  font-size: 0.8rem;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.badge.running {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.badge.starting,
+.badge.stopping {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.badge.crashed {
+  color: var(--danger);
+  border-color: var(--danger);
+}

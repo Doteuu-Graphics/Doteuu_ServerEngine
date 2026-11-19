@@ -12,7 +12,9 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
-pub use create::{BedrockDefaults, CreateBedrockRequest, Difficulty, GameMode};
+pub use create::{
+    BedrockDefaults, ConnectionInfo, CreateBedrockRequest, Difficulty, GameMode, ImportedArchive,
+};
 
 use crate::{
     CoreError, CoreResult, ENGINE_NAME, ENGINE_VERSION, Principal,
