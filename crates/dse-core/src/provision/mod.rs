@@ -16,6 +16,8 @@ pub(crate) fn http_client() -> CoreResult<&'static reqwest::Client> {
     if let Some(c) = CLIENT.get() {
         return Ok(c);
     }
+    // TLS 암호 구현은 ring 사용 (aws-lc-rs보다 작음, D-017). 이미 설치돼 있으면 무시.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent(format!("DoteuuServerEngine/{ENGINE_VERSION}"))
         .connect_timeout(Duration::from_secs(15))
