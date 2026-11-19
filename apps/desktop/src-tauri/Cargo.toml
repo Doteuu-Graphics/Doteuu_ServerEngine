@@ -14,11 +14,12 @@ crate-type = ["rlib"]
 [dependencies]
 dse-core.workspace = true
 dse-api.workspace = true
-tauri = { version = "2.11.6", features = [] }
+tauri = { version = "2.11.6", features = ["tray-icon"] }
 tokio = { version = "1.54.1", features = ["net"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "ansi", "std"] }
 tauri-plugin-opener = "2.7.3"
+tauri-plugin-single-instance = "2.5.5"
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
