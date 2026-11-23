@@ -25,6 +25,7 @@ pub use engine::{
     BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus, GameMode, ImportedArchive,
     InstanceStatus, InstanceSummary, NetworkSettings, STOP_GRACE, UpdateNetworkSettings,
+    UpdateUiPreferences,
 };
 pub use error::{CoreError, CoreResult};
 pub use instance::InstanceId;

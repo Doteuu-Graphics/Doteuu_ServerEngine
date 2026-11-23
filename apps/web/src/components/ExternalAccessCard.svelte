@@ -7,18 +7,19 @@
     type ExternalStatus,
     type InstanceSummary,
     type NatKind,
-    type NetworkSettings,
     type UpnpState,
   } from '../lib/api';
   import { friendlyError } from '../lib/labels';
+  import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
 
   let {
     instance,
-    onPortChanged,
+    startEditing = false,
   }: {
     instance: InstanceSummary;
-    onPortChanged: () => void;
+    /** 개요의 "인터넷에 공개하기"로 들어오면 공개 설정을 바로 연다 */
+    startEditing?: boolean;
   } = $props();
 
   const ROUTE: Record<ExternalRoute, { tone: 'ok' | 'warn' | 'bad'; title: string; body: string }> = {
@@ -71,33 +72,18 @@
   };
 
   let status = $state<ExternalStatus | null>(null);
-  let settings = $state<NetworkSettings | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
   let diagnosing = $state(false);
-  let showIp = $state(false);
-  let copied = $state(false);
 
   // 공개 설정 폼
   let editing = $state(false);
   let access = $state<ExternalAccess>('allowlist');
   let playersText = $state('');
 
-  // 포트 묶음 폼
-  let showBlock = $state(false);
-  let blockStart = $state(0);
-  let blockEnd = $state(0);
-  let blockForwarded = $state(false);
-
   let result = $derived(store.diagnosis);
   let route = $derived(result ? ROUTE[result.route] : null);
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
-  let friendAddress = $derived(
-    status?.exposed && result?.publicIp ? `${result.publicIp}:${status.port}` : null,
-  );
-  let shownAddress = $derived(
-    friendAddress ? (showIp ? friendAddress : `***.***.***.***:${status?.port}`) : null,
-  );
   let names = $derived(
     playersText
       .split(/[,\n]/)
@@ -109,17 +95,13 @@
     const id = instance.id;
     status = null;
     editing = false;
-    Promise.all([api.externalStatus(id), api.networkSettings()])
-      .then(([s, n]) => {
+    api
+      .externalStatus(id)
+      .then((s) => {
         if (id !== instance.id) return;
         status = s;
-        settings = n;
         access = s.exposed ? s.access : 'allowlist';
-        blockStart = n.portBlock.start;
-        blockEnd = n.portBlock.end;
-        blockForwarded = n.blockForwarded;
-        // 공개된 서버는 친구에게 보낼 주소가 필요하므로 공인 IP를 한 번 확인한다
-        if (s.exposed && !store.diagnosis) diagnose();
+        editing = startEditing && !s.exposed;
       })
       .catch((e) => (error = message(e)));
   });
@@ -139,25 +121,6 @@
     }
   }
 
-  async function saveBlock() {
-    busy = true;
-    error = null;
-    try {
-      settings = await api.updateNetworkSettings({
-        portBlockStart: Number(blockStart),
-        portBlockEnd: Number(blockEnd),
-        blockForwarded,
-      });
-      status = await api.externalStatus(instance.id);
-      showBlock = false;
-      await diagnose();
-    } catch (e) {
-      error = message(e);
-    } finally {
-      busy = false;
-    }
-  }
-
   async function apply(enabled: boolean) {
     if (enabled && access === 'allowlist' && names.length === 0 && !status?.players.length) {
       error = '아는 사람만 접속하게 하려면 게이머태그를 한 명 이상 입력해 주세요.';
@@ -169,7 +132,6 @@
       status = await api.configureExternal(instance.id, { enabled, access, players: names });
       playersText = '';
       editing = false;
-      onPortChanged();
       if (status.exposed && !store.diagnosis) await diagnose();
     } catch (e) {
       error = message(e);
@@ -178,16 +140,6 @@
     }
   }
 
-  async function copyAddress() {
-    if (!friendAddress) return;
-    try {
-      await navigator.clipboard.writeText(friendAddress);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    } catch {
-      showIp = true;
-    }
-  }
 </script>
 
 <section class="panel">
@@ -205,29 +157,17 @@
   {/if}
 
   {#if status?.exposed && status.blockForwarded}
-    <div class="friend">
-      <p class="muted small">친구에게 보낼 주소</p>
-      {#if shownAddress}
-        <div class="address">
-          <code>{shownAddress}</code>
-          <button class="small-btn" onclick={copyAddress}>{copied ? '복사됨' : '복사'}</button>
-          <button class="link" onclick={() => (showIp = !showIp)}>{showIp ? '가리기' : '보기'}</button>
-        </div>
-      {:else}
-        <p class="small">{diagnosing ? '공인 IP 확인 중…' : '공인 IP를 확인하지 못했어요. 다시 진단해 주세요.'}</p>
-      {/if}
-      <p class="muted small">
-        {status.access === 'allowlist'
-          ? `허용 목록의 사람만 접속할 수 있어요 (${status.players.length}명)`
-          : '주소를 아는 Xbox 계정 사용자는 누구나 접속할 수 있어요'}
-        {#if status.access === 'allowlist' && status.players.length}: {status.players.join(', ')}{/if}
-      </p>
-    </div>
+    <p class="muted small">
+      {status.access === 'allowlist'
+        ? `허용 목록의 사람만 접속할 수 있어요 (${status.players.length}명)`
+        : '주소를 아는 Xbox 계정 사용자는 누구나 접속할 수 있어요'}
+      {#if status.access === 'allowlist' && status.players.length}: {status.players.join(', ')}{/if}
+    </p>
   {/if}
 
   {#if status && !status.blockForwarded}
     <p class="notice small">
-      공유기에 포트 묶음 <code>{status.portBlock.start}–{status.portBlock.end}</code>을 포워딩한 뒤 아래 포트 묶음 설정에서 확인해 주세요.
+      공유기에 포트 묶음 <code>{status.portBlock.start}–{status.portBlock.end}</code>을 포워딩한 뒤 설정의 네트워크 메뉴에서 확인해 주세요.
     </p>
   {/if}
 
@@ -267,24 +207,9 @@
   {/if}
 
   <div class="tools">
-    <button class="link" onclick={() => (showBlock = !showBlock)}>{showBlock ? '▾' : '▸'} 포트 묶음 설정</button>
+    <a class="link" href={href.settings('network')}>포트 묶음 설정</a>
     <button class="link" onclick={diagnose} disabled={diagnosing}>{diagnosing ? '진단 중…' : result ? '네트워크 다시 진단' : '네트워크 진단'}</button>
   </div>
-
-  {#if showBlock && settings}
-    <div class="form">
-      <p class="muted small">공유기에서 이 PC로 포워딩한 범위를 입력하세요 (TCP/UDP, 외부·내부 같은 번호). 비공개 서버는 {settings.localBlock.start}–{settings.localBlock.end}를 쓰므로 이 범위는 포워딩하지 마세요.</p>
-      <div class="row">
-        <label class="field"><span class="small">시작 포트</span><input type="number" min="1024" max="65535" bind:value={blockStart} /></label>
-        <label class="field"><span class="small">끝 포트</span><input type="number" min="1024" max="65535" bind:value={blockEnd} /></label>
-      </div>
-      <label class="radio">
-        <input type="checkbox" bind:checked={blockForwarded} />
-        <span>공유기에 이 범위를 이 PC로 포워딩했어요</span>
-      </label>
-      <div class="actions"><button class="primary" disabled={busy} onclick={saveBlock}>저장</button></div>
-    </div>
-  {/if}
 
   {#if result && route}
     <div class="verdict {route.tone}">
@@ -311,7 +236,7 @@
 
 <style>
   .panel {
-    margin-top: 12px;
+    margin-top: 0;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -330,27 +255,6 @@
   h2 {
     font-size: 0.95rem;
     margin: 0;
-  }
-
-  .friend {
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: var(--bg);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .address {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-
-  .address code {
-    font-size: 1.1rem;
-    font-weight: 600;
   }
 
   .form {
@@ -387,11 +291,6 @@
     width: 100%;
   }
 
-  .row {
-    display: flex;
-    gap: 10px;
-  }
-
   .actions {
     display: flex;
     gap: 8px;
@@ -403,11 +302,6 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-  }
-
-  .small-btn {
-    padding: 2px 10px;
-    font-size: 0.8rem;
   }
 
   .verdict {
@@ -452,16 +346,13 @@
     min-width: 0;
   }
 
-  code {
-    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  }
-
   .link {
     border: none;
     background: transparent;
     color: var(--accent);
     padding: 0;
     font-size: 0.8rem;
+    text-decoration: none;
   }
 
   .notice {

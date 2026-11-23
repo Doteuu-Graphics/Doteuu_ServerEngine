@@ -22,7 +22,8 @@ use axum::{extract::DefaultBodyLimit, routing::post};
 use dse_core::{
     BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, Engine,
     EngineInfo, ExternalStatus, ImportedArchive, InstanceId, InstanceSummary, NetworkSettings,
-    Principal, UpdateNetworkSettings, instance::Channel,
+    Principal, UpdateNetworkSettings, UpdateUiPreferences, config::UiPreferences,
+    instance::Channel,
     netdiag::NetworkDiagnosis,
     provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
 };
@@ -85,6 +86,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/network/diagnose", post(diagnose_network))
         .route("/network/settings", get(network_settings).put(update_network_settings))
         .route("/instances/{id}/external", get(external_status).put(configure_external))
+        .route("/ui/preferences", get(ui_preferences).put(update_ui_preferences))
         .route("/tasks/{id}", get(get_task))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
@@ -226,6 +228,21 @@ async fn update_network_settings(
     Json(body): Json<UpdateNetworkSettings>,
 ) -> ApiResult<Json<NetworkSettings>> {
     Ok(Json(state.engine.update_network_settings(&who, body)?))
+}
+
+async fn ui_preferences(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<UiPreferences>> {
+    Ok(Json(state.engine.ui_preferences(&who)?))
+}
+
+async fn update_ui_preferences(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<UpdateUiPreferences>,
+) -> ApiResult<Json<UiPreferences>> {
+    Ok(Json(state.engine.update_ui_preferences(&who, body)?))
 }
 
 async fn external_status(

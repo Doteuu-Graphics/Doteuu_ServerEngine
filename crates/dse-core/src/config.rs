@@ -22,6 +22,8 @@ pub struct EngineConfig {
     pub api: ApiConfig,
     #[serde(default)]
     pub network: NetworkConfig,
+    #[serde(default)]
+    pub ui: UiPreferences,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +31,36 @@ pub struct ApiConfig {
     /// 고정 포트. 없으면 셸 기본값 (데스크톱 배포: 임의 포트, Headless: 25580)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+}
+
+/// 화면 테마
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// 서버 목록 보기 방식
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerListView {
+    #[default]
+    List,
+    Card,
+    Icon,
+}
+
+/// 화면 환경설정
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiPreferences {
+    #[serde(default)]
+    pub theme: ThemePreference,
+    #[serde(default)]
+    pub server_view: ServerListView,
 }
 
 /// 외부 접속 설정 (M1.5)
@@ -87,6 +119,7 @@ impl Default for EngineConfig {
             schema_version: CONFIG_SCHEMA_VERSION,
             api: ApiConfig::default(),
             network: NetworkConfig::default(),
+            ui: UiPreferences::default(),
         }
     }
 }

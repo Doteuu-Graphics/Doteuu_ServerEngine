@@ -132,6 +132,7 @@ impl StatsHub {
         let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
         let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut host_primed = false;
         loop {
             interval.tick().await;
             let (ids, host) = {
@@ -173,14 +174,20 @@ impl StatsHub {
             if host {
                 sys.refresh_cpu_usage();
                 sys.refresh_memory();
-                let _ = self.events.send(EngineEvent::Host {
-                    stats: HostStats {
-                        cpu_percent: sys.global_cpu_usage(),
-                        memory_used_bytes: sys.used_memory(),
-                        memory_total_bytes: sys.total_memory(),
-                        cpu_count: cpus,
-                    },
-                });
+                // 첫 CPU 값은 비교할 이전 측정이 없어 부정확하므로 보내지 않는다
+                if host_primed {
+                    let _ = self.events.send(EngineEvent::Host {
+                        stats: HostStats {
+                            cpu_percent: sys.global_cpu_usage(),
+                            memory_used_bytes: sys.used_memory(),
+                            memory_total_bytes: sys.total_memory(),
+                            cpu_count: cpus,
+                        },
+                    });
+                }
+                host_primed = true;
+            } else {
+                host_primed = false;
             }
         }
     }

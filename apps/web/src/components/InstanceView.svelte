@@ -1,22 +1,37 @@
 <script lang="ts">
   import { api, ApiError, type InstanceSummary } from '../lib/api';
-  import { STATUS_LABEL, friendlyError } from '../lib/labels';
+  import { friendlyError } from '../lib/labels';
+  import { SERVER_MENU, href, router, type ServerSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import ConsoleTab from './ConsoleTab.svelte';
+  import ExternalAccessCard from './ExternalAccessCard.svelte';
   import OverviewTab from './OverviewTab.svelte';
 
-  let { instance }: { instance: InstanceSummary } = $props();
+  let { instance, section }: { instance: InstanceSummary; section: ServerSection } = $props();
 
-  let tab = $state<'overview' | 'console'>('overview');
+  let publishIntent = $state(false);
   let busy = $state(false);
   let actionError = $state<string | null>(null);
 
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
+  let title = $derived(SERVER_MENU.find((m) => m.id === section)?.label ?? '');
 
-  // 보고 있는 것만 구독: 통계는 항상, 콘솔은 콘솔 탭일 때만
+  // 보고 있는 것만 구독: 통계는 개요, 콘솔은 콘솔 화면일 때만
   $effect(() => {
-    store.watch(instance.id, tab === 'console' ? instance.id : null);
+    store.watch(
+      section === 'overview' ? instance.id : null,
+      section === 'console' ? instance.id : null,
+    );
   });
+
+  $effect(() => {
+    if (section !== 'network') publishIntent = false;
+  });
+
+  function openPublish() {
+    publishIntent = true;
+    router.go(href.server(instance.id, 'network'));
+  }
 
   async function act(action: 'start' | 'stop' | 'restart' | 'kill') {
     if (
@@ -40,8 +55,7 @@
 
 <section class="instance">
   <header>
-    <h1>{instance.name}</h1>
-    <span class="badge {instance.status}">{STATUS_LABEL[instance.status]}</span>
+    <h1>{title}</h1>
     <div class="actions">
       {#if active}
         <button onclick={() => act('restart')} disabled={busy || instance.status === 'stopping'}>
@@ -58,23 +72,20 @@
   </header>
 
   {#if actionError}
-    <div class="banner danger">{actionError}</div>
+    <div class="banner danger" role="alert">{actionError}</div>
   {/if}
 
-  <div class="tabs" role="tablist">
-    <button role="tab" aria-selected={tab === 'overview'} class:on={tab === 'overview'} onclick={() => (tab = 'overview')}>
-      개요
-    </button>
-    <button role="tab" aria-selected={tab === 'console'} class:on={tab === 'console'} onclick={() => (tab = 'console')}>
-      콘솔
-    </button>
-  </div>
-
   <div class="body">
-    {#if tab === 'overview'}
-      <OverviewTab {instance} />
-    {:else}
+    {#if section === 'overview'}
+      <OverviewTab
+        {instance}
+        onPublish={openPublish}
+        onOpenConsole={() => router.go(href.server(instance.id, 'console'))}
+      />
+    {:else if section === 'console'}
       <ConsoleTab {instance} />
+    {:else}
+      <ExternalAccessCard {instance} startEditing={publishIntent} />
     {/if}
   </div>
 </section>
@@ -85,45 +96,32 @@
     flex: 1 0 auto;
     display: flex;
     flex-direction: column;
+    width: 100%;
+    max-width: 960px;
   }
 
   header {
     display: flex;
     align-items: center;
     gap: 12px;
-    flex-wrap: wrap;
+    min-width: 0;
+    min-height: 38px;
   }
 
   h1 {
     margin: 0;
     font-size: 1.4rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .actions {
     margin-left: auto;
     display: flex;
     gap: 8px;
-  }
-
-  .tabs {
-    display: flex;
-    gap: 4px;
-    margin-top: 16px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .tabs button {
-    border: none;
-    border-bottom: 2px solid transparent;
-    border-radius: 0;
-    background: transparent;
-    color: var(--muted);
-    padding: 8px 14px;
-  }
-
-  .tabs button.on {
-    color: var(--text);
-    border-bottom-color: var(--accent);
+    flex: none;
   }
 
   .body {
@@ -134,9 +132,44 @@
   }
 
   @media (max-width: 720px) {
+    .instance {
+      /* 하단 고정 버튼에 내용이 가려지지 않게 */
+      padding-bottom: calc(72px + env(safe-area-inset-bottom));
+    }
+
+    header {
+      min-height: 0;
+    }
+
+    /* 휴대폰은 위쪽 메뉴에 현재 화면이 표시된다 */
+    h1 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .body {
+      padding-top: 0;
+    }
+
     .actions {
-      margin-left: 0;
-      width: 100%;
+      position: fixed;
+      z-index: 10;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      margin: 0;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+    }
+
+    .actions button {
+      flex: 1;
+      min-height: 44px;
+      padding: 8px 6px;
     }
   }
 </style>

@@ -69,6 +69,15 @@ const put = <T>(path: string, body: unknown) =>
 
 // ---- 타입 (추후 Rust 타입에서 자동 생성 예정) ----
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+export type ServerListView = 'list' | 'card' | 'icon';
+
+export interface UiPreferences {
+  theme: ThemePreference;
+  serverView: ServerListView;
+}
+
 export interface EngineInfo {
   name: string;
   version: string;
@@ -261,6 +270,8 @@ export const api = {
   command: (i: string, command: string) => post<void>(`/instances/${id(i)}/command`, { command }),
   connection: (i: string) => request<ConnectionInfo>(`/instances/${id(i)}/connection`),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
+  uiPreferences: () => request<UiPreferences>('/ui/preferences'),
+  updateUiPreferences: (p: Partial<UiPreferences>) => put<UiPreferences>('/ui/preferences', p),
   networkSettings: () => request<NetworkSettings>('/network/settings'),
   updateNetworkSettings: (body: { portBlockStart: number; portBlockEnd: number; blockForwarded: boolean }) =>
     put<NetworkSettings>('/network/settings', body),

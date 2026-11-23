@@ -140,7 +140,7 @@
     <input
       bind:value={input}
       onkeydown={onKey}
-      placeholder={canSend ? '명령 입력 (예: list, say 안녕하세요) — 앞에 / 없이, ↑↓ 이전 명령' : '서버가 실행 중일 때 명령을 보낼 수 있어요'}
+      placeholder={canSend ? '명령 입력 (예: list, / 없이)' : '서버가 실행 중일 때 명령을 보낼 수 있어요'}
       disabled={!canSend || sending}
       maxlength="1024"
       autocomplete="off"
@@ -156,13 +156,14 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    /* 화면 높이에 맞춘 고정 높이 (머리글·탭·입력창·하단 정보 제외) */
-    height: max(300px, calc(100vh - 250px));
+    /* 화면 높이에 맞춘 고정 높이 (머리글·탭 제외) */
+    height: max(300px, calc(100dvh - 118px));
   }
 
   @media (max-width: 720px) {
     .console {
-      height: max(300px, 65vh);
+      /* 상단 바·제목·탭·하단 고정 버튼 제외 */
+      height: max(260px, calc(100dvh - 210px));
     }
   }
 
@@ -170,11 +171,11 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    background: #0b0d11;
-    color: #d6dae2;
+    background: var(--console-bg);
+    color: var(--console-text);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    font-family: ui-monospace, 'Cascadia Mono', 'D2Coding', Consolas, monospace;
+    font-family: var(--mono);
     font-size: 13px;
     position: relative;
   }
@@ -198,17 +199,17 @@
   }
 
   .row.engine {
-    color: #7aa2ff;
+    color: var(--console-engine);
   }
   .row.command {
-    color: #e6c07b;
+    color: var(--console-command);
   }
   .row.stderr,
   .row.error {
-    color: #ff7b7b;
+    color: var(--console-error);
   }
   .row.warn {
-    color: #e5b567;
+    color: var(--console-warn);
   }
 
   .empty {
@@ -235,7 +236,7 @@
   }
 
   .prompt {
-    font-family: ui-monospace, Consolas, monospace;
+    font-family: var(--mono);
     color: var(--muted);
   }
 

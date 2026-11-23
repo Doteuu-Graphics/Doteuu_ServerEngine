@@ -228,7 +228,7 @@
       </button>
       <button class="kind" disabled>
         <strong>자바 (바닐라)</strong>
-        <span class="muted small">준비 중이에요 (M6).</span>
+        <span class="muted small">곧 지원할 예정이에요.</span>
       </button>
     </div>
   {:else if step === 'settings'}

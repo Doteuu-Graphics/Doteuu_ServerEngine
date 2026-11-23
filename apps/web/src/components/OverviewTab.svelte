@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
   import {
     api,
     formatBytes,
@@ -7,11 +6,20 @@
     type ConnectionInfo,
     type InstanceSummary,
   } from '../lib/api';
+  import { copyText } from '../lib/clipboard';
   import { KIND_LABEL } from '../lib/labels';
   import { store } from '../lib/store.svelte';
-  import ExternalAccessCard from './ExternalAccessCard.svelte';
+  import ShareCard from './ShareCard.svelte';
 
-  let { instance }: { instance: InstanceSummary } = $props();
+  let {
+    instance,
+    onPublish,
+    onOpenConsole,
+  }: {
+    instance: InstanceSummary;
+    onPublish: () => void;
+    onOpenConsole: () => void;
+  } = $props();
 
   const ADDRESS_LABEL = {
     loopback: '같은 PC',
@@ -20,82 +28,77 @@
     other: '기타',
     virtual: '가상 어댑터',
   } as const;
-  const TIP_KEY = 'dse.tip.connect.dismissed';
 
   let conn = $state<ConnectionInfo | null>(null);
   let showVirtual = $state(false);
+  let copied = $state<string | null>(null);
+  let now = $state(Date.now());
+
   let addresses = $derived(
     conn ? conn.addresses.filter((a) => showVirtual || a.kind !== 'virtual') : [],
   );
   let virtualCount = $derived(conn ? conn.addresses.filter((a) => a.kind === 'virtual').length : 0);
-  let copied = $state<string | null>(null);
-  let now = $state(Date.now());
-  let tipHidden = $state(readTip());
-
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
   let stats = $derived(store.stats[instance.id] ?? null);
 
-  function loadConnection() {
+  $effect(() => {
     const id = instance.id;
     api.connection(id).then((c) => {
       if (id === instance.id) conn = c;
     });
-  }
-
-  $effect(() => {
-    void instance.id;
-    conn = null;
-    loadConnection();
   });
 
-  const clock = setInterval(() => (now = Date.now()), 1000);
-  onDestroy(() => clearInterval(clock));
-
-  function readTip(): boolean {
-    try {
-      return localStorage.getItem(TIP_KEY) === '1';
-    } catch {
-      return false;
-    }
-  }
-
-  function hideTip() {
-    tipHidden = true;
-    try {
-      localStorage.setItem(TIP_KEY, '1');
-    } catch {
-      /* 이번 화면에서만 숨김 */
-    }
-  }
+  // 실행 시간 표시는 서버가 켜져 있을 때만 갱신한다
+  $effect(() => {
+    if (!active) return;
+    now = Date.now();
+    const clock = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(clock);
+  });
 
   async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyText(text)) {
       copied = text;
       setTimeout(() => (copied = null), 1500);
-    } catch {
+    } else {
       prompt('주소를 복사하세요', text);
     }
   }
 </script>
 
-<div class="cards">
-  <div class="card">
-    <p class="muted small">CPU</p>
-    <p class="value">{active && stats ? `${stats.cpuPercent.toFixed(1)}%` : '-'}</p>
-  </div>
-  <div class="card">
-    <p class="muted small">메모리</p>
-    <p class="value">{active && stats ? formatBytes(stats.memoryBytes) : '-'}</p>
-  </div>
-  <div class="card">
-    <p class="muted small">실행 시간</p>
-    <p class="value">{active ? formatUptime(instance.startedAt, now) : '-'}</p>
-  </div>
-</div>
+<ShareCard {instance} {conn} {onPublish} />
 
-<section class="panel">
-  <h2>접속 주소</h2>
+{#if active}
+  <section class="panel metrics" aria-label="서버 상태">
+    <div>
+      <p class="muted small">CPU</p>
+      <p class="value">{stats ? `${stats.cpuPercent.toFixed(1)}%` : '측정 중'}</p>
+    </div>
+    <div>
+      <p class="muted small">메모리</p>
+      <p class="value">{stats ? formatBytes(stats.memoryBytes) : '측정 중'}</p>
+    </div>
+    <div>
+      <p class="muted small">실행 시간</p>
+      <p class="value">{formatUptime(instance.startedAt, now)}</p>
+    </div>
+  </section>
+{:else if instance.status === 'crashed'}
+  <section class="panel state crashed" role="alert">
+    <div>
+      <strong>서버가 비정상 종료됐어요</strong>
+      <p class="muted small">
+        {instance.lastExitCode !== null ? `종료 코드 ${instance.lastExitCode}. ` : ''}콘솔에서 마지막 로그를 확인해 보세요.
+      </p>
+    </div>
+    <button onclick={onOpenConsole}>콘솔 보기</button>
+  </section>
+{:else}
+  <p class="muted small stopped">서버가 꺼져 있어요. 시작하면 위 주소로 접속할 수 있어요.</p>
+{/if}
+
+<details class="panel">
+  <summary>다른 접속 주소</summary>
   {#if conn && conn.portV4}
     <ul class="addresses">
       {#each addresses as addr (addr.ip)}
@@ -109,31 +112,27 @@
     </ul>
     {#if virtualCount > 0}
       <button class="small-btn link" onclick={() => (showVirtual = !showVirtual)}>
-        {showVirtual ? '가상 어댑터 주소 숨기기' : `가상 어댑터 주소 ${virtualCount}개 더 보기 (WSL·VM용, 보통 쓰지 않음)`}
+        {showVirtual ? '가상 어댑터 주소 숨기기' : `가상 어댑터 주소 ${virtualCount}개 더 보기 (WSL·VM용)`}
       </button>
     {/if}
-    <p class="muted small">
-      마인크래프트 → 플레이 → 서버 → 서버 추가에서 주소와 포트({conn.portV4})를 입력하세요.
-      {#if conn.portV6}IPv6 포트는 {conn.portV6}입니다.{/if}
-    </p>
   {:else if conn}
-    <p class="muted small">server.properties에서 포트를 찾지 못했어요.</p>
+    <p class="muted small inner">server.properties에서 포트를 찾지 못했어요.</p>
   {:else}
-    <p class="muted small">불러오는 중…</p>
+    <p class="muted small inner">불러오는 중…</p>
   {/if}
+</details>
 
-  {#if !tipHidden && instance.kind === 'bedrock'}
-    <div class="tip">
-      <p>
-        <strong>접속이 안 되나요?</strong> 처음 시작할 때 Windows 방화벽 창이 뜨면 <em>허용</em>을 눌러 주세요.
-        같은 공유기의 기기는 같은 네트워크 주소로 접속해요. Tailscale 주소는 서버장 본인 기기용이고, 인터넷의 친구는 아래 외부 접속을 확인해 주세요.
-      </p>
-      <button class="small-btn" onclick={hideTip}>닫기</button>
-    </div>
-  {/if}
-</section>
-
-<ExternalAccessCard {instance} onPortChanged={loadConnection} />
+{#if instance.kind === 'bedrock'}
+  <details class="panel">
+    <summary>접속이 안 되나요?</summary>
+    <ul class="help">
+      <li>처음 시작할 때 Windows 방화벽 창이 뜨면 <strong>허용</strong>을 눌러 주세요.</li>
+      <li>같은 공유기의 기기는 같은 네트워크 주소로 접속해요.</li>
+      <li>Tailscale 주소는 서버장 본인 기기용이에요.</li>
+      <li>인터넷의 친구는 메뉴의 외부 접속을 확인해 주세요.</li>
+    </ul>
+  </details>
+{/if}
 
 <section class="panel">
   <h2>정보</h2>
@@ -156,39 +155,57 @@
 </section>
 
 <style>
-  .cards {
+  .metrics {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
   }
 
-  .card,
-  .panel {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-  }
-
-  .card .value {
-    margin: 4px 0 0;
-    font-size: 1.3rem;
+  .metrics .value {
+    margin: 2px 0 0;
+    font-size: 1.2rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .panel {
-    margin-top: 12px;
+  .state {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
 
-  h2 {
+  .state button {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .crashed {
+    border-color: var(--danger);
+  }
+
+  .stopped {
+    margin-top: 10px;
+    padding: 0 2px;
+  }
+
+  summary {
+    cursor: pointer;
     font-size: 0.95rem;
-    margin: 0 0 10px;
+    font-weight: 600;
+    min-height: 24px;
+  }
+
+  .inner {
+    margin-top: 10px;
   }
 
   .addresses {
     list-style: none;
-    margin: 0 0 8px;
+    margin: 10px 0 8px;
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -196,25 +213,25 @@
   }
 
   .addresses li {
-    display: flex;
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
-    flex-wrap: wrap;
   }
 
-  code {
-    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-    font-size: 0.95rem;
+  .addresses code {
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
   }
 
   .tag {
     font-size: 0.75rem;
-    padding: 1px 8px;
+    padding: 1px 6px;
     border-radius: 999px;
     border: 1px solid var(--border);
     color: var(--muted);
-    min-width: 88px;
     text-align: center;
+    white-space: nowrap;
   }
 
   .tag.lan {
@@ -227,38 +244,27 @@
     border-color: var(--accent);
   }
 
-  .small-btn {
-    padding: 2px 10px;
-    font-size: 0.8rem;
-  }
-
   .link {
     border: none;
     background: transparent;
     color: var(--muted);
     padding: 0;
-    margin-bottom: 8px;
   }
 
-  .tip {
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-    margin-top: 12px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: var(--bg);
+  .help {
+    margin: 10px 0 0;
+    padding-left: 18px;
     font-size: 0.85rem;
+    color: var(--muted);
   }
 
-  .tip p {
-    margin: 0;
-    flex: 1;
+  .help strong {
+    color: var(--text);
   }
 
   dl {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 8px 24px;
     margin: 0;
   }
@@ -272,8 +278,17 @@
   }
 
   @media (max-width: 720px) {
-    .cards {
-      grid-template-columns: 1fr 1fr;
+    .metrics .value {
+      font-size: 1rem;
+    }
+
+    .addresses li {
+      grid-template-columns: 88px minmax(0, 1fr) auto;
+      gap: 6px;
+    }
+
+    .addresses code {
+      font-size: 0.8rem;
     }
   }
 </style>

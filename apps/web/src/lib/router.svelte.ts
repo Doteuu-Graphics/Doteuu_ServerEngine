@@ -1,0 +1,74 @@
+// 화면 이동. 주소의 # 뒤를 쓰므로 뒤로 가기·새로고침이 동작하고, 엔진은 경로마다 처리할 필요가 없다.
+
+export type ServerSection = 'overview' | 'console' | 'network';
+export type SettingsSection = 'appearance' | 'network' | 'about';
+
+export type Route =
+  | { page: 'dashboard' }
+  | { page: 'servers' }
+  | { page: 'create' }
+  | { page: 'server'; id: string; section: ServerSection }
+  | { page: 'settings'; section: SettingsSection };
+
+export const SERVER_MENU: { id: ServerSection; label: string; icon: string }[] = [
+  { id: 'overview', label: '개요', icon: 'overview' },
+  { id: 'console', label: '콘솔', icon: 'console' },
+  { id: 'network', label: '외부 접속', icon: 'network' },
+];
+
+export const SETTINGS_MENU: { id: SettingsSection; label: string; icon: string }[] = [
+  { id: 'appearance', label: '화면', icon: 'appearance' },
+  { id: 'network', label: '네트워크', icon: 'network' },
+  { id: 'about', label: '정보', icon: 'info' },
+];
+
+export const href = {
+  dashboard: '#/',
+  servers: '#/servers',
+  create: '#/servers/new',
+  server: (id: string, section: ServerSection = 'overview') =>
+    `#/servers/${encodeURIComponent(id)}/${section}`,
+  settings: (section: SettingsSection = 'appearance') => `#/settings/${section}`,
+};
+
+export function parseRoute(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (parts[0] === 'servers') {
+    if (parts.length === 1) return { page: 'servers' };
+    if (parts[1] === 'new') return { page: 'create' };
+    const section = SERVER_MENU.find((m) => m.id === parts[2])?.id ?? 'overview';
+    return { page: 'server', id: decodeURIComponent(parts[1]), section };
+  }
+  if (parts[0] === 'settings') {
+    return {
+      page: 'settings',
+      section: SETTINGS_MENU.find((m) => m.id === parts[1])?.id ?? 'appearance',
+    };
+  }
+  return { page: 'dashboard' };
+}
+
+class Router {
+  route = $state<Route>(parseRoute(location.hash));
+  /** 설정에서 나갈 때 돌아갈 메인 화면 */
+  settingsExit = $state<string>(href.dashboard);
+
+  constructor() {
+    this.#remember(this.route);
+    window.addEventListener('hashchange', () => {
+      this.route = parseRoute(location.hash);
+      this.#remember(this.route);
+    });
+  }
+
+  go(target: string) {
+    location.hash = target;
+  }
+
+  #remember(route: Route) {
+    if (route.page === 'dashboard') this.settingsExit = href.dashboard;
+    else if (route.page !== 'settings') this.settingsExit = href.servers;
+  }
+}
+
+export const router = new Router();
