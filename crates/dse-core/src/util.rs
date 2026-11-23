@@ -83,6 +83,49 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// 살아 있는 동안 이 스레드의 CPU·디스크 우선순위를 낮춘다. 마인크래프트 서버의 자원을 뺏지 않기 위함이다.
+/// 스레드를 되돌려 주기 전에 원래대로 돌아가도록 같은 스레드에서 만들고 버려야 한다.
+pub struct BackgroundPriority {
+    #[cfg(windows)]
+    active: bool,
+    _same_thread: std::marker::PhantomData<*const ()>,
+}
+
+impl BackgroundPriority {
+    #[cfg(windows)]
+    pub fn enter() -> Self {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+        };
+        // SAFETY: 현재 스레드의 의사 핸들에 우선순위만 바꾼다
+        let active = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) } != 0;
+        Self {
+            active,
+            _same_thread: std::marker::PhantomData,
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn enter() -> Self {
+        Self {
+            _same_thread: std::marker::PhantomData,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for BackgroundPriority {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END,
+        };
+        if self.active {
+            // SAFETY: enter와 같은 스레드에서 우선순위를 되돌린다 (!Send로 보장)
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

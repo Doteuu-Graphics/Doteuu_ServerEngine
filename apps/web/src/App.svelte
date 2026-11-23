@@ -33,6 +33,17 @@
     {#if store.error}
       <div class="banner danger">{store.error}</div>
     {/if}
+    {#if store.flash}
+      <div class="flash" role="status">
+        <div>
+          <p>{store.flash.text}</p>
+          {#if store.flash.path}
+            <code>{store.flash.path}</code>
+          {/if}
+        </div>
+        <button class="small-btn" onclick={() => (store.flash = null)}>닫기</button>
+      </div>
+    {/if}
 
     {#if route.page === 'dashboard'}
       <Dashboard />
@@ -75,6 +86,36 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
+  }
+
+  .flash {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--ok);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .flash div {
+    min-width: 0;
+  }
+
+  .flash p {
+    margin: 0 0 2px;
+  }
+
+  .flash code {
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .flash button {
+    flex: none;
   }
 
   .missing h1 {

@@ -1,13 +1,15 @@
 mod control;
 mod create;
 mod external;
+mod manage;
+mod players;
 mod preferences;
 mod properties;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
     time::Instant,
 };
 
@@ -15,6 +17,10 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
+pub use manage::{
+    DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
+};
+pub use players::{PlayerEntry, PlayersView, SetAllowlisted, SetPlayerPermission};
 pub use preferences::UpdateUiPreferences;
 pub use properties::{ServerProperties, UpdateProperties, UpdatePropertiesRaw};
 pub use external::{
@@ -42,7 +48,7 @@ pub struct Engine {
     started_at: Instant,
     data_root: DataRoot,
     config: RwLock<EngineConfig>,
-    instances: RwLock<BTreeMap<InstanceId, InstanceRecord>>,
+    instances: Arc<RwLock<BTreeMap<InstanceId, InstanceRecord>>>,
     tasks: TaskManager,
     /// 생성 중인 인스턴스가 예약한 포트
     reserved_ports: Mutex<HashSet<u16>>,
@@ -53,6 +59,8 @@ pub struct Engine {
     stats: Arc<StatsHub>,
     /// 외부 공개 변경을 한 번에 하나씩 처리
     external_ops: tokio::sync::Mutex<()>,
+    /// 서버 폴더 열기 (데스크톱 셸만 등록)
+    folder_opener: OnceLock<manage::FolderOpener>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +80,8 @@ pub struct EngineInfo {
     pub data_root: PathBuf,
     pub data_root_mode: DataRootMode,
     pub instance_count: usize,
+    /// 이 호출자가 서버 폴더를 열 수 있는지 (데스크톱 앱의 로컬 사용자만)
+    pub can_open_folder: bool,
 }
 
 /// 서버 실행 상태 (runtime 모듈이 갱신)
@@ -100,6 +110,8 @@ pub struct InstanceSummary {
     /// 현재 실행이 시작된 시각
     pub started_at: Option<String>,
     pub last_exit_code: Option<i32>,
+    /// 지금 접속 중인 플레이어 수
+    pub players_online: usize,
 }
 
 impl Engine {
@@ -133,12 +145,13 @@ impl Engine {
             started_at: Instant::now(),
             data_root,
             config: RwLock::new(config),
-            instances: RwLock::new(instances),
+            instances: Arc::new(RwLock::new(instances)),
             tasks: TaskManager::new(events.clone()),
             reserved_ports: Mutex::new(HashSet::new()),
             runtimes,
             stats: StatsHub::new(events.clone(), pid_of),
             external_ops: tokio::sync::Mutex::new(()),
+            folder_opener: OnceLock::new(),
             events,
         })
     }
@@ -179,6 +192,7 @@ impl Engine {
             data_root: self.data_root.path().to_owned(),
             data_root_mode: self.data_root.mode(),
             instance_count: self.instances.read().expect("instances lock").len(),
+            can_open_folder: self.can_open_folder(who),
         })
     }
 
@@ -227,15 +241,25 @@ fn summarize(record: &InstanceRecord, runtime: Option<&InstanceRuntime>) -> Inst
         pid: snap.pid,
         started_at: snap.started_at,
         last_exit_code: snap.last_exit_code,
+        players_online: runtime.map_or(0, InstanceRuntime::online_count),
     }
 }
 
-/// 이전 실행이 중단되며 남긴 생성 중 폴더(`.staging-*`)와 받다 만 파일(`*.part`)을 지운다.
+/// 이전 실행이 중단되며 남긴 생성 중·삭제 중 폴더, 만들다 만 월드 사본, 받다 만 파일(`*.part`)을 지운다.
 fn cleanup_leftovers(root: &DataRoot) {
     if let Ok(entries) = std::fs::read_dir(root.instances_dir()) {
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(create::STAGING_PREFIX) {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(create::STAGING_PREFIX) || name.starts_with(manage::DELETING_PREFIX) {
                 tracing::info!("removing leftover {}", entry.path().display());
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(root.backups_dir().join(manage::WORLD_COPIES_DIR)) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(manage::PARTIAL_PREFIX) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }

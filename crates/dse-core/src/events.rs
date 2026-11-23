@@ -21,6 +21,15 @@ pub enum EngineEvent {
         instance_id: InstanceId,
         line: ConsoleLine,
     },
+    /// 접속자 수 변화. 이름은 싣지 않고, 필요한 화면이 REST로 다시 읽는다.
+    #[serde(rename_all = "camelCase")]
+    Players {
+        instance_id: InstanceId,
+        online: usize,
+    },
+    /// 서버가 삭제되어 목록에서 빠졌다
+    #[serde(rename_all = "camelCase")]
+    InstanceRemoved { instance_id: InstanceId },
     /// 오래 걸리는 작업(생성 등)의 상태·진행률 변화
     Task { task: TaskInfo },
     /// 서버 프로세스 자원 사용량 (구독 중인 인스턴스만, 2초 간격). 실행 중이 아니면 `stats`가 없음

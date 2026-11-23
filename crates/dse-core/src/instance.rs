@@ -139,6 +139,13 @@ impl Default for BackupPolicy {
     }
 }
 
+/// 이 서버에 접속한 적 있는 플레이어. `permissions.json`은 XUID만 담아 이름을 보여 주려면 필요하다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownPlayer {
+    pub name: String,
+    pub xuid: String,
+}
+
 /// `instance.toml` 내용
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceManifest {
@@ -155,6 +162,8 @@ pub struct InstanceManifest {
     pub eula: Option<EulaConsent>,
     #[serde(default)]
     pub backup: BackupPolicy,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_players: Vec<KnownPlayer>,
 }
 
 impl InstanceManifest {
@@ -170,6 +179,7 @@ impl InstanceManifest {
             run: RunConfig::default(),
             eula: None,
             backup: BackupPolicy::default(),
+            known_players: Vec::new(),
         })
     }
 

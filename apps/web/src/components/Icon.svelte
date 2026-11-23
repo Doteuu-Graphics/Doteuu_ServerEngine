@@ -10,6 +10,8 @@
     back: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
     overview: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
     console: '<path d="M5 7l5 5-5 5M13 18h6"/>',
+    users:
+      '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 4.2a4 4 0 0 1 0 7.6M18.5 14.3A6 6 0 0 1 22 20v1"/>',
     network:
       '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     appearance:
@@ -20,6 +22,8 @@
     icons:
       '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    wrench:
+      '<path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L3 18v3h3l6.5-6.5a4 4 0 0 0 5.2-5.2l-2.6 2.6-2.8-.7-.7-2.8 2.6-2.6a4 4 0 0 0 .5.5Z"/>',
     sliders:
       '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>',
   };

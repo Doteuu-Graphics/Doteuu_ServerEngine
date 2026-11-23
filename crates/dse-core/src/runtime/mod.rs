@@ -10,6 +10,7 @@ pub mod console;
 mod conpty;
 #[cfg(windows)]
 mod job;
+pub mod players;
 mod process;
 pub mod text;
 
@@ -31,6 +32,18 @@ use crate::{
     util::now_rfc3339,
 };
 use console::{ConsoleBuffer, ConsolePage, ConsoleStream};
+use players::{OnlinePlayer, PlayerEvent, PlayerRoster};
+
+/// 플레이어가 접속할 때 호출된다 (아는 플레이어 기록용)
+pub type PlayerSeen = Arc<dyn Fn(&OnlinePlayer) + Send + Sync>;
+
+struct PlayerHook(Option<PlayerSeen>);
+
+impl std::fmt::Debug for PlayerHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PlayerHook")
+    }
+}
 
 /// 명령 한 줄 최대 길이
 pub const MAX_COMMAND_LEN: usize = 1_024;
@@ -76,6 +89,8 @@ struct RunState {
     kill: Option<Arc<Notify>>,
     /// 사용자가 정지/강제 종료를 요청했는지 (종료 후 Stopped vs Crashed 판정)
     stop_requested: bool,
+    /// 서버를 삭제하는 중이라 시작할 수 없다
+    delete_locked: bool,
 }
 
 /// 인스턴스 하나의 실행 상태
@@ -85,18 +100,47 @@ pub struct InstanceRuntime {
     status: watch::Sender<InstanceStatus>,
     state: Mutex<RunState>,
     console: Mutex<ConsoleBuffer>,
+    players: Mutex<PlayerRoster>,
+    on_player: PlayerHook,
     events: broadcast::Sender<EngineEvent>,
 }
 
 impl InstanceRuntime {
     pub fn new(id: InstanceId, events: broadcast::Sender<EngineEvent>) -> Arc<Self> {
+        Self::build(id, events, None)
+    }
+
+    pub fn with_player_hook(
+        id: InstanceId,
+        events: broadcast::Sender<EngineEvent>,
+        on_player: PlayerSeen,
+    ) -> Arc<Self> {
+        Self::build(id, events, Some(on_player))
+    }
+
+    fn build(
+        id: InstanceId,
+        events: broadcast::Sender<EngineEvent>,
+        on_player: Option<PlayerSeen>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             id,
             status: watch::channel(InstanceStatus::Stopped).0,
             state: Mutex::new(RunState::default()),
             console: Mutex::new(ConsoleBuffer::default()),
+            players: Mutex::new(PlayerRoster::default()),
+            on_player: PlayerHook(on_player),
             events,
         })
+    }
+
+    /// 지금 접속 중인 플레이어
+    pub fn online_players(&self) -> Vec<OnlinePlayer> {
+        self.players.lock().expect("players").list()
+    }
+
+    pub fn online_count(&self) -> usize {
+        self.players.lock().expect("players").len()
     }
 
     pub fn status(&self) -> InstanceStatus {
@@ -138,6 +182,9 @@ impl InstanceRuntime {
         if self.is_active() {
             return Err(CoreError::Conflict("server is already running".into()));
         }
+        if state.delete_locked {
+            return Err(CoreError::Conflict("server is being deleted".into()));
+        }
         if !spec.program.is_file() {
             return Err(CoreError::InvalidFile {
                 path: spec.program.clone(),
@@ -168,6 +215,7 @@ impl InstanceRuntime {
         // 잠금을 쥔 채로 상태를 바꿔 동시에 들어온 두 번째 start가 프로세스를 또 띄우지 않게 한다
         self.set_status(InstanceStatus::Starting);
         drop(state);
+        self.clear_players();
 
         self.engine_line(format!(
             "서버를 시작합니다 (PID {})",
@@ -189,6 +237,24 @@ impl InstanceRuntime {
             this.on_exit(run, code);
         });
         Ok(())
+    }
+
+    /// 삭제를 시작한다. 정지 상태에서만 되고, 풀기 전까지 시작할 수 없다.
+    /// `start`와 같은 잠금 안에서 검사해 재시작 작업이 끼어들지 못한다.
+    pub fn lock_for_delete(&self) -> CoreResult<()> {
+        let mut state = self.state.lock().expect("run state");
+        if self.is_active() {
+            return Err(CoreError::Conflict("stop the server before deleting it".into()));
+        }
+        if state.delete_locked {
+            return Err(CoreError::Conflict("server is already being deleted".into()));
+        }
+        state.delete_locked = true;
+        Ok(())
+    }
+
+    pub fn unlock_after_failed_delete(&self) {
+        self.state.lock().expect("run state").delete_locked = false;
     }
 
     /// 정상 종료 요청: 정지 명령 전송 → `grace` 안에 안 끝나면 강제 종료
@@ -307,6 +373,9 @@ impl InstanceRuntime {
                     {
                         self.set_status(InstanceStatus::Running);
                     }
+                    if kind == ConsoleStream::Stdout {
+                        self.observe_players(text);
+                    }
                     self.push_line(kind, text);
                 }
             }
@@ -327,6 +396,7 @@ impl InstanceRuntime {
         state.stop_requested = false;
         state.last_exit_code = code;
         drop(state);
+        self.clear_players();
 
         let code_text = code.map_or("알 수 없음".into(), |c| c.to_string());
         if requested {
@@ -336,6 +406,37 @@ impl InstanceRuntime {
             self.engine_line(format!("서버가 예기치 않게 종료되었습니다 (종료 코드 {code_text})"));
             self.set_status(InstanceStatus::Crashed);
         }
+    }
+
+    fn observe_players(&self, line: &str) {
+        let Some(event) = players::parse_line(line) else {
+            return;
+        };
+        let (changed, online) = {
+            let mut roster = self.players.lock().expect("players");
+            (roster.apply(&event), roster.len())
+        };
+        if let PlayerEvent::Joined(player) = &event
+            && let Some(hook) = &self.on_player.0
+        {
+            hook(player);
+        }
+        if changed {
+            self.send_players(online);
+        }
+    }
+
+    fn clear_players(&self) {
+        if self.players.lock().expect("players").clear() {
+            self.send_players(0);
+        }
+    }
+
+    fn send_players(&self, online: usize) {
+        let _ = self.events.send(EngineEvent::Players {
+            instance_id: self.id.clone(),
+            online,
+        });
     }
 
     fn set_status(&self, status: InstanceStatus) {

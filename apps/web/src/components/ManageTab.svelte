@@ -1,0 +1,305 @@
+<script lang="ts">
+  import { api, ApiError, formatBytes, type InstanceSummary } from '../lib/api';
+  import { friendlyError } from '../lib/labels';
+  import { href, router } from '../lib/router.svelte';
+  import { store } from '../lib/store.svelte';
+
+  let { instance }: { instance: InstanceSummary } = $props();
+
+  let draft = $state<string | null>(null);
+  let saving = $state(false);
+  let renameNotice = $state<string | null>(null);
+  let opening = $state(false);
+  let error = $state<string | null>(null);
+
+  let deleteOpen = $state(false);
+  let keepWorld = $state(true);
+  let confirmName = $state('');
+  let deleting = $state(false);
+
+  let name = $derived(draft ?? instance.name);
+  let trimmed = $derived(name.trim());
+  let nameProblem = $derived(
+    !trimmed
+      ? '이름을 입력해 주세요.'
+      : [...trimmed].length > 32
+        ? '32자 이하로 입력해 주세요.'
+        : trimmed.includes(';')
+          ? "';'는 쓸 수 없어요."
+          : null,
+  );
+  let nameChanged = $derived(trimmed !== instance.name);
+  let stopped = $derived(instance.status === 'stopped' || instance.status === 'crashed');
+  let confirmed = $derived(confirmName === instance.name);
+
+  // 삭제 중에 서버가 시작되면 확인 입력을 접는다
+  $effect(() => {
+    if (!stopped) {
+      deleteOpen = false;
+      confirmName = '';
+    }
+  });
+
+  function message(e: unknown): string {
+    return e instanceof ApiError ? `${friendlyError(e.code)} (${e.message})` : '요청을 처리하지 못했어요.';
+  }
+
+  async function rename(event: SubmitEvent) {
+    event.preventDefault();
+    if (nameProblem || !nameChanged) return;
+    saving = true;
+    error = null;
+    renameNotice = null;
+    try {
+      const result = await api.rename(instance.id, trimmed);
+      store.upsert(result.instance);
+      draft = null;
+      renameNotice = result.restartRequired
+        ? '앱의 이름을 바꿨어요. 게임 목록의 이름은 서버를 재시작하면 바뀌어요.'
+        : '이름을 바꿨어요.';
+    } catch (e) {
+      error = message(e);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function openFolder() {
+    opening = true;
+    error = null;
+    try {
+      await api.openFolder(instance.id);
+    } catch (e) {
+      error = message(e);
+    } finally {
+      opening = false;
+    }
+  }
+
+  async function remove(event: SubmitEvent) {
+    event.preventDefault();
+    if (!confirmed || !stopped) return;
+    const label = instance.name;
+    const id = instance.id;
+    deleting = true;
+    error = null;
+    try {
+      const result = await api.deleteInstance(id, { confirmName, keepWorld });
+      store.remove(id);
+      const pending = result.cleanupPending ? ' 일부 파일은 다음에 앱을 켤 때 마저 지워요.' : '';
+      store.flash = result.worldCopy
+        ? {
+            text: `${label} 서버를 삭제했어요. 월드 사본(${formatBytes(result.worldCopy.bytes)})을 남겼어요.${pending}`,
+            path: result.worldCopy.path,
+          }
+        : { text: `${label} 서버를 삭제했어요.${keepWorld ? ' 남길 월드가 없었어요.' : ''}${pending}` };
+      router.go(href.servers);
+    } catch (e) {
+      error = message(e);
+    } finally {
+      deleting = false;
+    }
+  }
+</script>
+
+<div class="manage">
+  {#if error}
+    <div class="banner danger" role="alert">{error}</div>
+  {/if}
+
+  <form class="panel" onsubmit={rename}>
+    <h2>서버 이름</h2>
+    <p class="muted small">앱과 게임 서버 목록에 함께 표시돼요.</p>
+    <div class="row">
+      <input
+        aria-label="서버 이름"
+        aria-invalid={nameProblem ? 'true' : undefined}
+        value={name}
+        maxlength="40"
+        autocomplete="off"
+        oninput={(e) => {
+          draft = e.currentTarget.value;
+          renameNotice = null;
+        }}
+      />
+      <button class="primary" type="submit" disabled={saving || !nameChanged || !!nameProblem}>
+        {saving ? '저장 중…' : '이름 저장'}
+      </button>
+    </div>
+    {#if nameProblem}
+      <p class="problem small">{nameProblem}</p>
+    {:else if renameNotice}
+      <p class="ok small" role="status">{renameNotice}</p>
+    {/if}
+  </form>
+
+  {#if store.info?.canOpenFolder}
+    <section class="panel">
+      <h2>서버 폴더</h2>
+      <p class="muted small">월드, 설정, 애드온 파일을 파일 탐색기에서 직접 볼 수 있어요.</p>
+      <div>
+        <button onclick={openFolder} disabled={opening}>{opening ? '여는 중…' : '폴더 열기'}</button>
+      </div>
+    </section>
+  {/if}
+
+  <section class="panel danger-zone">
+    <h2>서버 삭제</h2>
+    {#if !stopped}
+      <p class="muted small">실행 중인 서버는 삭제할 수 없어요. 먼저 서버를 정지해 주세요.</p>
+    {:else if !deleteOpen}
+      <p class="muted small">서버 파일과 월드를 이 기기에서 지워요.</p>
+      <div>
+        <button class="danger-text" onclick={() => (deleteOpen = true)}>서버 삭제…</button>
+      </div>
+    {:else}
+      <form class="confirm" onsubmit={remove}>
+        <label class="check">
+          <input type="checkbox" bind:checked={keepWorld} disabled={deleting} />
+          <span>삭제 전에 월드 사본 남기기</span>
+        </label>
+        {#if keepWorld}
+          <p class="muted small">월드와 설정 파일을 데이터 폴더의 백업 위치에 복사한 뒤 삭제해요. 월드가 크면 시간이 걸려요.</p>
+        {:else}
+          <p class="problem small" role="alert">월드가 영구히 사라지고 되돌릴 수 없어요.</p>
+        {/if}
+        <label class="field">
+          <span class="small">확인을 위해 서버 이름을 그대로 입력해 주세요: <strong>{instance.name}</strong></span>
+          <input bind:value={confirmName} autocomplete="off" spellcheck="false" disabled={deleting} />
+        </label>
+        <div class="row-buttons">
+          <button class="delete" type="submit" disabled={!confirmed || deleting}>
+            {deleting ? (keepWorld ? '사본 만들고 삭제 중…' : '삭제 중…') : '영구 삭제'}
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onclick={() => {
+              deleteOpen = false;
+              confirmName = '';
+              keepWorld = true;
+            }}
+          >
+            취소
+          </button>
+        </div>
+      </form>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .manage {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .banner {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .danger-zone {
+    border-color: var(--danger);
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .row,
+  .row-buttons {
+    display: flex;
+    gap: 8px;
+  }
+
+  input:not([type='checkbox']) {
+    font: inherit;
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  .row button {
+    flex: none;
+  }
+
+  .problem {
+    color: var(--danger);
+  }
+
+  .ok {
+    color: var(--ok);
+  }
+
+  .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .field strong {
+    overflow-wrap: anywhere;
+  }
+
+  .delete {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .delete:hover:not(:disabled) {
+    background: var(--danger);
+    filter: brightness(1.08);
+  }
+
+  @media (max-width: 720px) {
+    input:not([type='checkbox']),
+    button {
+      min-height: 44px;
+    }
+
+    .check {
+      min-height: 44px;
+    }
+
+    .row-buttons button {
+      flex: 1;
+    }
+  }
+</style>

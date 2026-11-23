@@ -1,6 +1,13 @@
 // 화면 문구 (한국어). 다국어(M2 이후)를 대비해 한곳에 모은다.
 
-import type { Difficulty, GameMode, InstanceStatus, ServerKind, TaskStep } from './api';
+import type {
+  Difficulty,
+  GameMode,
+  InstanceStatus,
+  PermissionLevel,
+  ServerKind,
+  TaskStep,
+} from './api';
 
 export const KIND_LABEL: Record<ServerKind, string> = { bedrock: '베드락', java: '자바' };
 
@@ -27,7 +34,19 @@ export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
   hard: '어려움',
 };
 
-export const TASK_STEPS: { step: TaskStep; label: string }[] = [
+export const PERMISSION_LABEL: Record<PermissionLevel, string> = {
+  visitor: '방문자',
+  member: '멤버',
+  operator: '운영자',
+};
+
+export const PERMISSION_HELP: Record<PermissionLevel, string> = {
+  visitor: '둘러볼 수만 있고 블록을 바꿀 수 없어요',
+  member: '블록을 놓고 부수며 일반 플레이를 해요',
+  operator: '명령어를 쓰고 다른 플레이어를 관리할 수 있어요',
+};
+
+export const TASK_STEPS:{ step: TaskStep; label: string }[] = [
   { step: 'resolve', label: '최신 버전 확인' },
   { step: 'download', label: '서버 파일 다운로드' },
   { step: 'verify', label: '파일 검증' },

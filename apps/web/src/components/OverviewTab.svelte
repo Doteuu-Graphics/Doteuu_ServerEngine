@@ -82,6 +82,10 @@
       <p class="muted small">실행 시간</p>
       <p class="value">{formatUptime(instance.startedAt, now)}</p>
     </div>
+    <div>
+      <p class="muted small">접속자</p>
+      <p class="value">{instance.playersOnline}명</p>
+    </div>
   </section>
 {:else if instance.status === 'crashed'}
   <section class="panel state crashed" role="alert">
@@ -157,7 +161,7 @@
 <style>
   .metrics {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
   }
 
@@ -285,6 +289,10 @@
     .addresses li {
       grid-template-columns: 88px minmax(0, 1fr) auto;
       gap: 6px;
+    }
+
+    .metrics {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .addresses code {

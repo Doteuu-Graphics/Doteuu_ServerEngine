@@ -79,7 +79,9 @@
               <span class="status {inst.status}"></span>
               <a class="name" href={href.server(inst.id)}>
                 <span class="title">{inst.name}</span>
-                <span class="muted small">{KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}</span>
+                <span class="muted small">
+                  {KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}{inst.status === 'running' ? ` · 접속 ${inst.playersOnline}명` : ''}
+                </span>
               </a>
               <span class="badge {inst.status}">{STATUS_LABEL[inst.status]}</span>
               <QuickAction instance={inst} onError={(m) => (error = m)} />

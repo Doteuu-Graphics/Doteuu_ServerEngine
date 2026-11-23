@@ -23,10 +23,12 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, Engine,
-    EngineInfo, ExternalStatus, ImportedArchive, InstanceId, InstanceSummary, NetworkSettings,
-    Principal, ServerProperties, UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw,
-    UpdateUiPreferences, config::UiPreferences,
+    BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
+    DeleteInstance, DeletedInstance, Engine, EngineInfo, ExternalStatus, ImportedArchive,
+    InstanceId, InstanceSummary, NetworkSettings, PlayersView, Principal, RenameInstance,
+    RenamedInstance, ServerProperties, SetAllowlisted, SetPlayerPermission,
+    UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
+    config::UiPreferences,
     instance::Channel,
     netdiag::NetworkDiagnosis,
     provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
@@ -85,6 +87,12 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
+        .route("/instances/{id}/name", put(rename_instance))
+        .route("/instances/{id}/delete", post(delete_instance))
+        .route("/instances/{id}/open-folder", post(open_server_folder))
+        .route("/instances/{id}/players", get(players))
+        .route("/instances/{id}/players/allowlist", put(set_allowlisted))
+        .route("/instances/{id}/players/permission", put(set_player_permission))
         .route(
             "/provision/bedrock/archive",
             post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
@@ -298,6 +306,66 @@ async fn update_properties_raw(
 ) -> ApiResult<Json<ServerProperties>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_server_properties_raw(&who, &id, body).await?))
+}
+
+async fn rename_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameInstance>,
+) -> ApiResult<Json<RenamedInstance>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.rename_instance(&who, &id, body).await?))
+}
+
+/// 본문에 확인용 이름을 실어야 해서 DELETE 대신 POST를 쓴다.
+async fn delete_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<DeleteInstance>,
+) -> ApiResult<Json<DeletedInstance>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.delete_instance(&who, &id, body).await?))
+}
+
+async fn open_server_folder(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.open_server_folder(&who, &id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn players(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<PlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.players(&who, &id)?))
+}
+
+async fn set_allowlisted(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<SetAllowlisted>,
+) -> ApiResult<Json<PlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_allowlisted(&who, &id, body).await?))
+}
+
+async fn set_player_permission(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<SetPlayerPermission>,
+) -> ApiResult<Json<PlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_player_permission(&who, &id, body).await?))
 }
 
 async fn connection(

@@ -40,6 +40,20 @@
       { key: 'servers', label: '서버', icon: 'server', target: href.servers, on: r.page === 'servers' || r.page === 'create' },
     ];
   });
+
+  let navEl = $state<HTMLElement | null>(null);
+
+  // 휴대폰의 가로 메뉴에서 현재 메뉴가 잘리지 않게 한다
+  $effect(() => {
+    void items;
+    if (!navEl || navEl.scrollWidth <= navEl.clientWidth) return;
+    const current = navEl.querySelector('.item.on');
+    if (!current) return;
+    const item = current.getBoundingClientRect();
+    const box = navEl.getBoundingClientRect();
+    if (item.left < box.left) navEl.scrollLeft -= box.left - item.left + 8;
+    else if (item.right > box.right) navEl.scrollLeft += item.right - box.right + 8;
+  });
 </script>
 
 <aside class="sidebar {mode}">
@@ -68,7 +82,7 @@
     {/if}
   </div>
 
-  <nav aria-label={mode === 'server' ? '서버 메뉴' : mode === 'settings' ? '설정 메뉴' : '주 메뉴'}>
+  <nav bind:this={navEl} aria-label={mode === 'server' ? '서버 메뉴' : mode === 'settings' ? '설정 메뉴' : '주 메뉴'}>
     {#each items as item (item.key)}
       <a class="item" class:on={item.on} href={item.target} aria-current={item.on ? 'page' : undefined}>
         <Icon name={item.icon} />
@@ -279,7 +293,7 @@
 
     /* 서버 메뉴는 항목이 많아 글자만 보여 준다 */
     .sidebar.server .item {
-      padding: 6px 10px;
+      padding: 6px 8px;
     }
 
     .sidebar.server .item :global(svg) {

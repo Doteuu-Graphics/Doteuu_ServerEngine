@@ -47,6 +47,10 @@ pub fn run() {
         }))
         .setup(|app| {
             let engine = Arc::new(Engine::open(DataRoot::detect(None)?)?);
+            // 경로는 엔진이 정한 서버 폴더뿐이고, 호출 권한은 코어가 검사한다
+            engine.set_folder_opener(Box::new(|path| {
+                tauri_plugin_opener::open_path(path, None::<&str>).map_err(std::io::Error::other)
+            }));
             // 설정에 고정 포트가 있으면 사용 (개발 빌드는 항상 Vite 프록시 대상 포트)
             let port = if cfg!(debug_assertions) {
                 API_PORT

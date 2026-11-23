@@ -5,7 +5,9 @@
   import { store } from '../lib/store.svelte';
   import ConsoleTab from './ConsoleTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
+  import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
+  import PlayersTab from './PlayersTab.svelte';
   import ServerSettings from './ServerSettings.svelte';
 
   let { instance, section }: { instance: InstanceSummary; section: ServerSection } = $props();
@@ -85,8 +87,12 @@
       />
     {:else if section === 'console'}
       <ConsoleTab {instance} />
+    {:else if section === 'players'}
+      <PlayersTab {instance} />
     {:else if section === 'properties'}
       <ServerSettings {instance} />
+    {:else if section === 'manage'}
+      <ManageTab {instance} />
     {:else}
       <ExternalAccessCard {instance} startEditing={publishIntent} />
     {/if}

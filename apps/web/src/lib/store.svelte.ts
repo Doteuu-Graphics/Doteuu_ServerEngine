@@ -29,6 +29,10 @@ class EngineStore {
   diagnosis = $state<NetworkDiagnosis | null>(null);
   /** 콘솔 줄은 양이 많아 반응형 배열 대신 일반 Map에 두고, 바뀔 때 이 숫자만 올린다 */
   consoleVersion = $state(0);
+  /** 서버별 접속·퇴장 횟수. 플레이어 화면이 이 값이 바뀔 때만 다시 읽는다 */
+  playersTick = $state<Record<string, number>>({});
+  /** 화면을 옮긴 뒤에도 보여 줄 완료 안내 (서버 삭제 등) */
+  flash = $state<{ text: string; path?: string } | null>(null);
 
   #consoles = new Map<string, ConsoleLine[]>();
   #watch: { stats: string | null; console: string | null } = { stats: null, console: null };
@@ -63,6 +67,13 @@ class EngineStore {
     this.instances = exists
       ? this.instances.map((i) => (i.id === inst.id ? inst : i))
       : [...this.instances, inst];
+  }
+
+  remove(id: string) {
+    this.instances = this.instances.filter((i) => i.id !== id);
+    this.#consoles.delete(id);
+    const { [id]: _stats, ...stats } = this.stats;
+    this.stats = stats;
   }
 
   /** 보고 있는 인스턴스의 통계·콘솔만 구독 (엔진은 구독 중일 때만 샘플링) */
@@ -117,8 +128,20 @@ class EngineStore {
           }
           break;
         }
+        case 'instanceRemoved':
+          this.remove(ev.instanceId);
+          break;
+        case 'players':
+          this.instances = this.instances.map((i) =>
+            i.id === ev.instanceId ? { ...i, playersOnline: ev.online } : i,
+          );
+          this.playersTick = {
+            ...this.playersTick,
+            [ev.instanceId]: (this.playersTick[ev.instanceId] ?? 0) + 1,
+          };
+          break;
         case 'stats':
-          this.stats = { ...this.stats, [ev.instanceId]: ev.stats };
+          this.stats ={ ...this.stats, [ev.instanceId]: ev.stats };
           break;
         case 'host':
           this.host = ev.stats;

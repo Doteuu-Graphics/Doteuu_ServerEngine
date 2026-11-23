@@ -9,7 +9,7 @@ use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus, InstanceSummary, Principal,
     authz::{Access, authorize},
     events::EngineEvent,
-    instance::{SERVER_DIR, ServerKind},
+    instance::{INSTANCE_FILE, SERVER_DIR, ServerKind},
     netdiag::{self, NetworkDiagnosis},
     provision::bedrock::BedrockPlatform,
     runtime::{InstanceRuntime, LaunchSpec, console::ConsolePage},
@@ -141,11 +141,18 @@ impl Engine {
     /// 인스턴스 실행 상태 (없으면 만든다)
     pub(super) fn runtime(&self, id: &InstanceId) -> Arc<InstanceRuntime> {
         let mut runtimes = self.runtimes.lock().expect("runtimes lock");
-        Arc::clone(
-            runtimes
-                .entry(id.clone())
-                .or_insert_with(|| InstanceRuntime::new(id.clone(), self.events.clone())),
-        )
+        Arc::clone(runtimes.entry(id.clone()).or_insert_with(|| {
+            let instances = Arc::clone(&self.instances);
+            let manifest = self.instance_dir(id).join(INSTANCE_FILE);
+            let owner = id.clone();
+            InstanceRuntime::with_player_hook(
+                id.clone(),
+                self.events.clone(),
+                Arc::new(move |player| {
+                    super::players::remember_player(&instances, &owner, &manifest, player);
+                }),
+            )
+        }))
     }
 
     fn ensure_exists(&self, id: &InstanceId) -> CoreResult<()> {

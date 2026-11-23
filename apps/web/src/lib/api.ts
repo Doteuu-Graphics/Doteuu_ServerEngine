@@ -87,6 +87,17 @@ export interface EngineInfo {
   dataRoot: string;
   dataRootMode: 'portable' | 'installed' | 'custom';
   instanceCount: number;
+  canOpenFolder: boolean;
+}
+
+export interface RenamedInstance {
+  instance: InstanceSummary;
+  restartRequired: boolean;
+}
+
+export interface DeletedInstance {
+  worldCopy: { path: string; bytes: number } | null;
+  cleanupPending: boolean;
 }
 
 export type ServerKind = 'bedrock' | 'java';
@@ -103,6 +114,26 @@ export interface InstanceSummary {
   pid: number | null;
   startedAt: string | null;
   lastExitCode: number | null;
+  playersOnline: number;
+}
+
+export type PermissionLevel = 'visitor' | 'member' | 'operator';
+
+export interface PlayerEntry {
+  name: string | null;
+  xuid: string | null;
+  online: boolean;
+  allowlisted: boolean;
+  permission: PermissionLevel;
+  customPermission: boolean;
+}
+
+export interface PlayersView {
+  players: PlayerEntry[];
+  online: number;
+  allowlistEnabled: boolean;
+  defaultPermission: PermissionLevel;
+  running: boolean;
 }
 
 export interface ProcessStats {
@@ -270,6 +301,8 @@ export type EngineEvent =
   | { type: 'error'; message: string }
   | { type: 'status'; instanceId: string; status: InstanceStatus }
   | { type: 'console'; instanceId: string; line: ConsoleLine }
+  | { type: 'players'; instanceId: string; online: number }
+  | { type: 'instanceRemoved'; instanceId: string }
   | { type: 'task'; task: TaskInfo }
   | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
   | { type: 'host'; stats: HostStats };
@@ -295,6 +328,15 @@ export const api = {
     put<ServerProperties>(`/instances/${id(i)}/properties`, body),
   updatePropertiesRaw: (i: string, body: { revision: string; raw: string }) =>
     put<ServerProperties>(`/instances/${id(i)}/properties/raw`, body),
+  rename: (i: string, name: string) => put<RenamedInstance>(`/instances/${id(i)}/name`, { name }),
+  deleteInstance: (i: string, body: { confirmName: string; keepWorld: boolean }) =>
+    post<DeletedInstance>(`/instances/${id(i)}/delete`, body),
+  openFolder: (i: string) => post<void>(`/instances/${id(i)}/open-folder`),
+  players: (i: string) => request<PlayersView>(`/instances/${id(i)}/players`),
+  setAllowlisted: (i: string, body: { name: string; allowed: boolean }) =>
+    put<PlayersView>(`/instances/${id(i)}/players/allowlist`, body),
+  setPlayerPermission: (i: string, body: { xuid: string; level: PermissionLevel }) =>
+    put<PlayersView>(`/instances/${id(i)}/players/permission`, body),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   uiPreferences: () => request<UiPreferences>('/ui/preferences'),
   updateUiPreferences: (p: Partial<UiPreferences>) => put<UiPreferences>('/ui/preferences', p),

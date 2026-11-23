@@ -23,9 +23,11 @@ pub mod util;
 
 pub use engine::{
     BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
-    Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus, GameMode, ImportedArchive,
-    InstanceStatus, InstanceSummary, NetworkSettings, STOP_GRACE, ServerProperties,
-    UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
+    DeleteInstance, DeletedInstance, Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus,
+    GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings, OpenFolder,
+    PlayerEntry, PlayersView, RenameInstance, RenamedInstance, STOP_GRACE, ServerProperties,
+    SetAllowlisted, SetPlayerPermission, UpdateNetworkSettings, UpdateProperties,
+    UpdatePropertiesRaw, UpdateUiPreferences, WorldCopy,
 };
 pub use error::{CoreError, CoreResult};
 pub use instance::InstanceId;

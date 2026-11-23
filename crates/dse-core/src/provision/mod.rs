@@ -2,6 +2,7 @@
 
 pub mod allowlist;
 pub mod bedrock;
+pub mod permissions;
 pub mod ports;
 pub mod properties;
 pub mod settings;

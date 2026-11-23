@@ -105,7 +105,7 @@ impl Engine {
         self.commit_properties(id, &path, &text, next)
     }
 
-    fn ensure_bedrock(&self, id: &InstanceId) -> CoreResult<()> {
+    pub(super) fn ensure_bedrock(&self, id: &InstanceId) -> CoreResult<()> {
         let instances = self.instances.read().expect("instances lock");
         let record = instances
             .get(id)
@@ -117,7 +117,7 @@ impl Engine {
         }
     }
 
-    fn read_server_properties(&self, id: &InstanceId) -> CoreResult<(PathBuf, String, String)> {
+    pub(super) fn read_server_properties(&self, id: &InstanceId) -> CoreResult<(PathBuf, String, String)> {
         let path = self.instance_dir(id).join(SERVER_DIR).join("server.properties");
         let bytes = std::fs::read(&path).map_err(|e| CoreError::io(&path, e))?;
         let revision = properties::revision(&bytes);
@@ -154,7 +154,7 @@ impl Engine {
         Ok(self.properties_view(id, next, revision))
     }
 
-    fn properties_view(&self, id: &InstanceId, raw: String, revision: String) -> ServerProperties {
+    pub(super) fn properties_view(&self, id: &InstanceId, raw: String, revision: String) -> ServerProperties {
         let runtime = self.runtimes.lock().expect("runtimes lock").get(id).cloned();
         let restart_required = runtime.is_some_and(|r| {
             r.is_active() && r.snapshot().settings_revision.is_some_and(|started| started != revision)
