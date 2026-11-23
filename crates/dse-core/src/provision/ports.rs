@@ -21,6 +21,12 @@ pub const DEFAULT_PORT_BLOCK: PortBlock = PortBlock {
     end: 19191,
 };
 
+/// 비공개 서버가 쓰는 범위. 공유기에 포워딩하지 않아 인터넷에서 닿지 않는다 (같은 네트워크에서만 접속).
+pub const LOCAL_ONLY_BLOCK: PortBlock = PortBlock {
+    start: 19400,
+    end: 19499,
+};
+
 /// 서버 포트를 할당하는 연속된 범위 (양 끝 포함)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +48,10 @@ impl PortBlock {
 
     pub fn contains(self, port: u16) -> bool {
         (self.start..=self.end).contains(&port)
+    }
+
+    pub fn overlaps(self, other: PortBlock) -> bool {
+        self.start <= other.end && other.start <= self.end
     }
 
     /// (게임 포트, IPv6 포트) 쌍을 낮은 번호부터
@@ -280,6 +290,7 @@ mod tests {
         assert_eq!(pairs[29], (19190, 19191));
         assert!(DEFAULT_PORT_BLOCK.contains(19191));
         assert!(!DEFAULT_PORT_BLOCK.contains(19192));
+        assert!(!DEFAULT_PORT_BLOCK.overlaps(LOCAL_ONLY_BLOCK));
     }
 
     #[test]

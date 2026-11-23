@@ -35,12 +35,17 @@
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
   let stats = $derived(store.stats[instance.id] ?? null);
 
-  $effect(() => {
+  function loadConnection() {
     const id = instance.id;
-    conn = null;
     api.connection(id).then((c) => {
       if (id === instance.id) conn = c;
     });
+  }
+
+  $effect(() => {
+    void instance.id;
+    conn = null;
+    loadConnection();
   });
 
   const clock = setInterval(() => (now = Date.now()), 1000);
@@ -128,7 +133,7 @@
   {/if}
 </section>
 
-<ExternalAccessCard port={conn?.portV4 ?? null} />
+<ExternalAccessCard {instance} onPortChanged={loadConnection} />
 
 <section class="panel">
   <h2>정보</h2>

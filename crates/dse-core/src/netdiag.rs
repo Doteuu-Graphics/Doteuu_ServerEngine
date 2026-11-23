@@ -60,6 +60,8 @@ pub enum NatKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExternalRoute {
+    /// 공유기에 포트 묶음이 포워딩돼 있음 (사용자 확인)
+    PortBlockReady,
     /// 포트 자동 개방 가능
     AutoPort,
     /// 공유기에서 UPnP를 한 번 켜면 자동 개방 가능
@@ -93,7 +95,11 @@ pub struct NetworkDiagnosis {
 }
 
 /// 진단 실행. `taken`은 등록된 서버들이 쓰는 포트
-pub async fn diagnose(block: PortBlock, taken: std::collections::HashSet<u16>) -> NetworkDiagnosis {
+pub async fn diagnose(
+    block: PortBlock,
+    taken: std::collections::HashSet<u16>,
+    block_forwarded: bool,
+) -> NetworkDiagnosis {
     let lan_ip = primary_lan_ip();
     let (upnp_result, public_ip) = tokio::join!(probe_upnp(lan_ip), fetch_public_ip());
     let (upnp, router_wan_ip) = upnp_result;
@@ -108,7 +114,7 @@ pub async fn diagnose(block: PortBlock, taken: std::collections::HashSet<u16>) -
         router_wan_ip,
         upnp,
         nat,
-        route: choose_route(public_ip, upnp, nat),
+        route: choose_route(public_ip, upnp, nat, block_forwarded),
         port_block: block,
         port_capacity: block.capacity(),
         ports_free,
@@ -135,13 +141,19 @@ pub fn classify_nat(router_wan: Option<Ipv4Addr>, public: Option<Ipv4Addr>) -> N
 }
 
 /// 진단 결과에 맞는 외부 접속 방식을 고른다
-pub fn choose_route(public: Option<Ipv4Addr>, upnp: UpnpState, nat: NatKind) -> ExternalRoute {
+pub fn choose_route(
+    public: Option<Ipv4Addr>,
+    upnp: UpnpState,
+    nat: NatKind,
+    block_forwarded: bool,
+) -> ExternalRoute {
     if public.is_none() {
         return ExternalRoute::Offline;
     }
     match (nat, upnp) {
         (NatKind::Cgnat, _) => ExternalRoute::NeedsRelay,
         (NatKind::DoubleNat, _) => ExternalRoute::UpstreamNat,
+        _ if block_forwarded => ExternalRoute::PortBlockReady,
         (_, UpnpState::Available) => ExternalRoute::AutoPort,
         (_, UpnpState::ControlClosed) => ExternalRoute::EnableUpnp,
         (_, UpnpState::NotFound) => ExternalRoute::ForwardPortBlock,
@@ -303,12 +315,13 @@ mod tests {
     fn route_selection() {
         let public = Some(ip("203.0.113.7"));
         use ExternalRoute as R;
-        assert_eq!(choose_route(None, UpnpState::Available, NatKind::Direct), R::Offline);
-        assert_eq!(choose_route(public, UpnpState::Available, NatKind::Direct), R::AutoPort);
-        assert_eq!(choose_route(public, UpnpState::ControlClosed, NatKind::Unknown), R::EnableUpnp);
-        assert_eq!(choose_route(public, UpnpState::NotFound, NatKind::Unknown), R::ForwardPortBlock);
-        assert_eq!(choose_route(public, UpnpState::Available, NatKind::DoubleNat), R::UpstreamNat);
-        assert_eq!(choose_route(public, UpnpState::Available, NatKind::Cgnat), R::NeedsRelay);
+        assert_eq!(choose_route(None, UpnpState::Available, NatKind::Direct, false), R::Offline);
+        assert_eq!(choose_route(public, UpnpState::Available, NatKind::Direct, false), R::AutoPort);
+        assert_eq!(choose_route(public, UpnpState::ControlClosed, NatKind::Unknown, false), R::EnableUpnp);
+        assert_eq!(choose_route(public, UpnpState::NotFound, NatKind::Unknown, false), R::ForwardPortBlock);
+        assert_eq!(choose_route(public, UpnpState::Available, NatKind::DoubleNat, true), R::UpstreamNat);
+        assert_eq!(choose_route(public, UpnpState::Available, NatKind::Cgnat, true), R::NeedsRelay);
+        assert_eq!(choose_route(public, UpnpState::ControlClosed, NatKind::Unknown, true), R::PortBlockReady);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! 서버 설치(프로비저닝): 버전 조회, 다운로드, 검증, 압축 해제, 설정 적용
 
+pub mod allowlist;
 pub mod bedrock;
 pub mod ports;
 pub mod properties;

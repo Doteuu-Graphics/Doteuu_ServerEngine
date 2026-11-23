@@ -11,6 +11,8 @@ use crate::{
 };
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+/// 엔진 관리 API 기본 포트. 인터넷에 공개하면 안 된다.
+pub const DEFAULT_API_PORT: u16 = 25580;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineConfig {
@@ -38,6 +40,9 @@ pub struct NetworkConfig {
     /// 묶음의 끝 (포함)
     #[serde(default = "default_block_end")]
     pub port_block_end: u16,
+    /// 사용자가 공유기에 이 묶음을 포워딩했다고 확인함
+    #[serde(default)]
+    pub block_forwarded: bool,
 }
 
 impl Default for NetworkConfig {
@@ -45,6 +50,7 @@ impl Default for NetworkConfig {
         Self {
             port_block_start: default_block_start(),
             port_block_end: default_block_end(),
+            block_forwarded: false,
         }
     }
 }

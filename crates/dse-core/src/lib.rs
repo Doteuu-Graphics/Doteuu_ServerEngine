@@ -22,8 +22,9 @@ pub mod task;
 pub mod util;
 
 pub use engine::{
-    BedrockDefaults, CONSOLE_PAGE_MAX, ConnectionInfo, CreateBedrockRequest, Difficulty, Engine,
-    EngineInfo, GameMode, ImportedArchive, InstanceStatus, InstanceSummary, STOP_GRACE,
+    BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
+    Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus, GameMode, ImportedArchive,
+    InstanceStatus, InstanceSummary, NetworkSettings, STOP_GRACE, UpdateNetworkSettings,
 };
 pub use error::{CoreError, CoreResult};
 pub use instance::InstanceId;

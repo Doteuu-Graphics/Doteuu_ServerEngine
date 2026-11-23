@@ -7,7 +7,7 @@ use std::{collections::HashSet, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Engine, InstanceRecord};
+use super::{Engine, InstanceRecord, external::ExternalAccess};
 use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
@@ -18,7 +18,11 @@ use crate::{
     provision::{
         bedrock::{self, BedrockPlatform, BedrockRelease},
         download_to, http_client,
-        ports::{PortBlock, find_free_pair, local_udp_ports, os_ports_in_use, pair_available},
+        allowlist,
+        ports::{
+            LOCAL_ONLY_BLOCK, PortBlock, find_free_pair, local_udp_ports, os_ports_in_use,
+            pair_available,
+        },
         properties,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
@@ -93,6 +97,15 @@ pub struct CreateBedrockRequest {
     /// 빠른 시작을 위해 기본 꺼짐. 켜면 `allowlist add <이름>`으로 추가해야 접속 가능.
     #[serde(default)]
     pub allow_list: bool,
+    /// 인터넷의 친구들에게 공개 (포트 묶음 안의 포트를 쓴다). 끄면 같은 네트워크 전용 포트를 쓴다.
+    #[serde(default)]
+    pub external: bool,
+    /// 외부 공개 시 접속 범위 (기본: 허용 목록)
+    #[serde(default)]
+    pub access: Option<ExternalAccess>,
+    /// 허용 목록에 넣을 게이머태그
+    #[serde(default)]
+    pub players: Vec<String>,
     /// 지정하면 최신 버전 조회 없이, 이미 받아 두었거나 직접 올린 이 버전의 서버 파일로 만든다
     /// ([`Engine::import_bedrock_archive`] 대체 경로)
     #[serde(default)]
@@ -130,8 +143,15 @@ pub struct BedrockDefaults {
     pub max_players: u32,
     pub port_v4: Option<u16>,
     pub port_v6: Option<u16>,
-    /// 새 서버 포트를 고르는 묶음
+    /// 외부 공개를 켰을 때 쓸 포트
+    pub external_port_v4: Option<u16>,
+    pub external_port_v6: Option<u16>,
+    /// 외부 공개 서버의 포트 묶음
     pub port_block: PortBlock,
+    /// 사용자가 공유기에 묶음을 포워딩했다고 확인했는지
+    pub block_forwarded: bool,
+    /// 비공개 서버의 포트 범위
+    pub local_block: PortBlock,
     pub level_name: &'static str,
     pub allow_list: bool,
     pub eula_url: &'static str,
@@ -149,6 +169,8 @@ struct BedrockSettings {
     ports: (u16, u16),
     level_name: String,
     allow_list: bool,
+    /// 허용 목록에 넣을 게이머태그
+    players: Vec<String>,
     /// 고정 버전 (없으면 최신 조회)
     version: Option<String>,
 }
@@ -166,7 +188,10 @@ impl Engine {
         authorize(who, Access::Read)?;
         let platform = BedrockPlatform::current();
         let port_block = self.port_block();
-        let ports = find_free_pair(port_block, &self.ports_in_use());
+        let taken = self.ports_in_use();
+        let ports = find_free_pair(LOCAL_ONLY_BLOCK, &taken);
+        let external_ports = find_free_pair(port_block, &taken);
+        let block_forwarded = self.config.read().expect("config lock").network.block_forwarded;
         Ok(BedrockDefaults {
             supported: platform.is_some(),
             platform,
@@ -176,7 +201,11 @@ impl Engine {
             max_players: DEFAULT_MAX_PLAYERS,
             port_v4: ports.map(|p| p.0),
             port_v6: ports.map(|p| p.1),
+            external_port_v4: external_ports.map(|p| p.0),
+            external_port_v6: external_ports.map(|p| p.1),
             port_block,
+            block_forwarded,
+            local_block: LOCAL_ONLY_BLOCK,
             level_name: DEFAULT_LEVEL_NAME,
             allow_list: false,
             eula_url: "https://www.minecraft.net/eula",
@@ -235,7 +264,30 @@ impl Engine {
             }
         }
 
-        let ports = self.reserve_ports(req.port_v4, req.port_v6)?;
+        let players = req
+            .players
+            .iter()
+            .map(|p| allowlist::validate_player_name(p))
+            .collect::<CoreResult<Vec<_>>>()?;
+        // 공개 서버는 포트 묶음, 비공개 서버는 묶음 밖의 내부 전용 범위
+        let public_block = self.port_block();
+        let block = if req.external { public_block } else { LOCAL_ONLY_BLOCK };
+        if let Some(p) = req.port_v4
+            && req.external != public_block.contains(p)
+        {
+            return Err(CoreError::InvalidInput(format!(
+                "port {p} must be {} the public port block {}-{}",
+                if req.external { "inside" } else { "outside" },
+                public_block.start,
+                public_block.end
+            )));
+        }
+        let allow_list = if req.external {
+            req.access.unwrap_or(ExternalAccess::Allowlist) == ExternalAccess::Allowlist
+        } else {
+            req.allow_list
+        };
+        let ports = self.reserve_ports(req.port_v4, req.port_v6, block)?;
         let settings = BedrockSettings {
             channel: req.channel,
             server_name: name.clone(),
@@ -244,7 +296,8 @@ impl Engine {
             max_players: req.max_players,
             ports,
             level_name,
-            allow_list: req.allow_list,
+            allow_list,
+            players,
             version: req.version.clone(),
         };
         let mut manifest = match InstanceManifest::new(
@@ -400,6 +453,7 @@ impl Engine {
             ],
         );
         write_atomic(&props_path, updated.as_bytes()).map_err(|e| CoreError::io(&props_path, e))?;
+        allowlist::add_names(&server_dir.join("allowlist.json"), &s.players)?;
 
         // 6. register
         self.tasks.set_step(task_id, TaskStep::Register);
@@ -532,10 +586,15 @@ impl Engine {
     }
 
     /// 요청 포트 검증(또는 자동 선택) 후 생성이 끝날 때까지 예약
-    fn reserve_ports(&self, v4: Option<u16>, v6: Option<u16>) -> CoreResult<(u16, u16)> {
+    pub(super) fn reserve_ports(
+        &self,
+        v4: Option<u16>,
+        v6: Option<u16>,
+        block: PortBlock,
+    ) -> CoreResult<(u16, u16)> {
         let taken = self.ports_in_use();
         let pair = match (v4, v6) {
-            (None, None) => find_free_pair(self.port_block(), &taken).ok_or_else(|| {
+            (None, None) => find_free_pair(block, &taken).ok_or_else(|| {
                 CoreError::InvalidInput("no free port in the server port block".into())
             })?,
             (Some(v4), v6) => {
@@ -562,7 +621,7 @@ impl Engine {
         Ok(pair)
     }
 
-    fn release_ports(&self, ports: (u16, u16)) {
+    pub(super) fn release_ports(&self, ports: (u16, u16)) {
         let mut reserved = self.reserved_ports.lock().expect("ports lock");
         reserved.remove(&ports.0);
         reserved.remove(&ports.1);
@@ -625,6 +684,9 @@ mod tests {
             port_v6: None,
             level_name: None,
             allow_list: false,
+            external: false,
+            access: None,
+            players: Vec::new(),
             version: None,
             accept_eula: true,
         }
@@ -663,6 +725,18 @@ mod tests {
         r.version = Some("../x".into());
         assert!(engine.create_bedrock_instance(&who, r).is_err());
 
+        // 공개 여부와 포트 범위가 맞지 않으면 거부
+        let mut r = request();
+        r.external = true;
+        r.port_v4 = Some(19_450);
+        assert!(engine.create_bedrock_instance(&who, r).is_err());
+        let mut r = request();
+        r.port_v4 = Some(19_140);
+        assert!(engine.create_bedrock_instance(&who, r).is_err());
+        let mut r = request();
+        r.players = vec!["bad\"name".into()];
+        assert!(engine.create_bedrock_instance(&who, r).is_err());
+
         // 실패한 검증은 포트를 예약한 채로 남기지 않는다
         assert!(engine.reserved_ports.lock().unwrap().is_empty());
     }
@@ -680,10 +754,10 @@ mod tests {
     #[test]
     fn reserving_same_port_twice_fails() {
         let (_tmp, engine) = engine();
-        let a = engine.reserve_ports(Some(43_132), Some(43_133)).unwrap();
-        assert!(engine.reserve_ports(Some(43_132), Some(43_133)).is_err());
+        let a = engine.reserve_ports(Some(43_132), Some(43_133), LOCAL_ONLY_BLOCK).unwrap();
+        assert!(engine.reserve_ports(Some(43_132), Some(43_133), LOCAL_ONLY_BLOCK).is_err());
         engine.release_ports(a);
-        assert!(engine.reserve_ports(Some(43_132), Some(43_133)).is_ok());
+        assert!(engine.reserve_ports(Some(43_132), Some(43_133), LOCAL_ONLY_BLOCK).is_ok());
     }
 
     #[test]

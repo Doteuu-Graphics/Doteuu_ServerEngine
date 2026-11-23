@@ -64,6 +64,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const post = <T>(path: string, body?: unknown) =>
   request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 
+const put = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+
 // ---- 타입 (추후 Rust 타입에서 자동 생성 예정) ----
 
 export interface EngineInfo {
@@ -139,7 +142,11 @@ export interface BedrockDefaults {
   maxPlayers: number;
   portV4: number | null;
   portV6: number | null;
+  externalPortV4: number | null;
+  externalPortV6: number | null;
   portBlock: PortBlock;
+  blockForwarded: boolean;
+  localBlock: PortBlock;
   levelName: string;
   allowList: boolean;
   eulaUrl: string;
@@ -156,6 +163,9 @@ export interface CreateBedrockRequest {
   portV6?: number;
   levelName?: string;
   allowList: boolean;
+  external: boolean;
+  access?: ExternalAccess;
+  players?: string[];
   version?: string;
   acceptEula: boolean;
 }
@@ -180,6 +190,7 @@ export interface ConnectionInfo {
 export type UpnpState = 'notFound' | 'controlClosed' | 'available';
 export type NatKind = 'direct' | 'doubleNat' | 'cgnat' | 'unknown';
 export type ExternalRoute =
+  | 'portBlockReady'
   | 'autoPort'
   | 'enableUpnp'
   | 'forwardPortBlock'
@@ -190,6 +201,24 @@ export type ExternalRoute =
 export interface PortBlock {
   start: number;
   end: number;
+}
+
+export type ExternalAccess = 'allowlist' | 'anyone';
+
+export interface NetworkSettings {
+  portBlock: PortBlock;
+  portCapacity: number;
+  blockForwarded: boolean;
+  localBlock: PortBlock;
+}
+
+export interface ExternalStatus {
+  exposed: boolean;
+  port: number | null;
+  access: ExternalAccess;
+  players: string[];
+  blockForwarded: boolean;
+  portBlock: PortBlock;
 }
 
 export interface NetworkDiagnosis {
@@ -232,6 +261,12 @@ export const api = {
   command: (i: string, command: string) => post<void>(`/instances/${id(i)}/command`, { command }),
   connection: (i: string) => request<ConnectionInfo>(`/instances/${id(i)}/connection`),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
+  networkSettings: () => request<NetworkSettings>('/network/settings'),
+  updateNetworkSettings: (body: { portBlockStart: number; portBlockEnd: number; blockForwarded: boolean }) =>
+    put<NetworkSettings>('/network/settings', body),
+  externalStatus: (i: string) => request<ExternalStatus>(`/instances/${id(i)}/external`),
+  configureExternal: (i: string, body: { enabled: boolean; access?: ExternalAccess; players?: string[] }) =>
+    put<ExternalStatus>(`/instances/${id(i)}/external`, body),
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
   create: (req: CreateBedrockRequest) => post<TaskInfo>('/instances', req),
   task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),

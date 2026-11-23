@@ -8,6 +8,7 @@
     type BedrockDefaults,
     type CreateBedrockRequest,
     type Difficulty,
+    type ExternalAccess,
     type GameMode,
     type TaskInfo,
   } from '../lib/api';
@@ -34,6 +35,9 @@
   let difficulty = $state<Difficulty>('normal');
   let maxPlayers = $state(10);
   let allowList = $state(false);
+  let external = $state(false);
+  let access = $state<ExternalAccess>('allowlist');
+  let playersText = $state('');
   let showAdvanced = $state(false);
   let portV4 = $state<number | null>(null);
   let portV6 = $state<number | null>(null);
@@ -48,6 +52,19 @@
   let pinnedVersion = $state<string | null>(null);
   let upload = $state<{ sent: number; total: number } | null>(null);
   let finishing = $state(false);
+
+  let playerNames = $derived(
+    playersText
+      .split(/[,\n]/)
+      .map((n) => n.trim())
+      .filter(Boolean),
+  );
+
+  /** 공개 여부에 맞는 범위의 빈 포트로 바꾼다 */
+  function syncPorts() {
+    portV4 = (external ? defaults?.externalPortV4 : defaults?.portV4) ?? null;
+    portV6 = (external ? defaults?.externalPortV6 : defaults?.portV6) ?? null;
+  }
 
   let task = $derived(taskId ? (store.tasks[taskId] ?? polled) : null);
   let stepIndex = $derived(task?.step ? TASK_STEPS.findIndex((s) => s.step === task.step) : -1);
@@ -109,8 +126,13 @@
       difficulty,
       maxPlayers: Number(maxPlayers),
       allowList,
+      external,
       acceptEula,
     };
+    if (external) {
+      req.access = access;
+      if (access === 'allowlist') req.players = playerNames;
+    }
     if (showAdvanced) {
       if (portV4) req.portV4 = Number(portV4);
       if (portV6) req.portV6 = Number(portV6);
@@ -125,6 +147,9 @@
     if (n.length === 0 || [...n].length > 32) return '서버 이름은 1~32자로 입력해 주세요.';
     if (n.includes(';')) return "서버 이름에는 ';'를 쓸 수 없어요.";
     if (!(maxPlayers >= 1 && maxPlayers <= 100)) return '최대 인원은 1~100명이에요.';
+    if (external && access === 'allowlist' && playerNames.length === 0) {
+      return '아는 사람만 접속하게 하려면 게이머태그를 한 명 이상 입력해 주세요.';
+    }
     if (showAdvanced) {
       for (const p of [portV4, portV6]) {
         if (p !== null && !(p >= 1024 && p <= 65535)) return '포트는 1024~65535 사이여야 해요.';
@@ -235,12 +260,43 @@
         </label>
       </div>
       <label class="check">
-        <input type="checkbox" bind:checked={allowList} />
+        <input type="checkbox" bind:checked={external} onchange={syncPorts} />
         <span>
-          허용 목록(allowlist) 사용
-          <span class="muted small block">켜면 콘솔에서 <code>allowlist add 게이머태그</code>로 추가한 사람만 들어올 수 있어요. 끄면 주소를 아는 Xbox 계정 사용자는 누구나 접속할 수 있어요.</span>
+          친구들이 인터넷으로 접속
+          <span class="muted small block">끄면 같은 네트워크에서만 접속할 수 있어요. 나중에 서버 화면에서도 바꿀 수 있어요.</span>
         </span>
       </label>
+      {#if external}
+        <div class="sub">
+          {#if defaults && !defaults.blockForwarded}
+            <p class="small warn">
+              공유기에 포트 묶음 {defaults.portBlock.start}–{defaults.portBlock.end}을 이 PC로 포워딩해야 해요. 만든 뒤 서버 화면의 외부 접속에서 범위를 맞출 수 있어요.
+            </p>
+          {/if}
+          <label class="check">
+            <input type="radio" bind:group={access} value="allowlist" />
+            <span>아는 사람만 <span class="muted small">입력한 게이머태그만 접속</span></span>
+          </label>
+          <label class="check">
+            <input type="radio" bind:group={access} value="anyone" />
+            <span>누구나 <span class="muted small">주소를 아는 Xbox 계정 사용자 모두 접속</span></span>
+          </label>
+          {#if access === 'allowlist'}
+            <label>
+              <span>게이머태그 (쉼표로 구분)</span>
+              <input bind:value={playersText} placeholder="예: Steve, 도트친구" maxlength="400" />
+            </label>
+          {/if}
+        </div>
+      {:else}
+        <label class="check">
+          <input type="checkbox" bind:checked={allowList} />
+          <span>
+            허용 목록(allowlist) 사용
+            <span class="muted small block">켜면 콘솔에서 <code>allowlist add 게이머태그</code>로 추가한 사람만 들어올 수 있어요.</span>
+          </span>
+        </label>
+      {/if}
 
       <button type="button" class="ghost toggle" onclick={() => (showAdvanced = !showAdvanced)}>
         {showAdvanced ? '▾' : '▸'} 고급 설정 (포트·월드 이름)
@@ -261,7 +317,9 @@
           </label>
         </div>
         <p class="muted small">
-          포트 묶음({defaults?.portBlock.start}–{defaults?.portBlock.end})에서 빈 포트를 자동으로 골라 두었어요. 묶음 밖의 포트를 쓰면 외부 접속 설정이 따로 필요해요.
+          {external
+            ? `공개용 포트 묶음(${defaults?.portBlock.start}–${defaults?.portBlock.end})에서 빈 포트를 골라 두었어요.`
+            : `인터넷에 공개되지 않는 범위(${defaults?.localBlock.start}–${defaults?.localBlock.end})에서 빈 포트를 골라 두었어요.`}
         </p>
       {/if}
 
@@ -449,6 +507,16 @@
 
   .check input {
     margin-top: 3px;
+  }
+
+  .sub {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-left: 24px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
   }
 
   .block {

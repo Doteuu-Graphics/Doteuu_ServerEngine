@@ -1,5 +1,6 @@
 mod control;
 mod create;
+mod external;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -12,6 +13,9 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
+pub use external::{
+    ConfigureExternal, ExternalAccess, ExternalStatus, NetworkSettings, UpdateNetworkSettings,
+};
 pub use create::{
     BedrockDefaults, ConnectionInfo, CreateBedrockRequest, Difficulty, GameMode, ImportedArchive,
 };
@@ -43,6 +47,8 @@ pub struct Engine {
     events: broadcast::Sender<EngineEvent>,
     /// 자원 사용량 샘플링 (구독 중일 때만)
     stats: Arc<StatsHub>,
+    /// 외부 공개 변경을 한 번에 하나씩 처리
+    external_ops: tokio::sync::Mutex<()>,
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +134,7 @@ impl Engine {
             reserved_ports: Mutex::new(HashSet::new()),
             runtimes,
             stats: StatsHub::new(events.clone(), pid_of),
+            external_ops: tokio::sync::Mutex::new(()),
             events,
         })
     }

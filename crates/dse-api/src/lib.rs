@@ -20,8 +20,9 @@ use axum::{
 };
 use axum::{extract::DefaultBodyLimit, routing::post};
 use dse_core::{
-    BedrockDefaults, ConnectionInfo, CoreError, CreateBedrockRequest, Engine, EngineInfo,
-    ImportedArchive, InstanceId, InstanceSummary, Principal, instance::Channel,
+    BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, Engine,
+    EngineInfo, ExternalStatus, ImportedArchive, InstanceId, InstanceSummary, NetworkSettings,
+    Principal, UpdateNetworkSettings, instance::Channel,
     netdiag::NetworkDiagnosis,
     provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
 };
@@ -33,7 +34,7 @@ pub use auth::generate_token;
 use error::ApiResult;
 
 /// 엔진 API 기본 포트. (마인크래프트 25565 근처, Windows Hyper-V/WSL 예약 포트 범위에 자주 걸리는 8xxx대 회피)
-pub const DEFAULT_PORT: u16 = 25580;
+pub const DEFAULT_PORT: u16 = dse_core::config::DEFAULT_API_PORT;
 
 /// 바인딩 실패 원인에 대한 사용자용 힌트
 pub fn bind_error_hint(err: &std::io::Error) -> Option<&'static str> {
@@ -82,6 +83,8 @@ pub fn router(state: ApiState) -> Router {
             post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
         )
         .route("/network/diagnose", post(diagnose_network))
+        .route("/network/settings", get(network_settings).put(update_network_settings))
+        .route("/instances/{id}/external", get(external_status).put(configure_external))
         .route("/tasks/{id}", get(get_task))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
@@ -208,6 +211,41 @@ async fn diagnose_network(
     Extension(who): Extension<Principal>,
 ) -> ApiResult<Json<NetworkDiagnosis>> {
     Ok(Json(state.engine.diagnose_network(&who).await?))
+}
+
+async fn network_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<NetworkSettings>> {
+    Ok(Json(state.engine.network_settings(&who)?))
+}
+
+async fn update_network_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<UpdateNetworkSettings>,
+) -> ApiResult<Json<NetworkSettings>> {
+    Ok(Json(state.engine.update_network_settings(&who, body)?))
+}
+
+async fn external_status(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ExternalStatus>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.external_status(&who, &id)?))
+}
+
+/// 외부 공개 변경. 포트·접속 범위가 바뀌면 실행 중인 서버를 저장·재시작한다.
+async fn configure_external(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<ConfigureExternal>,
+) -> ApiResult<Json<ExternalStatus>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.configure_external(&who, &id, body).await?))
 }
 
 async fn connection(

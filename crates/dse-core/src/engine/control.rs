@@ -134,7 +134,8 @@ impl Engine {
     /// 외부 접속 진단. 공인 IP 조회로 외부 요청이 나가므로 사용자가 요청할 때만 실행한다.
     pub async fn diagnose_network(&self, who: &Principal) -> CoreResult<NetworkDiagnosis> {
         authorize(who, Access::Manage)?;
-        Ok(netdiag::diagnose(self.port_block(), self.ports_in_use()).await)
+        let forwarded = self.config.read().expect("config lock").network.block_forwarded;
+        Ok(netdiag::diagnose(self.port_block(), self.ports_in_use(), forwarded).await)
     }
 
     /// 인스턴스 실행 상태 (없으면 만든다)
@@ -156,7 +157,7 @@ impl Engine {
     }
 
     /// 인스턴스 종류에 맞는 실행 방법
-    fn launch_spec(&self, id: &InstanceId) -> CoreResult<LaunchSpec> {
+    pub(super) fn launch_spec(&self, id: &InstanceId) -> CoreResult<LaunchSpec> {
         let kind = self
             .instances
             .read()
