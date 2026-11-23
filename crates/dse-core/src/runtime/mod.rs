@@ -23,7 +23,7 @@ use std::{
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader},
-    sync::{Notify, broadcast, mpsc, watch},
+    sync::{Notify, broadcast, mpsc, oneshot, watch},
 };
 
 use crate::{
@@ -68,6 +68,29 @@ pub struct LaunchSpec {
     pub settings_file: Option<PathBuf>,
     /// 비정상 종료 시 자동 재시작 정책
     pub restart: RestartPolicy,
+}
+
+/// 서버 명령에 대한 응답
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerReply {
+    Ok(String),
+    Error(String),
+    Timeout,
+}
+
+/// 응답이 이만큼 늦으면 콘솔 입력을 밀어 준다
+const REPLY_NUDGE_AFTER: Duration = Duration::from_millis(400);
+/// 값을 바꾸지 않는 조회 명령과 그 응답의 시작
+const INPUT_NUDGE: &str = "time query day";
+const NUDGE_REPLY: &str = "Day is ";
+
+/// 응답을 기다리는 명령 하나
+#[derive(Debug)]
+struct PendingReply {
+    expect: fn(&str) -> bool,
+    /// 응답을 콘솔에 남기지 않는다 (화면 조회용)
+    quiet: bool,
+    tx: oneshot::Sender<ServerReply>,
 }
 
 /// 비정상 종료 뒤 할 일
@@ -125,6 +148,8 @@ struct RunState {
     run_first_seq: u64,
     /// 엔진이 종료 중이라 새로 시작하지 않는다
     auto_restart_blocked: bool,
+    /// 이번 실행에서 바꾼 월드 스폰 (`level.dat`은 저장될 때까지 옛 값이다)
+    live_spawn: Option<[i32; 3]>,
 }
 
 /// 인스턴스 하나의 실행 상태
@@ -136,6 +161,11 @@ pub struct InstanceRuntime {
     console: Mutex<ConsoleBuffer>,
     players: Mutex<PlayerRoster>,
     on_player: PlayerHook,
+    /// BDS 응답에는 요청 ID가 없어 응답을 기다리는 명령은 한 번에 하나씩 보낸다
+    command_lane: tokio::sync::Mutex<()>,
+    pending_reply: Mutex<Option<PendingReply>>,
+    /// 아직 돌아오지 않은, 입력을 밀어 주려고 보낸 조회 수
+    nudge_replies: Mutex<u32>,
     events: broadcast::Sender<EngineEvent>,
 }
 
@@ -164,6 +194,9 @@ impl InstanceRuntime {
             console: Mutex::new(ConsoleBuffer::default()),
             players: Mutex::new(PlayerRoster::default()),
             on_player: PlayerHook(on_player),
+            command_lane: tokio::sync::Mutex::new(()),
+            pending_reply: Mutex::new(None),
+            nudge_replies: Mutex::new(0),
             events,
         })
     }
@@ -251,6 +284,8 @@ impl InstanceRuntime {
             state.policy = spec.restart;
         }
         state.last_spec = Some(spec.clone());
+        state.live_spawn = None;
+        *self.nudge_replies.lock().expect("nudge replies") = 0;
         state.running_since = None;
         state.run_first_seq = self.console.lock().expect("console").page(None, 0).last_seq;
         state.run += 1;
@@ -427,8 +462,97 @@ impl InstanceRuntime {
         Ok(())
     }
 
+    /// 명령을 보내고 맞는 응답을 기다린다. `quiet`이면 명령과 응답을 콘솔에 남기지 않는다.
+    /// 응답을 놓쳐도 서버는 계속 동작하므로 시간이 지나면 [`ServerReply::Timeout`]을 돌려준다.
+    pub async fn ask(
+        &self,
+        command: &str,
+        expect: fn(&str) -> bool,
+        quiet: bool,
+        timeout: Duration,
+    ) -> CoreResult<ServerReply> {
+        let _lane = self.command_lane.lock().await;
+        let (tx, rx) = oneshot::channel();
+        *self.pending_reply.lock().expect("pending reply") = Some(PendingReply { expect, quiet, tx });
+        if let Err(e) = self.write_command(command, !quiet) {
+            *self.pending_reply.lock().expect("pending reply") = None;
+            return Err(e);
+        }
+        let mut rx = rx;
+        let reply = match tokio::time::timeout(REPLY_NUDGE_AFTER, &mut rx).await {
+            Ok(reply) => Ok(reply),
+            Err(_) => {
+                // 콘솔 입력은 드물게 다음 Enter가 올 때까지 처리되지 않는다 (부하 시 실측).
+                // 빈 줄은 BDS가 오류로 처리하므로 값을 바꾸지 않는 조회 명령으로 밀어 준다.
+                if self.write_command(INPUT_NUDGE, false).is_ok() {
+                    *self.nudge_replies.lock().expect("nudge replies") += 1;
+                }
+                tokio::time::timeout(timeout.saturating_sub(REPLY_NUDGE_AFTER), &mut rx).await
+            }
+        };
+        *self.pending_reply.lock().expect("pending reply") = None;
+        Ok(match reply {
+            Ok(Ok(reply)) => reply,
+            _ => ServerReply::Timeout,
+        })
+    }
+
+    /// 입력을 밀어 주려고 보낸 조회의 응답이면 콘솔에 남기지 않는다
+    fn swallow_nudge_reply(&self, line: &str) -> bool {
+        let mut waiting = self.nudge_replies.lock().expect("nudge replies");
+        if *waiting == 0
+            || !console::log_message(line).is_some_and(|(_, message)| message.starts_with(NUDGE_REPLY))
+        {
+            return false;
+        }
+        *waiting -= 1;
+        true
+    }
+
+    /// 기다리는 응답이면 전달한다. 콘솔에 남기지 않을 줄이면 true
+    fn deliver_reply(&self, line: &str) -> bool {
+        let mut pending = self.pending_reply.lock().expect("pending reply");
+        let Some(current) = pending.as_ref() else {
+            return false;
+        };
+        let Some((level, message)) = console::log_message(line) else {
+            return false;
+        };
+        let reply = if level == "ERROR" {
+            ServerReply::Error(message.to_owned())
+        } else if (current.expect)(message) {
+            ServerReply::Ok(message.to_owned())
+        } else {
+            return false;
+        };
+        let current = pending.take().expect("checked above");
+        let _ = current.tx.send(reply);
+        current.quiet
+    }
+
+    pub fn live_spawn(&self) -> Option<[i32; 3]> {
+        self.state.lock().expect("run state").live_spawn
+    }
+
+    pub fn set_live_spawn(&self, spawn: [i32; 3]) {
+        self.state.lock().expect("run state").live_spawn = Some(spawn);
+    }
+
+    /// 실행 중에 이미 적용한 값을 파일에 저장했을 때, 재시작 안내가 뜨지 않게 시작 지문을 옮긴다.
+    /// 그 전에 저장해 둔 다른 변경이 있으면(지문이 다르면) 그대로 둔다.
+    pub fn rebase_settings_revision(&self, previous: &str, next: &str) {
+        let mut state = self.state.lock().expect("run state");
+        if state.settings_revision.as_deref() == Some(previous) {
+            state.settings_revision = Some(next.to_owned());
+        }
+    }
+
     /// 콘솔 명령 전송 (한 줄, 줄바꿈 금지)
     pub fn send_command(&self, command: &str) -> CoreResult<()> {
+        self.write_command(command, true)
+    }
+
+    fn write_command(&self, command: &str, echo: bool) -> CoreResult<()> {
         let command = command.trim();
         if command.is_empty() || command.len() > MAX_COMMAND_LEN {
             return Err(CoreError::InvalidInput(format!(
@@ -457,7 +581,9 @@ impl InstanceRuntime {
         if !sent {
             return Err(CoreError::Conflict("server input is closed".into()));
         }
-        self.push_line(ConsoleStream::Command, command);
+        if echo {
+            self.push_line(ConsoleStream::Command, command);
+        }
         Ok(())
     }
 
@@ -485,6 +611,9 @@ impl InstanceRuntime {
                     }
                     if kind == ConsoleStream::Stdout {
                         self.observe_players(text);
+                        if self.deliver_reply(text) || self.swallow_nudge_reply(text) {
+                            continue;
+                        }
                     }
                     self.push_line(kind, text);
                 }
@@ -707,9 +836,10 @@ async fn write_input(
     mut rx: mpsc::UnboundedReceiver<String>,
 ) {
     while let Some(line) = rx.recv().await {
-        let ok = stdin.write_all(line.as_bytes()).await.is_ok()
-            && stdin.write_all(newline).await.is_ok()
-            && stdin.flush().await.is_ok();
+        // 본문과 Enter를 한 번에 써서 콘솔 입력이 중간에 나뉘지 않게 한다
+        let mut bytes = line.into_bytes();
+        bytes.extend_from_slice(newline);
+        let ok = stdin.write_all(&bytes).await.is_ok() && stdin.flush().await.is_ok();
         if !ok {
             break;
         }

@@ -16,6 +16,7 @@ use std::{
 use serde_json::{Value, json};
 
 const STAMP: &str = "[2026-01-01 00:00:00:000 INFO]";
+const ERROR: &str = "[2026-01-01 00:00:00:000 ERROR]";
 
 fn read_list(file: &str) -> Vec<Value> {
     std::fs::read_to_string(file)
@@ -43,6 +44,21 @@ fn main() {
     let ignore_stop = std::env::args().any(|a| a == "--ignore-stop");
     let mut out = std::io::stdout();
     let mut online: BTreeMap<String, String> = BTreeMap::new();
+    let mut time_total: u32 = 1_000;
+    let mut weather = "clear".to_owned();
+    let mut rules: Vec<(&str, String)> = [
+        ("commandBlockOutput", "true"),
+        ("doDayLightCycle", "true"),
+        ("doWeatherCycle", "true"),
+        ("keepInventory", "false"),
+        ("mobGriefing", "true"),
+        ("pvp", "true"),
+        ("randomTickSpeed", "1"),
+        ("showCoordinates", "false"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k, v.to_owned()))
+    .collect();
     writeln!(out, "Starting fake server").unwrap();
     std::thread::sleep(std::time::Duration::from_millis(100));
     writeln!(out, "[INFO] Server started.").unwrap();
@@ -53,11 +69,23 @@ fn main() {
         std::process::exit(3);
     }
 
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
+    // 입력은 전용 스레드가 계속 읽는다. 명령 처리 중에도 콘솔 읽기가 대기 상태여야 입력이 밀리지 않는다.
+    let (input_tx, input_rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if input_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    for line in input_rx {
         let line = line.trim();
         let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
         match (verb, rest) {
+            // 실제 BDS처럼 빈 줄은 오류로 응답한다
+            ("", _) => writeln!(out, "{ERROR} Unknown command: . Please check that the command exists").unwrap(),
             ("stop", _) if !ignore_stop => {
                 writeln!(out, "Quit correctly").unwrap();
                 std::process::exit(0);
@@ -101,6 +129,61 @@ fn main() {
             ("permission", "reload") => {
                 writeln!(out, "{STAMP} Permissions reloaded from file.").unwrap();
             }
+            ("time", "query daytime") => writeln!(out, "{STAMP} Daytime is {}", time_total % 24_000).unwrap(),
+            ("time", "query day") => writeln!(out, "{STAMP} Day is {}", time_total / 24_000).unwrap(),
+            ("time", args) if args.starts_with("add ") => {
+                time_total += args[4..].trim().parse::<u32>().unwrap_or(0);
+                writeln!(out, "{STAMP} Added {} time to 'minecraft:overworld'. Time is now {time_total}", &args[4..]).unwrap();
+            }
+            // 실제 BDS처럼 숫자 시각을 지정하면 날짜 수가 되돌아간다
+            ("time", args) if args.starts_with("set ") => {
+                time_total = args[4..].trim().parse().unwrap_or(0);
+                writeln!(out, "{STAMP} Set the time of 'minecraft:overworld' to {time_total}").unwrap();
+            }
+            ("weather", "query") => writeln!(out, "{STAMP} Weather state is: {weather}").unwrap(),
+            ("weather", args) => {
+                weather = args.split(' ').next().unwrap_or("clear").to_owned();
+                let text = match weather.as_str() {
+                    "rain" => "Changing to rainy weather",
+                    "thunder" => "Changing to rain and thunder",
+                    _ => "Changing to clear weather",
+                };
+                writeln!(out, "{STAMP} {text}").unwrap();
+            }
+            ("gamerule", "") => {
+                let list: Vec<String> = rules.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                writeln!(out, "{STAMP} {}", list.join(", ")).unwrap();
+            }
+            ("gamerule", args) => {
+                let (key, value) = args.split_once(' ').map_or((args, None), |(k, v)| (k, Some(v)));
+                match (rules.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)), value) {
+                    (Some(rule), Some(value)) => {
+                        rule.1 = value.to_owned();
+                        writeln!(out, "{STAMP} Game rule {key} has been updated to {value}").unwrap();
+                    }
+                    (Some(rule), None) => writeln!(out, "{STAMP} {key} = {}", rule.1).unwrap(),
+                    (None, _) => writeln!(out, "{ERROR} Syntax error: Unexpected \"{key}\"").unwrap(),
+                }
+            }
+            ("difficulty", value) => {
+                writeln!(out, "{STAMP} Set game difficulty to {}", value.to_uppercase()).unwrap();
+            }
+            ("setmaxplayers", value) => {
+                let applied = value.parse::<u32>().unwrap_or(10).min(40);
+                writeln!(out, "{STAMP} Set max players to {applied}.").unwrap();
+            }
+            ("setworldspawn", value) => {
+                let coords = value.replace(' ', ", ");
+                writeln!(out, "{STAMP} Set the world spawn point to ({coords})").unwrap();
+            }
+            ("gamemode" | "title", _) if online.is_empty() => {
+                writeln!(out, "{ERROR} No targets matched selector").unwrap();
+            }
+            ("gamemode", args) => {
+                let (mode, target) = args.split_once(' ').unwrap_or((args, "@a"));
+                writeln!(out, "{STAMP} Set {}'s game mode to {mode}", quoted(target)).unwrap();
+            }
+            ("title", _) => writeln!(out, "{STAMP} Title command successfully executed").unwrap(),
             _ => writeln!(out, "echo: {line}").unwrap(),
         }
         out.flush().unwrap();

@@ -6,6 +6,7 @@ mod players;
 mod preferences;
 mod properties;
 mod recovery;
+mod tuning;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -25,6 +26,10 @@ pub use players::{PlayerEntry, PlayersView, SetAllowlisted, SetPlayerPermission}
 pub use preferences::UpdateUiPreferences;
 pub use properties::{ServerProperties, UpdateProperties, UpdatePropertiesRaw};
 pub use recovery::RunSettings;
+pub use tuning::{
+    PlayerGameMode, RuleGroup, RuleState, RuleValue, SpawnPoint, TuningAction, TuningResult,
+    TuningState, WeatherKind,
+};
 pub use external::{
     ConfigureExternal, ExternalAccess, ExternalStatus, NetworkSettings, UpdateNetworkSettings,
 };

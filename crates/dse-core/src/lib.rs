@@ -25,10 +25,10 @@ pub use engine::{
     BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus,
     GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings, OpenFolder,
-    PlayerEntry, PlayersView, RenameInstance, RenamedInstance, RunSettings, STOP_GRACE,
-    ServerProperties,
-    SetAllowlisted, SetPlayerPermission, UpdateNetworkSettings, UpdateProperties,
-    UpdatePropertiesRaw, UpdateUiPreferences, WorldCopy,
+    PlayerEntry, PlayerGameMode, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,
+    RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
+    SpawnPoint, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
+    UpdatePropertiesRaw, UpdateUiPreferences, WeatherKind, WorldCopy,
 };
 pub use error::{CoreError, CoreResult};
 pub use instance::InstanceId;

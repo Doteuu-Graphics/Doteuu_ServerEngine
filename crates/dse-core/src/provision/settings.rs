@@ -171,6 +171,7 @@ pub fn describe(text: &str) -> Vec<SettingEntry> {
 pub(crate) fn validate_level_name(name: &str) -> CoreResult<String> {
     let name = name.trim();
     let bad = |c: char| c.is_control() || "/\\:*?\"<>|;`".contains(c);
+    // 경로 조작을 막는다. 이 값은 월드 폴더 경로에도 쓰인다.
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(bad) || name.starts_with('.') {
         return Err(CoreError::InvalidInput(
             "world name must be 1-64 characters without / \\ : * ? \" < > | ; `".into(),

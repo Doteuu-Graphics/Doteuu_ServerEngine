@@ -57,7 +57,7 @@ pub enum Difficulty {
 }
 
 impl GameMode {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Survival => "survival",
             Self::Creative => "creative",
@@ -67,7 +67,7 @@ impl GameMode {
 }
 
 impl Difficulty {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Peaceful => "peaceful",
             Self::Easy => "easy",

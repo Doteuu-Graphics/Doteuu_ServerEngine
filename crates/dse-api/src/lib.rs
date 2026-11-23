@@ -27,6 +27,7 @@ use dse_core::{
     DeleteInstance, DeletedInstance, Engine, EngineInfo, ExternalStatus, ImportedArchive,
     InstanceId, InstanceSummary, NetworkSettings, PlayersView, Principal, RenameInstance,
     RenamedInstance, RunSettings, ServerProperties, SetAllowlisted, SetPlayerPermission,
+    TuningAction, TuningResult, TuningState,
     UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
     config::UiPreferences,
     instance::Channel,
@@ -87,6 +88,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
+        .route("/instances/{id}/tuning", get(tuning_state).post(apply_tuning))
         .route("/instances/{id}/run", get(run_settings).put(update_run_settings))
         .route("/instances/{id}/recovery/cancel", post(cancel_recovery))
         .route("/instances/{id}/name", put(rename_instance))
@@ -308,6 +310,25 @@ async fn update_properties_raw(
 ) -> ApiResult<Json<ServerProperties>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_server_properties_raw(&who, &id, body).await?))
+}
+
+async fn tuning_state(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<TuningState>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.tuning_state(&who, &id).await?))
+}
+
+async fn apply_tuning(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<TuningAction>,
+) -> ApiResult<Json<TuningResult>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.apply_tuning(&who, &id, body).await?))
 }
 
 async fn run_settings(

@@ -27,13 +27,8 @@ pub enum PlayerEvent {
 
 /// 접속·퇴장 줄이면 내용을 돌려준다.
 pub fn parse_line(line: &str) -> Option<PlayerEvent> {
-    let (head, message) = line.strip_prefix('[')?.split_once("] ")?;
-    let stamp = head.strip_suffix(" INFO")?;
-    let is_stamp = stamp.len() == 23
-        && stamp
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | ' '));
-    if !is_stamp {
+    let (level, message) = super::console::log_message(line)?;
+    if level != "INFO" {
         return None;
     }
     if let Some(rest) = message.strip_prefix("Player connected: ") {

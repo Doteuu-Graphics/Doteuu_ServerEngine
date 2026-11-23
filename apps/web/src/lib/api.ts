@@ -132,6 +132,48 @@ export interface RunSettings {
   maxRestarts: number;
 }
 
+export type WeatherKind = 'clear' | 'rain' | 'thunder';
+export type PlayerGameMode = GameMode | 'spectator';
+export type RuleGroup = 'cycle' | 'survival' | 'world' | 'display';
+export type RuleValue = boolean | number;
+
+export interface RuleState {
+  key: string;
+  group: RuleGroup;
+  value: RuleValue;
+  min?: number;
+  max?: number;
+}
+
+export interface TuningState {
+  daytime: number;
+  day: number;
+  weather: WeatherKind;
+  difficulty: string;
+  defaultGameMode: string;
+  maxPlayers: number | null;
+  spawn: { x: number; y: number | null; z: number } | null;
+  rules: RuleState[];
+  onlinePlayers: string[];
+}
+
+export interface TuningResult {
+  state: TuningState;
+  restartRequired: boolean;
+}
+
+export type TuningAction =
+  | { action: 'time'; ticks: number }
+  | { action: 'weather'; kind: WeatherKind; minutes: number | null }
+  | { action: 'rule'; key: string; value: RuleValue }
+  | { action: 'difficulty'; value: Difficulty }
+  | { action: 'gameMode'; mode: PlayerGameMode; player: string | null }
+  | { action: 'defaultGameMode'; mode: GameMode }
+  | { action: 'spawn'; x: number; y: number; z: number }
+  | { action: 'maxPlayers'; value: number }
+  | { action: 'announce'; text: string }
+  | { action: 'title'; text: string };
+
 export type PermissionLevel = 'visitor' | 'member' | 'operator';
 
 export interface PlayerEntry {
@@ -344,6 +386,8 @@ export const api = {
     put<ServerProperties>(`/instances/${id(i)}/properties`, body),
   updatePropertiesRaw: (i: string, body: { revision: string; raw: string }) =>
     put<ServerProperties>(`/instances/${id(i)}/properties/raw`, body),
+  tuningState: (i: string) => request<TuningState>(`/instances/${id(i)}/tuning`),
+  applyTuning: (i: string, body: TuningAction) => post<TuningResult>(`/instances/${id(i)}/tuning`, body),
   runSettings: (i: string) => request<RunSettings>(`/instances/${id(i)}/run`),
   updateRunSettings: (i: string, body: RunSettings) => put<RunSettings>(`/instances/${id(i)}/run`, body),
   cancelRecovery: (i: string) => post<void>(`/instances/${id(i)}/recovery/cancel`),

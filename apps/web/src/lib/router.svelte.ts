@@ -1,6 +1,13 @@
 // 화면 이동. 주소의 # 뒤를 쓰므로 뒤로 가기·새로고침이 동작하고, 엔진은 경로마다 처리할 필요가 없다.
 
-export type ServerSection = 'overview' | 'console' | 'players' | 'properties' | 'network' | 'manage';
+export type ServerSection =
+  | 'overview'
+  | 'console'
+  | 'players'
+  | 'tuning'
+  | 'properties'
+  | 'network'
+  | 'manage';
 export type SettingsSection = 'appearance' | 'network' | 'about';
 
 export type Route =
@@ -14,6 +21,7 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string }[] =
   { id: 'overview', label: '개요', icon: 'overview' },
   { id: 'console', label: '콘솔', icon: 'console' },
   { id: 'players', label: '플레이어', icon: 'users' },
+  { id: 'tuning', label: '조정', icon: 'tune' },
   { id: 'properties', label: '서버 설정', icon: 'sliders' },
   { id: 'network', label: '외부 접속', icon: 'network' },
   { id: 'manage', label: '관리', icon: 'wrench' },

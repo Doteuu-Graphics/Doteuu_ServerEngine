@@ -78,6 +78,18 @@ impl ConsoleBuffer {
     }
 }
 
+/// BDS 로그 줄 `[YYYY-MM-DD HH:MM:SS:mmm LEVEL] 메시지`를 (LEVEL, 메시지)로 나눈다.
+/// 형식이 정확히 맞는 줄만 받아 채팅 등이 서버 응답처럼 보이지 않게 한다.
+pub fn log_message(line: &str) -> Option<(&str, &str)> {
+    let (head, message) = line.strip_prefix('[')?.split_once("] ")?;
+    let (stamp, level) = head.rsplit_once(' ')?;
+    let is_stamp = stamp.len() == 23
+        && stamp
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | ' '));
+    (is_stamp && matches!(level, "INFO" | "WARN" | "ERROR")).then_some((level, message))
+}
+
 fn truncate(s: &str, max: usize) -> &str {
     if s.len() <= max {
         return s;
@@ -117,6 +129,26 @@ mod tests {
         assert_eq!(texts(b.page(Some(10), 100)), Vec::<String>::new());
         // 너무 오래된 after는 남아있는 것부터
         assert_eq!(b.page(Some(0), 3).lines.len(), 3);
+    }
+
+    #[test]
+    fn splits_only_real_log_lines() {
+        assert_eq!(
+            log_message("[2026-11-24 00:03:32:923 INFO] Daytime is 1000"),
+            Some(("INFO", "Daytime is 1000"))
+        );
+        assert_eq!(
+            log_message("[2026-11-24 00:03:32:923 ERROR] No targets matched selector"),
+            Some(("ERROR", "No targets matched selector"))
+        );
+        for line in [
+            "Daytime is 1000",
+            "<Steve> [2026-11-24 00:03:32:923 INFO] Daytime is 1000",
+            "[not a timestamp at all!! INFO] Daytime is 1000",
+            "[2026-11-24 00:03:32:923 CHAT] Daytime is 1000",
+        ] {
+            assert_eq!(log_message(line), None, "{line}");
+        }
     }
 
     #[test]

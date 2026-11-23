@@ -10,6 +10,7 @@
   import PlayersTab from './PlayersTab.svelte';
   import RecoveryBanner from './RecoveryBanner.svelte';
   import ServerSettings from './ServerSettings.svelte';
+  import TuningTab from './TuningTab.svelte';
 
   let { instance, section }: { instance: InstanceSummary; section: ServerSection } = $props();
 
@@ -94,6 +95,8 @@
       <ConsoleTab {instance} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
+    {:else if section === 'tuning'}
+      <TuningTab {instance} />
     {:else if section === 'properties'}
       <ServerSettings {instance} />
     {:else if section === 'manage'}
