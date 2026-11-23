@@ -18,7 +18,7 @@ use crate::{
     provision::{
         bedrock::{self, BedrockPlatform, BedrockRelease},
         download_to, http_client,
-        ports::{BEDROCK_DEFAULT_PORTS, find_free_pair, local_udp_ports, pair_available},
+        ports::{PortBlock, find_free_pair, local_udp_ports, os_ports_in_use, pair_available},
         properties,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
@@ -130,6 +130,8 @@ pub struct BedrockDefaults {
     pub max_players: u32,
     pub port_v4: Option<u16>,
     pub port_v6: Option<u16>,
+    /// 새 서버 포트를 고르는 묶음
+    pub port_block: PortBlock,
     pub level_name: &'static str,
     pub allow_list: bool,
     pub eula_url: &'static str,
@@ -163,7 +165,8 @@ impl Engine {
     pub fn bedrock_defaults(&self, who: &Principal) -> CoreResult<BedrockDefaults> {
         authorize(who, Access::Read)?;
         let platform = BedrockPlatform::current();
-        let ports = find_free_pair(BEDROCK_DEFAULT_PORTS, &self.ports_in_use());
+        let port_block = self.port_block();
+        let ports = find_free_pair(port_block, &self.ports_in_use());
         Ok(BedrockDefaults {
             supported: platform.is_some(),
             platform,
@@ -173,6 +176,7 @@ impl Engine {
             max_players: DEFAULT_MAX_PLAYERS,
             port_v4: ports.map(|p| p.0),
             port_v6: ports.map(|p| p.1),
+            port_block,
             level_name: DEFAULT_LEVEL_NAME,
             allow_list: false,
             eula_url: "https://www.minecraft.net/eula",
@@ -495,9 +499,15 @@ impl Engine {
             .ok_or_else(|| CoreError::TaskNotFound(id.to_owned()))
     }
 
-    /// 등록된 인스턴스들과 생성 중인 작업이 쓰는 포트
-    fn ports_in_use(&self) -> HashSet<u16> {
+    /// 새 서버 포트를 고르는 묶음
+    pub(super) fn port_block(&self) -> PortBlock {
+        self.config.read().expect("config lock").network.port_block()
+    }
+
+    /// 등록된 인스턴스, 생성 중인 작업, 그리고 이 기기의 다른 프로그램이 쓰는 포트
+    pub(super) fn ports_in_use(&self) -> HashSet<u16> {
         let mut used: HashSet<u16> = self.reserved_ports.lock().expect("ports lock").clone();
+        used.extend(os_ports_in_use());
         let ids: Vec<InstanceId> = self
             .instances
             .read()
@@ -525,8 +535,9 @@ impl Engine {
     fn reserve_ports(&self, v4: Option<u16>, v6: Option<u16>) -> CoreResult<(u16, u16)> {
         let taken = self.ports_in_use();
         let pair = match (v4, v6) {
-            (None, None) => find_free_pair(BEDROCK_DEFAULT_PORTS, &taken)
-                .ok_or_else(|| CoreError::InvalidInput("no free port found".into()))?,
+            (None, None) => find_free_pair(self.port_block(), &taken).ok_or_else(|| {
+                CoreError::InvalidInput("no free port in the server port block".into())
+            })?,
             (Some(v4), v6) => {
                 let v6 = v6.unwrap_or_else(|| v4.wrapping_add(1));
                 if v4 < 1024 || v6 < 1024 {

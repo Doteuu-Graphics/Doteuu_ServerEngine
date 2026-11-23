@@ -260,7 +260,9 @@
             <input bind:value={levelName} maxlength="64" />
           </label>
         </div>
-        <p class="muted small">비어 있는 포트를 자동으로 골라 두었어요. 바꾸지 않아도 돼요.</p>
+        <p class="muted small">
+          포트 묶음({defaults?.portBlock.start}–{defaults?.portBlock.end})에서 빈 포트를 자동으로 골라 두었어요. 묶음 밖의 포트를 쓰면 외부 접속 설정이 따로 필요해요.
+        </p>
       {/if}
 
       {#if formError}

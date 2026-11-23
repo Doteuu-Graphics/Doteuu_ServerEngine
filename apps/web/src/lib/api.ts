@@ -139,6 +139,7 @@ export interface BedrockDefaults {
   maxPlayers: number;
   portV4: number | null;
   portV6: number | null;
+  portBlock: PortBlock;
   levelName: string;
   allowList: boolean;
   eulaUrl: string;
@@ -176,6 +177,34 @@ export interface ConnectionInfo {
   addresses: HostAddress[];
 }
 
+export type UpnpState = 'notFound' | 'controlClosed' | 'available';
+export type NatKind = 'direct' | 'doubleNat' | 'cgnat' | 'unknown';
+export type ExternalRoute =
+  | 'autoPort'
+  | 'enableUpnp'
+  | 'forwardPortBlock'
+  | 'upstreamNat'
+  | 'needsRelay'
+  | 'offline';
+
+export interface PortBlock {
+  start: number;
+  end: number;
+}
+
+export interface NetworkDiagnosis {
+  checkedAt: string;
+  lanIp: string | null;
+  publicIp: string | null;
+  routerWanIp: string | null;
+  upnp: UpnpState;
+  nat: NatKind;
+  route: ExternalRoute;
+  portBlock: PortBlock;
+  portCapacity: number;
+  portsFree: number;
+}
+
 export type EngineEvent =
   | { type: 'hello'; version: string }
   | { type: 'resync' }
@@ -202,6 +231,7 @@ export const api = {
     ),
   command: (i: string, command: string) => post<void>(`/instances/${id(i)}/command`, { command }),
   connection: (i: string) => request<ConnectionInfo>(`/instances/${id(i)}/connection`),
+  diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
   create: (req: CreateBedrockRequest) => post<TaskInfo>('/instances', req),
   task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),

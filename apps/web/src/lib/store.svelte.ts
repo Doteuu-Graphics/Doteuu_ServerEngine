@@ -9,6 +9,7 @@ import {
   type EngineInfo,
   type HostStats,
   type InstanceSummary,
+  type NetworkDiagnosis,
   type ProcessStats,
   type TaskInfo,
 } from './api';
@@ -24,6 +25,8 @@ class EngineStore {
   stats = $state<Record<string, ProcessStats | null>>({});
   host = $state<HostStats | null>(null);
   tasks = $state<Record<string, TaskInfo>>({});
+  /** 마지막 외부 접속 진단 결과 (사용자가 실행할 때만 갱신) */
+  diagnosis = $state<NetworkDiagnosis | null>(null);
   /** 콘솔 줄은 양이 많아 반응형 배열 대신 일반 Map에 두고, 바뀔 때 이 숫자만 올린다 */
   consoleVersion = $state(0);
 

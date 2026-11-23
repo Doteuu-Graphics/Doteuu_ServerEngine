@@ -22,6 +22,7 @@ use axum::{extract::DefaultBodyLimit, routing::post};
 use dse_core::{
     BedrockDefaults, ConnectionInfo, CoreError, CreateBedrockRequest, Engine, EngineInfo,
     ImportedArchive, InstanceId, InstanceSummary, Principal, instance::Channel,
+    netdiag::NetworkDiagnosis,
     provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
 };
 use serde::Deserialize;
@@ -80,6 +81,7 @@ pub fn router(state: ApiState) -> Router {
             "/provision/bedrock/archive",
             post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
         )
+        .route("/network/diagnose", post(diagnose_network))
         .route("/tasks/{id}", get(get_task))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
@@ -198,6 +200,14 @@ async fn console(
     let id = InstanceId::parse(&id)?;
     let limit = q.limit.unwrap_or(500);
     Ok(Json(state.engine.console(&who, &id, q.after, limit)?))
+}
+
+/// 외부 접속 진단 (공인 IP 조회·공유기 읽기). 외부 요청이 나가므로 POST로 명시적으로 실행한다.
+async fn diagnose_network(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<NetworkDiagnosis>> {
+    Ok(Json(state.engine.diagnose_network(&who).await?))
 }
 
 async fn connection(

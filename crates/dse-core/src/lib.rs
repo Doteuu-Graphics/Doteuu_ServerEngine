@@ -12,6 +12,7 @@ mod error;
 pub mod events;
 pub mod instance;
 pub mod monitor;
+pub mod netdiag;
 pub mod network;
 pub mod paths;
 mod principal;

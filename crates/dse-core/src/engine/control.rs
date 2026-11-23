@@ -10,6 +10,7 @@ use crate::{
     authz::{Access, authorize},
     events::EngineEvent,
     instance::{SERVER_DIR, ServerKind},
+    netdiag::{self, NetworkDiagnosis},
     provision::bedrock::BedrockPlatform,
     runtime::{InstanceRuntime, LaunchSpec, console::ConsolePage},
 };
@@ -128,6 +129,12 @@ impl Engine {
                 runtime.wait_for(Duration::from_secs(5), done).await;
             }
         }
+    }
+
+    /// 외부 접속 진단. 공인 IP 조회로 외부 요청이 나가므로 사용자가 요청할 때만 실행한다.
+    pub async fn diagnose_network(&self, who: &Principal) -> CoreResult<NetworkDiagnosis> {
+        authorize(who, Access::Manage)?;
+        Ok(netdiag::diagnose(self.port_block(), self.ports_in_use()).await)
     }
 
     /// 인스턴스 실행 상태 (없으면 만든다)

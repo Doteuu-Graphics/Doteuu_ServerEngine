@@ -9,13 +9,14 @@
   } from '../lib/api';
   import { KIND_LABEL } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import ExternalAccessCard from './ExternalAccessCard.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
   const ADDRESS_LABEL = {
     loopback: '같은 PC',
     lan: '같은 네트워크',
-    tailscale: 'Tailscale',
+    tailscale: '내 Tailscale',
     other: '기타',
     virtual: '가상 어댑터',
   } as const;
@@ -120,12 +121,14 @@
     <div class="tip">
       <p>
         <strong>접속이 안 되나요?</strong> 처음 시작할 때 Windows 방화벽 창이 뜨면 <em>허용</em>을 눌러 주세요.
-        다른 기기에서는 같은 네트워크 주소를, 외부에서는 Tailscale 주소를 쓰면 돼요.
+        같은 공유기의 기기는 같은 네트워크 주소로 접속해요. Tailscale 주소는 서버장 본인 기기용이고, 인터넷의 친구는 아래 외부 접속을 확인해 주세요.
       </p>
       <button class="small-btn" onclick={hideTip}>닫기</button>
     </div>
   {/if}
 </section>
+
+<ExternalAccessCard port={conn?.portV4 ?? null} />
 
 <section class="panel">
   <h2>정보</h2>

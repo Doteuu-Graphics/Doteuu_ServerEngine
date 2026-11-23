@@ -4,7 +4,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CoreError, CoreResult, util::write_atomic};
+use crate::{
+    CoreError, CoreResult,
+    provision::ports::{DEFAULT_PORT_BLOCK, PortBlock},
+    util::write_atomic,
+};
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 
@@ -14,6 +18,8 @@ pub struct EngineConfig {
     pub schema_version: u32,
     #[serde(default)]
     pub api: ApiConfig,
+    #[serde(default)]
+    pub network: NetworkConfig,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +27,48 @@ pub struct ApiConfig {
     /// 고정 포트. 없으면 셸 기본값 (데스크톱 배포: 임의 포트, Headless: 25580)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+}
+
+/// 외부 접속 설정 (M1.5)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    /// 새 서버 포트를 고르는 묶음의 시작
+    #[serde(default = "default_block_start")]
+    pub port_block_start: u16,
+    /// 묶음의 끝 (포함)
+    #[serde(default = "default_block_end")]
+    pub port_block_end: u16,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            port_block_start: default_block_start(),
+            port_block_end: default_block_end(),
+        }
+    }
+}
+
+impl NetworkConfig {
+    /// 설정된 포트 묶음. 값이 잘못되면 기본 묶음을 쓴다.
+    pub fn port_block(&self) -> PortBlock {
+        PortBlock::new(self.port_block_start, self.port_block_end).unwrap_or_else(|| {
+            tracing::warn!(
+                "invalid port block {}-{}; using the default",
+                self.port_block_start,
+                self.port_block_end
+            );
+            DEFAULT_PORT_BLOCK
+        })
+    }
+}
+
+fn default_block_start() -> u16 {
+    DEFAULT_PORT_BLOCK.start
+}
+
+fn default_block_end() -> u16 {
+    DEFAULT_PORT_BLOCK.end
 }
 
 fn schema_v1() -> u32 {
@@ -32,6 +80,7 @@ impl Default for EngineConfig {
         Self {
             schema_version: CONFIG_SCHEMA_VERSION,
             api: ApiConfig::default(),
+            network: NetworkConfig::default(),
         }
     }
 }
@@ -80,6 +129,24 @@ mod tests {
         let config = EngineConfig::load_or_create(&path).unwrap();
         assert_eq!(config.api.port, Some(25581));
         assert_eq!(config.schema_version, CONFIG_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn port_block_defaults_and_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        // 이전 버전 설정 파일에는 [network]가 없다
+        std::fs::write(&path, "[api]\n").unwrap();
+        let old = EngineConfig::load_or_create(&path).unwrap();
+        assert_eq!(old.network.port_block(), DEFAULT_PORT_BLOCK);
+
+        std::fs::write(&path, "[network]\nport_block_start = 20000\nport_block_end = 20009\n").unwrap();
+        let custom = EngineConfig::load_or_create(&path).unwrap();
+        assert_eq!(custom.network.port_block().capacity(), 5);
+
+        std::fs::write(&path, "[network]\nport_block_start = 80\nport_block_end = 90\n").unwrap();
+        let invalid = EngineConfig::load_or_create(&path).unwrap();
+        assert_eq!(invalid.network.port_block(), DEFAULT_PORT_BLOCK);
     }
 
     #[test]
