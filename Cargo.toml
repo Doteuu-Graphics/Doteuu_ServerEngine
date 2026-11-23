@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+dse-core = { path = "crates/dse-core" }
+dse-api = { path = "crates/dse-api" }
+
+# 배포 빌드: 작고 빠르게 (ARCHITECTURE.md §11, D-017)
+# 엔진은 대부분 I/O 대기라 기본은 크기 우선("s"), 계산이 무거운 라이브러리만 속도 우선(3).
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+# 서버 zip 압축 해제·검증(CRC), HTTPS 암호, 이벤트 JSON
+[profile.release.package.zlib-rs]
+opt-level = 3
+[profile.release.package.zip]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.ring]
+opt-level = 3
+[profile.release.package.serde_json]
+opt-level = 3

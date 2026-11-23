@@ -1,0 +1,394 @@
+// 엔진 API 클라이언트. 데스크톱 창과 원격 브라우저가 똑같이 사용한다.
+
+const TOKEN_KEY = 'dse.token';
+let token: string | null = null;
+
+/**
+ * 엔진이 URL 조각(#token=...)으로 넘겨준 로컬 토큰을 읽어 보관하고 주소창에서 지운다.
+ * 조각(#)은 서버로 전송되지 않으므로 서버 로그에 남지 않는다.
+ */
+export function captureTokenFromUrl(): void {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const fromUrl = params.get('token');
+  if (fromUrl) {
+    token = fromUrl;
+    try {
+      sessionStorage.setItem(TOKEN_KEY, fromUrl);
+    } catch {
+      /* 저장소를 못 써도 이번 페이지 동안은 메모리 값으로 동작 */
+    }
+    history.replaceState(null, '', location.pathname + location.search);
+    return;
+  }
+  try {
+    token = sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    token = null;
+  }
+}
+
+// 이 모듈을 처음 불러올 때 바로 토큰을 읽는다. (다른 모듈이 import 시점에 연결을 시작해도 토큰이 준비돼 있도록)
+captureTokenFromUrl();
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body) headers.set('Content-Type', 'application/json');
+  const res = await fetch(`/api/v1${path}`, { ...init, headers });
+  if (!res.ok) {
+    let code: string | null = null;
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      code = body.error ?? null;
+      message = body.message ?? message;
+    } catch {
+      /* 본문이 JSON이 아님 */
+    }
+    throw new ApiError(res.status, code, message);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+
+const put = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+
+// ---- 타입 (추후 Rust 타입에서 자동 생성 예정) ----
+
+export interface EngineInfo {
+  name: string;
+  version: string;
+  os: string;
+  arch: string;
+  uptimeSecs: number;
+  dataRoot: string;
+  dataRootMode: 'portable' | 'installed' | 'custom';
+  instanceCount: number;
+}
+
+export type ServerKind = 'bedrock' | 'java';
+export type InstanceStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'crashed';
+
+export interface InstanceSummary {
+  id: string;
+  name: string;
+  kind: ServerKind;
+  sourceType: 'vanilla' | 'custom';
+  version: string | null;
+  createdAt: string;
+  status: InstanceStatus;
+  pid: number | null;
+  startedAt: string | null;
+  lastExitCode: number | null;
+}
+
+export interface ProcessStats {
+  cpuPercent: number;
+  memoryBytes: number;
+}
+
+export interface HostStats {
+  cpuPercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  cpuCount: number;
+}
+
+export interface ConsoleLine {
+  seq: number;
+  time: string;
+  stream: 'stdout' | 'stderr' | 'engine' | 'command';
+  text: string;
+}
+
+export type TaskStep = 'resolve' | 'download' | 'verify' | 'install' | 'configure' | 'register';
+
+export interface TaskInfo {
+  id: string;
+  kind: 'createInstance';
+  state: 'running' | 'succeeded' | 'failed';
+  step: TaskStep | null;
+  progress: { done: number; total: number | null } | null;
+  instanceId: string | null;
+  detail: string | null;
+  error: { code: string; message: string } | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export type GameMode = 'survival' | 'creative' | 'adventure';
+export type Difficulty = 'peaceful' | 'easy' | 'normal' | 'hard';
+
+export interface BedrockDefaults {
+  supported: boolean;
+  platform: 'windows' | 'linux' | null;
+  name: string;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  maxPlayers: number;
+  portV4: number | null;
+  portV6: number | null;
+  externalPortV4: number | null;
+  externalPortV6: number | null;
+  portBlock: PortBlock;
+  blockForwarded: boolean;
+  localBlock: PortBlock;
+  levelName: string;
+  allowList: boolean;
+  eulaUrl: string;
+  privacyUrl: string;
+}
+
+export interface CreateBedrockRequest {
+  kind: 'bedrock';
+  name: string;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  maxPlayers: number;
+  portV4?: number;
+  portV6?: number;
+  levelName?: string;
+  allowList: boolean;
+  external: boolean;
+  access?: ExternalAccess;
+  players?: string[];
+  version?: string;
+  acceptEula: boolean;
+}
+
+export interface ConsolePage {
+  lines: ConsoleLine[];
+  lastSeq: number;
+}
+
+export interface HostAddress {
+  ip: string;
+  kind: 'loopback' | 'lan' | 'tailscale' | 'other' | 'virtual';
+  interface: string;
+}
+
+export interface ConnectionInfo {
+  portV4: number | null;
+  portV6: number | null;
+  addresses: HostAddress[];
+}
+
+export type UpnpState = 'notFound' | 'controlClosed' | 'available';
+export type NatKind = 'direct' | 'doubleNat' | 'cgnat' | 'unknown';
+export type ExternalRoute =
+  | 'portBlockReady'
+  | 'autoPort'
+  | 'enableUpnp'
+  | 'forwardPortBlock'
+  | 'upstreamNat'
+  | 'needsRelay'
+  | 'offline';
+
+export interface PortBlock {
+  start: number;
+  end: number;
+}
+
+export type ExternalAccess = 'allowlist' | 'anyone';
+
+export interface NetworkSettings {
+  portBlock: PortBlock;
+  portCapacity: number;
+  blockForwarded: boolean;
+  localBlock: PortBlock;
+}
+
+export interface ExternalStatus {
+  exposed: boolean;
+  port: number | null;
+  access: ExternalAccess;
+  players: string[];
+  blockForwarded: boolean;
+  portBlock: PortBlock;
+}
+
+export interface NetworkDiagnosis {
+  checkedAt: string;
+  lanIp: string | null;
+  publicIp: string | null;
+  routerWanIp: string | null;
+  upnp: UpnpState;
+  nat: NatKind;
+  route: ExternalRoute;
+  portBlock: PortBlock;
+  portCapacity: number;
+  portsFree: number;
+}
+
+export type EngineEvent =
+  | { type: 'hello'; version: string }
+  | { type: 'resync' }
+  | { type: 'error'; message: string }
+  | { type: 'status'; instanceId: string; status: InstanceStatus }
+  | { type: 'console'; instanceId: string; line: ConsoleLine }
+  | { type: 'task'; task: TaskInfo }
+  | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
+  | { type: 'host'; stats: HostStats };
+
+const id = (v: string) => encodeURIComponent(v);
+
+export const api = {
+  engine: () => request<EngineInfo>('/engine'),
+  instances: () => request<InstanceSummary[]>('/instances'),
+  instance: (i: string) => request<InstanceSummary>(`/instances/${id(i)}`),
+  start: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/start`),
+  stop: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/stop`),
+  restart: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/restart`),
+  kill: (i: string) => post<InstanceSummary>(`/instances/${id(i)}/kill`),
+  console: (i: string, after?: number, limit = 1000) =>
+    request<ConsolePage>(
+      `/instances/${id(i)}/console?limit=${limit}${after !== undefined ? `&after=${after}` : ''}`,
+    ),
+  command: (i: string, command: string) => post<void>(`/instances/${id(i)}/command`, { command }),
+  connection: (i: string) => request<ConnectionInfo>(`/instances/${id(i)}/connection`),
+  diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
+  networkSettings: () => request<NetworkSettings>('/network/settings'),
+  updateNetworkSettings: (body: { portBlockStart: number; portBlockEnd: number; blockForwarded: boolean }) =>
+    put<NetworkSettings>('/network/settings', body),
+  externalStatus: (i: string) => request<ExternalStatus>(`/instances/${id(i)}/external`),
+  configureExternal: (i: string, body: { enabled: boolean; access?: ExternalAccess; players?: string[] }) =>
+    put<ExternalStatus>(`/instances/${id(i)}/external`, body),
+  bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
+  create: (req: CreateBedrockRequest) => post<TaskInfo>('/instances', req),
+  task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),
+};
+
+/**
+ * 직접 받은 BDS zip 올리기 (자동 다운로드 대체 경로). 업로드 진행률을 받으려고 XHR을 쓴다.
+ * 성공하면 등록된 버전을 돌려준다.
+ */
+export function uploadBedrockArchive(
+  file: File,
+  onProgress: (sent: number, total: number) => void,
+): Promise<{ version: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/v1/provision/bedrock/archive?fileName=${encodeURIComponent(file.name)}`);
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total);
+    xhr.onload = () => {
+      let body: { version?: string; error?: string; message?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* 본문 없음 */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body.version) {
+        resolve({ version: body.version });
+      } else {
+        reject(new ApiError(xhr.status, body.error ?? null, body.message ?? `${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError(0, null, '업로드 중 연결이 끊겼어요.'));
+    xhr.send(file);
+  });
+}
+
+// ---- 실시간 이벤트 ----
+
+export interface Subscription {
+  console?: string[];
+  stats?: string[];
+  host?: boolean;
+}
+
+export interface EventConnection {
+  /** 구독 전체를 교체한다 (재연결 시 자동으로 다시 보냄) */
+  subscribe(sub: Subscription): void;
+  close(): void;
+}
+
+/**
+ * `/api/v1/events` WebSocket 연결. 끊기면 점점 늦춰 가며(최대 10초) 다시 연결한다.
+ * 토큰은 URL이 아니라 WebSocket 하위 프로토콜(`auth.<토큰>`)로 보낸다.
+ */
+export function connectEvents(
+  onEvents: (events: EngineEvent[]) => void,
+  onConnection?: (connected: boolean) => void,
+): EventConnection {
+  let ws: WebSocket | null = null;
+  let current: Subscription = {};
+  let closed = false;
+  let retry = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const send = () => {
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'subscribe', ...current }));
+    }
+  };
+
+  const open = () => {
+    if (closed || !token) return;
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${scheme}://${location.host}/api/v1/events`, ['dse.v1', `auth.${token}`]);
+    ws.onopen = () => {
+      retry = 0;
+      onConnection?.(true);
+      send();
+    };
+    ws.onmessage = (e) => {
+      try {
+        onEvents(JSON.parse(e.data) as EngineEvent[]);
+      } catch {
+        /* 무시 */
+      }
+    };
+    ws.onclose = () => {
+      onConnection?.(false);
+      if (closed) return;
+      const delay = Math.min(10_000, 500 * 2 ** retry++);
+      timer = setTimeout(open, delay);
+    };
+  };
+
+  open();
+  return {
+    subscribe(sub) {
+      current = sub;
+      send();
+    },
+    close() {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      ws?.close();
+    },
+  };
+}
+
+// ---- 표시 도우미 ----
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+export function formatUptime(since: string | null, now: number): string {
+  if (!since) return '-';
+  const secs = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  return h > 0 ? `${h}시간 ${m}분` : m > 0 ? `${m}분 ${s}초` : `${s}초`;
+}
