@@ -9,6 +9,7 @@
   import { copyText } from '../lib/clipboard';
   import { KIND_LABEL } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import PerfPanel from './PerfPanel.svelte';
   import ShareCard from './ShareCard.svelte';
 
   let {
@@ -87,6 +88,7 @@
       <p class="value">{instance.playersOnline}명</p>
     </div>
   </section>
+  <PerfPanel instanceId={instance.id} />
 {:else if instance.status === 'crashed' && instance.recovery}
   <!-- 화면 위쪽의 자동 재시작 안내가 대신 보여 준다 -->
 {:else if instance.status === 'crashed'}

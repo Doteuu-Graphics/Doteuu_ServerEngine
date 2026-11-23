@@ -11,6 +11,7 @@
   --ok: #15803d;
   --warn: #a16207;
   --danger: #c62f2f;
+  --chart-line: #2563eb;
   --radius: 10px;
   --mono: ui-monospace, 'Cascadia Mono', 'D2Coding', Consolas, monospace;
 
@@ -44,6 +45,7 @@
     --ok: #3ecf7c;
     --warn: #e5ad45;
     --danger: #f27474;
+    --chart-line: #5b8ff5;
   }
 }
 
@@ -60,6 +62,7 @@
   --ok: #3ecf7c;
   --warn: #e5ad45;
   --danger: #f27474;
+  --chart-line: #5b8ff5;
 }
 
 * {

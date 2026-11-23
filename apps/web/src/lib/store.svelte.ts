@@ -13,6 +13,7 @@ import {
   type ProcessStats,
   type TaskInfo,
 } from './api';
+import { PERF_KEEP_MS, type PerfSample } from './perf';
 
 /** 화면에 보관하는 콘솔 최대 줄 수 (엔진과 같음) */
 const CONSOLE_KEEP = 5000;
@@ -33,6 +34,13 @@ class EngineStore {
   playersTick = $state<Record<string, number>>({});
   /** 화면을 옮긴 뒤에도 보여 줄 완료 안내 (서버 삭제 등) */
   flash = $state<{ text: string; path?: string } | null>(null);
+  /** 성능 그래프 값이 바뀔 때 올라간다 (값 자체는 일반 Map에 둔다) */
+  perfVersion = $state(0);
+  /** 성능 그래프 표시 기간 (ms) */
+  perfRange = $state(5 * 60_000);
+
+  #perf = new Map<string, PerfSample[]>();
+  #perfBreak = new Set<string>();
 
   #consoles = new Map<string, ConsoleLine[]>();
   #watch: { stats: string | null; console: string | null } = { stats: null, console: null };
@@ -72,8 +80,30 @@ class EngineStore {
   remove(id: string) {
     this.instances = this.instances.filter((i) => i.id !== id);
     this.#consoles.delete(id);
+    this.#perf.delete(id);
+    this.#perfBreak.delete(id);
     const { [id]: _stats, ...stats } = this.stats;
     this.stats = stats;
+  }
+
+  perfSamples(id: string): PerfSample[] {
+    return this.#perf.get(id) ?? [];
+  }
+
+  #recordPerf(id: string, stats: ProcessStats | null) {
+    if (!stats) return;
+    const t = Date.now();
+    const samples = this.#perf.get(id) ?? [];
+    samples.push({
+      t,
+      cpu: stats.cpuPercent,
+      mem: stats.memoryBytes,
+      brk: this.#perfBreak.delete(id),
+    });
+    const stale = samples.findIndex((s) => s.t >= t - PERF_KEEP_MS);
+    if (stale > 0) samples.splice(0, stale);
+    this.#perf.set(id, samples);
+    this.perfVersion++;
   }
 
   /** 보고 있는 인스턴스의 통계·콘솔만 구독 (엔진은 구독 중일 때만 샘플링) */
@@ -116,6 +146,8 @@ class EngineStore {
           this.instances = this.instances.map((i) =>
             i.id === ev.instanceId ? { ...i, status: ev.status } : i,
           );
+          // 프로세스가 끝났을 때만 그래프 선을 끊는다 (재시작 한 번에 한 번)
+          if (ev.status === 'stopped' || ev.status === 'crashed') this.#perfBreak.add(ev.instanceId);
           this.#refresh(ev.instanceId); // PID·시작 시각·종료 코드
           break;
         case 'console': {
@@ -146,7 +178,8 @@ class EngineStore {
           };
           break;
         case 'stats':
-          this.stats ={ ...this.stats, [ev.instanceId]: ev.stats };
+          this.stats = { ...this.stats, [ev.instanceId]: ev.stats };
+          this.#recordPerf(ev.instanceId, ev.stats);
           break;
         case 'host':
           this.host = ev.stats;
