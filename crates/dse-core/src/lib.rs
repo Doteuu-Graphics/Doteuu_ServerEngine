@@ -25,7 +25,8 @@ pub use engine::{
     BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus,
     GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings, OpenFolder,
-    PlayerEntry, PlayersView, RenameInstance, RenamedInstance, STOP_GRACE, ServerProperties,
+    PlayerEntry, PlayersView, RenameInstance, RenamedInstance, RunSettings, STOP_GRACE,
+    ServerProperties,
     SetAllowlisted, SetPlayerPermission, UpdateNetworkSettings, UpdateProperties,
     UpdatePropertiesRaw, UpdateUiPreferences, WorldCopy,
 };

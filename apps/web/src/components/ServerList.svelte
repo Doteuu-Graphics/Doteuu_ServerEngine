@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ServerListView } from '../lib/api';
-  import { KIND_LABEL, STATUS_LABEL } from '../lib/labels';
+  import { KIND_LABEL, statusText } from '../lib/labels';
   import { prefs } from '../lib/preferences.svelte';
   import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
@@ -70,7 +70,7 @@
             <span class="status {inst.status}"></span>
             <span class="name">{inst.name}</span>
             <span class="muted meta">{KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}</span>
-            <span class="badge {inst.status}">{STATUS_LABEL[inst.status]}</span>
+            <span class="badge {inst.status}">{statusText(inst)}</span>
           </a>
         </li>
       {/each}
@@ -82,7 +82,7 @@
           <a href={href.server(inst.id)}>
             <span class="card-head">
               <span class="tile-icon small-icon"><Icon name="server" size={20} /></span>
-              <span class="badge {inst.status}">{STATUS_LABEL[inst.status]}</span>
+              <span class="badge {inst.status}">{statusText(inst)}</span>
             </span>
             <span class="name">{inst.name}</span>
             <span class="muted small">{KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}</span>
@@ -95,13 +95,13 @@
     <ul class="icons">
       {#each store.instances as inst (inst.id)}
         <li>
-          <a href={href.server(inst.id)} title={`${inst.name} · ${STATUS_LABEL[inst.status]}`}>
+          <a href={href.server(inst.id)} title={`${inst.name} · ${statusText(inst)}`}>
             <span class="tile-icon">
               <Icon name="server" size={28} />
               <span class="status corner {inst.status}"></span>
             </span>
             <span class="name">{inst.name}</span>
-            <span class="muted small">{STATUS_LABEL[inst.status]}</span>
+            <span class="muted small">{statusText(inst)}</span>
           </a>
         </li>
       {/each}

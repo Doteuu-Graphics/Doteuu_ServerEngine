@@ -131,6 +131,11 @@ class EngineStore {
         case 'instanceRemoved':
           this.remove(ev.instanceId);
           break;
+        case 'recovery':
+          this.instances = this.instances.map((i) =>
+            i.id === ev.instanceId ? { ...i, recovery: ev.recovery } : i,
+          );
+          break;
         case 'players':
           this.instances = this.instances.map((i) =>
             i.id === ev.instanceId ? { ...i, playersOnline: ev.online } : i,

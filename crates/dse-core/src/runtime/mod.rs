@@ -12,12 +12,13 @@ mod conpty;
 mod job;
 pub mod players;
 mod process;
+pub mod recovery;
 pub mod text;
 
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use tokio::{
@@ -29,10 +30,11 @@ use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus,
     events::EngineEvent,
     provision::properties,
-    util::now_rfc3339,
+    util::{format_rfc3339_utc, now_rfc3339},
 };
 use console::{ConsoleBuffer, ConsolePage, ConsoleStream};
 use players::{OnlinePlayer, PlayerEvent, PlayerRoster};
+use recovery::{LAST_LINE_CHARS, LAST_LINES, RecoveryState, RecoveryStatus, RestartPolicy};
 
 /// 플레이어가 접속할 때 호출된다 (아는 플레이어 기록용)
 pub type PlayerSeen = Arc<dyn Fn(&OnlinePlayer) + Send + Sync>;
@@ -64,6 +66,23 @@ pub struct LaunchSpec {
     pub ascii_only_input: bool,
     /// 시작할 때 읽는 설정 파일. 실행 뒤 바뀌었는지 판단하는 데 쓴다.
     pub settings_file: Option<PathBuf>,
+    /// 비정상 종료 시 자동 재시작 정책
+    pub restart: RestartPolicy,
+}
+
+/// 비정상 종료 뒤 할 일
+enum AfterCrash {
+    Nothing,
+    Retry {
+        delay: Duration,
+        token: u64,
+        attempt: u32,
+        max: u32,
+        spec: Box<LaunchSpec>,
+    },
+    GaveUp {
+        attempts: u32,
+    },
 }
 
 /// 실행 중 정보 (API 노출용)
@@ -74,6 +93,8 @@ pub struct RuntimeSnapshot {
     pub last_exit_code: Option<i32>,
     /// 이번 실행이 시작될 때의 설정 파일 지문
     pub settings_revision: Option<String>,
+    /// 자동 재시작 대기 또는 중단 상태
+    pub recovery: Option<RecoveryStatus>,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +112,19 @@ struct RunState {
     stop_requested: bool,
     /// 서버를 삭제하는 중이라 시작할 수 없다
     delete_locked: bool,
+    policy: RestartPolicy,
+    /// 연속 크래시로 쓴 재시작 횟수
+    crash_streak: u32,
+    /// 대기 중인 재시작의 번호. 취소하거나 사용자가 시작하면 올라가 예약이 무효가 된다.
+    restart_token: u64,
+    recovery: Option<RecoveryStatus>,
+    last_spec: Option<LaunchSpec>,
+    /// Running이 된 시각 (안정 실행 판단)
+    running_since: Option<Instant>,
+    /// 이번 실행이 시작될 때의 콘솔 번호
+    run_first_seq: u64,
+    /// 엔진이 종료 중이라 새로 시작하지 않는다
+    auto_restart_blocked: bool,
 }
 
 /// 인스턴스 하나의 실행 상태
@@ -161,6 +195,7 @@ impl InstanceRuntime {
             started_at: s.started_at.clone(),
             last_exit_code: s.last_exit_code,
             settings_revision: s.settings_revision.clone(),
+            recovery: s.recovery.clone(),
         }
     }
 
@@ -178,7 +213,15 @@ impl InstanceRuntime {
 
     /// 서버 시작. 프로세스를 띄우고 바로 반환한다 (상태 `Starting`).
     pub fn start(self: &Arc<Self>, spec: &LaunchSpec) -> CoreResult<()> {
+        self.start_run(spec, None)
+    }
+
+    /// `auto_token`이 있으면 자동 재시작이다. 그사이 취소됐으면 아무것도 하지 않는다.
+    fn start_run(self: &Arc<Self>, spec: &LaunchSpec, auto_token: Option<u64>) -> CoreResult<()> {
         let mut state = self.state.lock().expect("run state");
+        if auto_token.is_some_and(|token| token != state.restart_token) {
+            return Ok(());
+        }
         if self.is_active() {
             return Err(CoreError::Conflict("server is already running".into()));
         }
@@ -200,6 +243,16 @@ impl InstanceRuntime {
             .map(|bytes| properties::revision(&bytes));
         let spawned = process::spawn(spec).map_err(|e| CoreError::io(&spec.program, e))?;
 
+        let recovery_cleared = state.recovery.take().is_some();
+        if auto_token.is_none() {
+            // 사용자가 직접 시작하면 대기 중인 재시작을 무효로 하고 횟수를 처음부터 센다
+            state.crash_streak = 0;
+            state.restart_token += 1;
+            state.policy = spec.restart;
+        }
+        state.last_spec = Some(spec.clone());
+        state.running_since = None;
+        state.run_first_seq = self.console.lock().expect("console").page(None, 0).last_seq;
         state.run += 1;
         let run = state.run;
         state.pid = spawned.pid;
@@ -216,6 +269,9 @@ impl InstanceRuntime {
         self.set_status(InstanceStatus::Starting);
         drop(state);
         self.clear_players();
+        if recovery_cleared {
+            self.send_recovery(None);
+        }
 
         self.engine_line(format!(
             "서버를 시작합니다 (PID {})",
@@ -250,11 +306,64 @@ impl InstanceRuntime {
             return Err(CoreError::Conflict("server is already being deleted".into()));
         }
         state.delete_locked = true;
+        state.restart_token += 1;
+        state.crash_streak = 0;
+        let recovery_cleared = state.recovery.take().is_some();
+        drop(state);
+        if recovery_cleared {
+            self.send_recovery(None);
+        }
         Ok(())
     }
 
     pub fn unlock_after_failed_delete(&self) {
         self.state.lock().expect("run state").delete_locked = false;
+    }
+
+    /// 대기 중인 자동 재시작을 취소하거나 중단 안내를 닫는다. 바뀐 것이 있으면 true
+    pub fn cancel_recovery(&self) -> bool {
+        let mut state = self.state.lock().expect("run state");
+        let Some(current) = state.recovery.take() else {
+            return false;
+        };
+        state.restart_token += 1;
+        state.crash_streak = 0;
+        drop(state);
+        if current.state == RecoveryState::Waiting {
+            self.engine_line("자동 재시작을 취소했습니다".into());
+        }
+        self.send_recovery(None);
+        true
+    }
+
+    /// 정책을 바로 적용한다. 끄면 대기 중인 재시작도 취소한다.
+    pub fn set_restart_policy(&self, policy: RestartPolicy) {
+        let waiting = {
+            let mut state = self.state.lock().expect("run state");
+            state.policy = policy;
+            state
+                .recovery
+                .as_ref()
+                .is_some_and(|r| r.state == RecoveryState::Waiting)
+        };
+        if waiting && !policy.enabled {
+            self.cancel_recovery();
+        }
+    }
+
+    /// 엔진 종료 전에 호출: 대기 중인 재시작을 취소하고 새로 예약하지 않는다.
+    pub fn block_auto_restart(&self) {
+        let waiting = {
+            let mut state = self.state.lock().expect("run state");
+            state.auto_restart_blocked = true;
+            state
+                .recovery
+                .as_ref()
+                .is_some_and(|r| r.state == RecoveryState::Waiting)
+        };
+        if waiting {
+            self.cancel_recovery();
+        }
     }
 
     /// 정상 종료 요청: 정지 명령 전송 → `grace` 안에 안 끝나면 강제 종료
@@ -371,6 +480,7 @@ impl InstanceRuntime {
                         && text.contains(ready_marker.as_str())
                         && self.status() == InstanceStatus::Starting
                     {
+                        self.state.lock().expect("run state").running_since = Some(Instant::now());
                         self.set_status(InstanceStatus::Running);
                     }
                     if kind == ConsoleStream::Stdout {
@@ -382,12 +492,17 @@ impl InstanceRuntime {
         }
     }
 
-    fn on_exit(&self, run: u64, code: Option<i32>) {
+    fn on_exit(self: &Arc<Self>, run: u64, code: Option<i32>) {
         let mut state = self.state.lock().expect("run state");
         if state.run != run {
             return;
         }
         let requested = state.stop_requested;
+        let stable_after = state.policy.stable_after;
+        let stable = state
+            .running_since
+            .take()
+            .is_some_and(|since| since.elapsed() >= stable_after);
         state.pid = None;
         state.started_at = None;
         state.settings_revision = None;
@@ -395,6 +510,18 @@ impl InstanceRuntime {
         state.kill = None;
         state.stop_requested = false;
         state.last_exit_code = code;
+        // 종료 코드 0은 서버가 스스로 정상 종료한 것이다
+        let clean = code == Some(0);
+        let after = if requested || clean {
+            state.crash_streak = 0;
+            AfterCrash::Nothing
+        } else {
+            if stable {
+                state.crash_streak = 0;
+            }
+            self.plan_recovery(&mut state)
+        };
+        let recovery = state.recovery.clone();
         drop(state);
         self.clear_players();
 
@@ -402,10 +529,124 @@ impl InstanceRuntime {
         if requested {
             self.engine_line(format!("서버가 종료되었습니다 (종료 코드 {code_text})"));
             self.set_status(InstanceStatus::Stopped);
+        } else if clean {
+            self.engine_line("서버가 스스로 정상 종료되었습니다 (종료 코드 0)".into());
+            self.set_status(InstanceStatus::Stopped);
         } else {
             self.engine_line(format!("서버가 예기치 않게 종료되었습니다 (종료 코드 {code_text})"));
             self.set_status(InstanceStatus::Crashed);
         }
+
+        match after {
+            AfterCrash::Nothing => {}
+            AfterCrash::GaveUp { attempts } => {
+                self.engine_line(format!("자동 재시작 {attempts}회를 모두 사용해 멈췄습니다"));
+                self.send_recovery(recovery);
+            }
+            AfterCrash::Retry {
+                delay,
+                token,
+                attempt,
+                max,
+                spec,
+            } => {
+                self.engine_line(format!(
+                    "{}초 뒤 자동으로 다시 시작합니다 ({attempt}/{max}회)",
+                    delay.as_secs()
+                ));
+                self.send_recovery(recovery);
+                let this = Arc::clone(self);
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    if let Err(e) = this.start_run(&spec, Some(token)) {
+                        this.auto_start_failed(token, &e);
+                    }
+                });
+            }
+        }
+    }
+
+    /// 크래시 뒤 재시작할지 정하고 상태를 기록한다.
+    fn plan_recovery(&self, state: &mut RunState) -> AfterCrash {
+        let policy = state.policy;
+        if !policy.enabled || state.auto_restart_blocked || state.delete_locked {
+            return AfterCrash::Nothing;
+        }
+        let Some(spec) = state.last_spec.clone() else {
+            return AfterCrash::Nothing;
+        };
+        if state.crash_streak >= policy.max_restarts {
+            let attempts = state.crash_streak;
+            state.recovery = Some(RecoveryStatus {
+                state: RecoveryState::GaveUp,
+                attempt: attempts,
+                max_attempts: policy.max_restarts,
+                retry_at: None,
+                last_lines: self.last_output(state.run_first_seq),
+            });
+            return AfterCrash::GaveUp { attempts };
+        }
+        state.crash_streak += 1;
+        state.restart_token += 1;
+        let attempt = state.crash_streak;
+        let delay = policy.delay(attempt);
+        state.recovery = Some(RecoveryStatus {
+            state: RecoveryState::Waiting,
+            attempt,
+            max_attempts: policy.max_restarts,
+            retry_at: Some(format_rfc3339_utc(SystemTime::now() + delay)),
+            last_lines: Vec::new(),
+        });
+        AfterCrash::Retry {
+            delay,
+            token: state.restart_token,
+            attempt,
+            max: policy.max_restarts,
+            spec: Box::new(spec),
+        }
+    }
+
+    /// 자동 재시작이 프로세스를 띄우지 못했을 때 (실행 파일이 사라진 경우 등)
+    fn auto_start_failed(&self, token: u64, error: &CoreError) {
+        let recovery = {
+            let mut state = self.state.lock().expect("run state");
+            if state.restart_token != token {
+                return;
+            }
+            let recovery = RecoveryStatus {
+                state: RecoveryState::GaveUp,
+                attempt: state.crash_streak,
+                max_attempts: state.policy.max_restarts,
+                retry_at: None,
+                last_lines: self.last_output(state.run_first_seq),
+            };
+            state.recovery = Some(recovery.clone());
+            recovery
+        };
+        self.engine_line(format!("자동 재시작에 실패해 멈췄습니다: {error}"));
+        self.send_recovery(Some(recovery));
+    }
+
+    /// 이번 실행의 마지막 서버 출력 (빈 줄 제외)
+    fn last_output(&self, after_seq: u64) -> Vec<String> {
+        let page = self.console.lock().expect("console").page(Some(after_seq), 300);
+        let lines: Vec<String> = page
+            .lines
+            .iter()
+            .filter(|l| matches!(l.stream, ConsoleStream::Stdout | ConsoleStream::Stderr))
+            .map(|l| l.text.trim())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.chars().take(LAST_LINE_CHARS).collect())
+            .collect();
+        let skip = lines.len().saturating_sub(LAST_LINES);
+        lines.into_iter().skip(skip).collect()
+    }
+
+    fn send_recovery(&self, recovery: Option<RecoveryStatus>) {
+        let _ = self.events.send(EngineEvent::Recovery {
+            instance_id: self.id.clone(),
+            recovery,
+        });
     }
 
     fn observe_players(&self, line: &str) {

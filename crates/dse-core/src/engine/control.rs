@@ -12,7 +12,7 @@ use crate::{
     instance::{INSTANCE_FILE, SERVER_DIR, ServerKind},
     netdiag::{self, NetworkDiagnosis},
     provision::bedrock::BedrockPlatform,
-    runtime::{InstanceRuntime, LaunchSpec, console::ConsolePage},
+    runtime::{InstanceRuntime, LaunchSpec, console::ConsolePage, recovery::RestartPolicy},
 };
 
 /// 정지 명령 후 강제 종료까지 기다리는 시간 (M1 명세 §5)
@@ -85,6 +85,11 @@ impl Engine {
     pub fn send_command(&self, who: &Principal, id: &InstanceId, command: &str) -> CoreResult<()> {
         authorize(who, Access::Operate)?;
         self.ensure_exists(id)?;
+        // 콘솔에 직접 입력한 stop도 사용자의 정지다. 크래시로 오인해 재시작하지 않게 한다.
+        if command.trim().trim_start_matches('/').eq_ignore_ascii_case("stop") {
+            let spec = self.launch_spec(id)?;
+            return self.runtime(id).stop(&spec.stop_command, STOP_GRACE);
+        }
         self.runtime(id).send_command(command)
     }
 
@@ -103,14 +108,17 @@ impl Engine {
 
     /// 엔진 종료 전에 호출: 실행 중인 모든 서버를 정상 종료시키고, 시간 안에 안 끝나면 강제 종료.
     pub async fn shutdown(&self) {
-        let active: Vec<(InstanceId, Arc<InstanceRuntime>)> = self
+        let all: Vec<(InstanceId, Arc<InstanceRuntime>)> = self
             .runtimes
             .lock()
             .expect("runtimes lock")
             .iter()
-            .filter(|(_, r)| r.is_active())
             .map(|(id, r)| (id.clone(), Arc::clone(r)))
             .collect();
+        for (_, runtime) in &all {
+            runtime.block_auto_restart();
+        }
+        let active: Vec<_> = all.into_iter().filter(|(_, r)| r.is_active()).collect();
         if active.is_empty() {
             return;
         }
@@ -165,12 +173,15 @@ impl Engine {
 
     /// 인스턴스 종류에 맞는 실행 방법
     pub(super) fn launch_spec(&self, id: &InstanceId) -> CoreResult<LaunchSpec> {
-        let kind = self
+        let (kind, restart) = self
             .instances
             .read()
             .expect("instances lock")
             .get(id)
-            .map(|r| r.manifest.kind)
+            .map(|r| {
+                let run = &r.manifest.run;
+                (r.manifest.kind, RestartPolicy::new(run.restart_on_crash, run.max_restarts))
+            })
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
         match kind {
@@ -192,6 +203,7 @@ impl Engine {
                     stop_command: "stop".into(),
                     ascii_only_input: true,
                     settings_file: Some(self.instance_dir(id).join(SERVER_DIR).join("server.properties")),
+                    restart,
                 })
             }
             ServerKind::Java => Err(CoreError::Unsupported(

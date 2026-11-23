@@ -81,6 +81,7 @@ impl Subscriptions {
             EngineEvent::Status { .. }
             | EngineEvent::Task { .. }
             | EngineEvent::Players { .. }
+            | EngineEvent::Recovery { .. }
             | EngineEvent::InstanceRemoved { .. } => true,
             EngineEvent::Console { instance_id, .. } => self.console.contains(instance_id),
             EngineEvent::Stats { instance_id, .. } => self.stats.contains_key(instance_id),

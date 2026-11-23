@@ -2,7 +2,11 @@
 
 use serde::Serialize;
 
-use crate::{InstanceId, InstanceStatus, runtime::console::ConsoleLine, task::TaskInfo};
+use crate::{
+    InstanceId, InstanceStatus,
+    runtime::{console::ConsoleLine, recovery::RecoveryStatus},
+    task::TaskInfo,
+};
 
 /// 이벤트 채널 크기. 느린 구독자는 오래된 이벤트를 놓치고(lagged) REST로 다시 조회한다.
 pub const EVENT_CAPACITY: usize = 2_048;
@@ -26,6 +30,12 @@ pub enum EngineEvent {
     Players {
         instance_id: InstanceId,
         online: usize,
+    },
+    /// 자동 재시작 대기·중단·해제
+    #[serde(rename_all = "camelCase")]
+    Recovery {
+        instance_id: InstanceId,
+        recovery: Option<RecoveryStatus>,
     },
     /// 서버가 삭제되어 목록에서 빠졌다
     #[serde(rename_all = "camelCase")]

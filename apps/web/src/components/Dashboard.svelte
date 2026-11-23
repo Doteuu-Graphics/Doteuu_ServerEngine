@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatBytes, type InstanceStatus } from '../lib/api';
-  import { KIND_LABEL, STATUS_LABEL } from '../lib/labels';
+  import { KIND_LABEL, statusText } from '../lib/labels';
   import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
@@ -83,7 +83,7 @@
                   {KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}{inst.status === 'running' ? ` · 접속 ${inst.playersOnline}명` : ''}
                 </span>
               </a>
-              <span class="badge {inst.status}">{STATUS_LABEL[inst.status]}</span>
+              <span class="badge {inst.status}">{statusText(inst)}</span>
               <QuickAction instance={inst} onError={(m) => (error = m)} />
             </li>
           {/each}

@@ -8,6 +8,7 @@
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
   import PlayersTab from './PlayersTab.svelte';
+  import RecoveryBanner from './RecoveryBanner.svelte';
   import ServerSettings from './ServerSettings.svelte';
 
   let { instance, section }: { instance: InstanceSummary; section: ServerSection } = $props();
@@ -76,6 +77,10 @@
 
   {#if actionError}
     <div class="banner danger" role="alert">{actionError}</div>
+  {/if}
+
+  {#if instance.recovery}
+    <RecoveryBanner {instance} recovery={instance.recovery} />
   {/if}
 
   <div class="body">

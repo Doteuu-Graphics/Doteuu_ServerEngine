@@ -3,6 +3,8 @@
 //! - 시작 후 `Server started.` 출력
 //! - `stop` → 정상 종료(0), `crash` → 종료 코드 3, 그 외 → `echo: <명령>`
 //! - `--ignore-stop`: stop 명령을 무시 (강제 종료 경로 시험)
+//! - `--crash-on-start`: 시작 직후 종료 코드 3 (재시작 횟수 초과 시험)
+//! - `exit-clean`: 서버가 스스로 정상 종료(0)
 //! - `join 이름|xuid`, `leave 이름|xuid`: BDS 형식의 접속·퇴장 로그 출력
 //! - `allowlist add/remove "이름"`, `op/deop "이름"`, `permission reload`: 실제 BDS처럼 작업 폴더의 JSON을 고친다
 
@@ -45,6 +47,11 @@ fn main() {
     std::thread::sleep(std::time::Duration::from_millis(100));
     writeln!(out, "[INFO] Server started.").unwrap();
     out.flush().unwrap();
+    if std::env::args().any(|a| a == "--crash-on-start") {
+        writeln!(out, "fatal: fake crash reason").unwrap();
+        out.flush().unwrap();
+        std::process::exit(3);
+    }
 
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -59,6 +66,7 @@ fn main() {
                 eprintln!("boom");
                 std::process::exit(3);
             }
+            ("exit-clean", _) => std::process::exit(0),
             ("join", who) if who.contains('|') => {
                 let (name, xuid) = who.split_once('|').unwrap();
                 online.insert(name.to_owned(), xuid.to_owned());

@@ -115,6 +115,21 @@ export interface InstanceSummary {
   startedAt: string | null;
   lastExitCode: number | null;
   playersOnline: number;
+  recovery: RecoveryStatus | null;
+}
+
+export interface RecoveryStatus {
+  state: 'waiting' | 'gaveUp';
+  attempt: number;
+  maxAttempts: number;
+  retryAt: string | null;
+  /** 서버 출력이라 신뢰할 수 없는 데이터 */
+  lastLines: string[];
+}
+
+export interface RunSettings {
+  restartOnCrash: boolean;
+  maxRestarts: number;
 }
 
 export type PermissionLevel = 'visitor' | 'member' | 'operator';
@@ -303,6 +318,7 @@ export type EngineEvent =
   | { type: 'console'; instanceId: string; line: ConsoleLine }
   | { type: 'players'; instanceId: string; online: number }
   | { type: 'instanceRemoved'; instanceId: string }
+  | { type: 'recovery'; instanceId: string; recovery: RecoveryStatus | null }
   | { type: 'task'; task: TaskInfo }
   | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
   | { type: 'host'; stats: HostStats };
@@ -328,6 +344,9 @@ export const api = {
     put<ServerProperties>(`/instances/${id(i)}/properties`, body),
   updatePropertiesRaw: (i: string, body: { revision: string; raw: string }) =>
     put<ServerProperties>(`/instances/${id(i)}/properties/raw`, body),
+  runSettings: (i: string) => request<RunSettings>(`/instances/${id(i)}/run`),
+  updateRunSettings: (i: string, body: RunSettings) => put<RunSettings>(`/instances/${id(i)}/run`, body),
+  cancelRecovery: (i: string) => post<void>(`/instances/${id(i)}/recovery/cancel`),
   rename: (i: string, name: string) => put<RenamedInstance>(`/instances/${id(i)}/name`, { name }),
   deleteInstance: (i: string, body: { confirmName: string; keepWorld: boolean }) =>
     post<DeletedInstance>(`/instances/${id(i)}/delete`, body),

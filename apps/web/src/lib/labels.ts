@@ -4,6 +4,7 @@ import type {
   Difficulty,
   GameMode,
   InstanceStatus,
+  InstanceSummary,
   PermissionLevel,
   ServerKind,
   TaskStep,
@@ -18,6 +19,11 @@ export const STATUS_LABEL: Record<InstanceStatus, string> = {
   stopping: '종료 중',
   crashed: '비정상 종료',
 };
+
+/** 자동 재시작 대기까지 반영한 상태 문구 */
+export function statusText(instance: InstanceSummary): string {
+  return instance.recovery?.state === 'waiting' ? '재시작 대기' : STATUS_LABEL[instance.status];
+}
 
 export const MODE_LABEL = { portable: '포터블', installed: '설치형', custom: '사용자 지정' } as const;
 

@@ -12,7 +12,10 @@
 use std::{net::Ipv4Addr, sync::Arc};
 
 use dse_api::ApiState;
-use dse_core::{DataRoot, Engine, InstanceStatus, Principal, events::EngineEvent};
+use dse_core::{
+    DataRoot, Engine, InstanceStatus, Principal, events::EngineEvent,
+    runtime::recovery::RecoveryState,
+};
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -198,7 +201,11 @@ fn running_servers(app: &AppHandle) -> usize {
                     matches!(
                         i.status,
                         InstanceStatus::Starting | InstanceStatus::Running | InstanceStatus::Stopping
-                    )
+                    ) || i
+                        .recovery
+                        .as_ref()
+                        // 자동 재시작을 기다리는 서버가 있으면 창을 닫아도 앱이 남아 있어야 한다
+                        .is_some_and(|r| r.state == RecoveryState::Waiting)
                 })
                 .count()
         })
@@ -210,7 +217,8 @@ fn watch_server_status(app: AppHandle, engine: Arc<Engine>) {
     tauri::async_runtime::spawn(async move {
         loop {
             match events.recv().await {
-                Ok(EngineEvent::Status { .. }) | Err(RecvError::Lagged(_)) => {
+                Ok(EngineEvent::Status { .. } | EngineEvent::Recovery { .. })
+                | Err(RecvError::Lagged(_)) => {
                     let n = running_servers(&app);
                     let text = if n == 0 {
                         "실행 중인 서버 없음".to_owned()

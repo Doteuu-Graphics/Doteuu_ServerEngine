@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError, formatBytes, type InstanceSummary } from '../lib/api';
+  import { api, ApiError, formatBytes, type InstanceSummary, type RunSettings } from '../lib/api';
   import { friendlyError } from '../lib/labels';
   import { href, router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
@@ -16,6 +16,31 @@
   let keepWorld = $state(true);
   let confirmName = $state('');
   let deleting = $state(false);
+
+  let run = $state<RunSettings | null>(null);
+  let savingRun = $state(false);
+
+  $effect(() => {
+    const id = instance.id;
+    api
+      .runSettings(id)
+      .then((settings) => {
+        if (id === instance.id) run = settings;
+      })
+      .catch((e) => (error = message(e)));
+  });
+
+  async function saveRun(next: RunSettings) {
+    savingRun = true;
+    error = null;
+    try {
+      run = await api.updateRunSettings(instance.id, next);
+    } catch (e) {
+      error = message(e);
+    } finally {
+      savingRun = false;
+    }
+  }
 
   let name = $derived(draft ?? instance.name);
   let trimmed = $derived(name.trim());
@@ -132,6 +157,37 @@
       <p class="ok small" role="status">{renameNotice}</p>
     {/if}
   </form>
+
+  {#if run}
+    <section class="panel">
+      <h2>자동 재시작</h2>
+      <p class="muted small">
+        서버가 비정상 종료되면 5초, 15초, 45초처럼 간격을 늘려 다시 시작해요. 직접 정지한 경우에는 시작하지 않아요.
+      </p>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={run.restartOnCrash}
+          disabled={savingRun}
+          onchange={(e) => saveRun({ ...run!, restartOnCrash: e.currentTarget.checked })}
+        />
+        <span>비정상 종료 시 자동으로 다시 시작</span>
+      </label>
+      <label class="count">
+        <span class="small">연속 재시작 최대 횟수</span>
+        <select
+          value={run.maxRestarts}
+          disabled={savingRun || !run.restartOnCrash}
+          onchange={(e) => saveRun({ ...run!, maxRestarts: Number(e.currentTarget.value) })}
+        >
+          {#each Array.from({ length: 10 }, (_, i) => i + 1) as count (count)}
+            <option value={count}>{count}회</option>
+          {/each}
+        </select>
+      </label>
+      <p class="muted small">10분 이상 정상으로 실행된 뒤의 종료는 새 문제로 보고 횟수를 처음부터 세요.</p>
+    </section>
+  {/if}
 
   {#if store.info?.canOpenFolder}
     <section class="panel">
@@ -272,6 +328,23 @@
     gap: 4px;
   }
 
+  .count {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  select {
+    font: inherit;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+
   .field strong {
     overflow-wrap: anywhere;
   }
@@ -290,6 +363,7 @@
 
   @media (max-width: 720px) {
     input:not([type='checkbox']),
+    select,
     button {
       min-height: 44px;
     }

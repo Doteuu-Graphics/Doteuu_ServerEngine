@@ -5,6 +5,7 @@ mod manage;
 mod players;
 mod preferences;
 mod properties;
+mod recovery;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -23,6 +24,7 @@ pub use manage::{
 pub use players::{PlayerEntry, PlayersView, SetAllowlisted, SetPlayerPermission};
 pub use preferences::UpdateUiPreferences;
 pub use properties::{ServerProperties, UpdateProperties, UpdatePropertiesRaw};
+pub use recovery::RunSettings;
 pub use external::{
     ConfigureExternal, ExternalAccess, ExternalStatus, NetworkSettings, UpdateNetworkSettings,
 };
@@ -38,7 +40,7 @@ use crate::{
     instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
     monitor::{StatsGuard, StatsHub},
     paths::{DataRoot, DataRootMode},
-    runtime::InstanceRuntime,
+    runtime::{InstanceRuntime, recovery::RecoveryStatus},
     task::TaskManager,
 };
 
@@ -112,6 +114,8 @@ pub struct InstanceSummary {
     pub last_exit_code: Option<i32>,
     /// 지금 접속 중인 플레이어 수
     pub players_online: usize,
+    /// 자동 재시작 대기 또는 중단 상태
+    pub recovery: Option<RecoveryStatus>,
 }
 
 impl Engine {
@@ -242,6 +246,7 @@ fn summarize(record: &InstanceRecord, runtime: Option<&InstanceRuntime>) -> Inst
         started_at: snap.started_at,
         last_exit_code: snap.last_exit_code,
         players_online: runtime.map_or(0, InstanceRuntime::online_count),
+        recovery: snap.recovery,
     }
 }
 

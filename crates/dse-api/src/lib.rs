@@ -26,7 +26,7 @@ use dse_core::{
     BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, ExternalStatus, ImportedArchive,
     InstanceId, InstanceSummary, NetworkSettings, PlayersView, Principal, RenameInstance,
-    RenamedInstance, ServerProperties, SetAllowlisted, SetPlayerPermission,
+    RenamedInstance, RunSettings, ServerProperties, SetAllowlisted, SetPlayerPermission,
     UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
     config::UiPreferences,
     instance::Channel,
@@ -87,6 +87,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
+        .route("/instances/{id}/run", get(run_settings).put(update_run_settings))
+        .route("/instances/{id}/recovery/cancel", post(cancel_recovery))
         .route("/instances/{id}/name", put(rename_instance))
         .route("/instances/{id}/delete", post(delete_instance))
         .route("/instances/{id}/open-folder", post(open_server_folder))
@@ -306,6 +308,35 @@ async fn update_properties_raw(
 ) -> ApiResult<Json<ServerProperties>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_server_properties_raw(&who, &id, body).await?))
+}
+
+async fn run_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<RunSettings>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.run_settings(&who, &id)?))
+}
+
+async fn update_run_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<RunSettings>,
+) -> ApiResult<Json<RunSettings>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_run_settings(&who, &id, body)?))
+}
+
+async fn cancel_recovery(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.cancel_recovery(&who, &id)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn rename_instance(

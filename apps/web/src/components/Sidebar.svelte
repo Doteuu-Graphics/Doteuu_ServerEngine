@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatBytes, type InstanceSummary } from '../lib/api';
-  import { STATUS_LABEL } from '../lib/labels';
+  import { statusText } from '../lib/labels';
   import { SERVER_MENU, SETTINGS_MENU, href, router, type Route } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
@@ -74,7 +74,7 @@
       <div class="context">
         <strong title={instance?.name}>{instance?.name ?? '서버'}</strong>
         {#if instance}
-          <span class="badge {instance.status}">{STATUS_LABEL[instance.status]}</span>
+          <span class="badge {instance.status}">{statusText(instance)}</span>
         {/if}
       </div>
     {:else if mode === 'settings'}
