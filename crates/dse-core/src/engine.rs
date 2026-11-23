@@ -2,6 +2,7 @@ mod control;
 mod create;
 mod external;
 mod preferences;
+mod properties;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -15,6 +16,7 @@ use tokio::sync::broadcast;
 
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use preferences::UpdateUiPreferences;
+pub use properties::{ServerProperties, UpdateProperties, UpdatePropertiesRaw};
 pub use external::{
     ConfigureExternal, ExternalAccess, ExternalStatus, NetworkSettings, UpdateNetworkSettings,
 };

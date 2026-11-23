@@ -1,6 +1,6 @@
 // 화면 이동. 주소의 # 뒤를 쓰므로 뒤로 가기·새로고침이 동작하고, 엔진은 경로마다 처리할 필요가 없다.
 
-export type ServerSection = 'overview' | 'console' | 'network';
+export type ServerSection = 'overview' | 'console' | 'properties' | 'network';
 export type SettingsSection = 'appearance' | 'network' | 'about';
 
 export type Route =
@@ -13,6 +13,7 @@ export type Route =
 export const SERVER_MENU: { id: ServerSection; label: string; icon: string }[] = [
   { id: 'overview', label: '개요', icon: 'overview' },
   { id: 'console', label: '콘솔', icon: 'console' },
+  { id: 'properties', label: '서버 설정', icon: 'sliders' },
   { id: 'network', label: '외부 접속', icon: 'network' },
 ];
 
@@ -52,13 +53,30 @@ class Router {
   route = $state<Route>(parseRoute(location.hash));
   /** 설정에서 나갈 때 돌아갈 메인 화면 */
   settingsExit = $state<string>(href.dashboard);
+  #guard: (() => boolean) | null = null;
+  // 첫 주소의 #token=... 이 되돌리기로 다시 나타나지 않도록 화면 경로만 기억한다
+  #current = location.hash.startsWith('#/') ? location.hash : '';
 
   constructor() {
     this.#remember(this.route);
     window.addEventListener('hashchange', () => {
+      // 저장하지 않은 변경이 있어 사용자가 이동을 취소하면 주소를 되돌린다
+      if (this.#guard && !this.#guard()) {
+        history.replaceState(null, '', this.#current || location.pathname + location.search);
+        return;
+      }
+      this.#current = location.hash;
       this.route = parseRoute(location.hash);
       this.#remember(this.route);
     });
+  }
+
+  /** 화면을 떠나기 전 확인 함수를 등록한다. 돌려준 함수를 호출하면 해제된다. */
+  setGuard(guard: () => boolean): () => void {
+    this.#guard = guard;
+    return () => {
+      if (this.#guard === guard) this.#guard = null;
+    };
   }
 
   go(target: string) {

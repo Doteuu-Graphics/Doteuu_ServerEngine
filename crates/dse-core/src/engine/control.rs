@@ -184,6 +184,7 @@ impl Engine {
                     ready_marker: "Server started.".into(),
                     stop_command: "stop".into(),
                     ascii_only_input: true,
+                    settings_file: Some(self.instance_dir(id).join(SERVER_DIR).join("server.properties")),
                 })
             }
             ServerKind::Java => Err(CoreError::Unsupported(

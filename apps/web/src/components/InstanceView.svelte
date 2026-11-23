@@ -6,6 +6,7 @@
   import ConsoleTab from './ConsoleTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
   import OverviewTab from './OverviewTab.svelte';
+  import ServerSettings from './ServerSettings.svelte';
 
   let { instance, section }: { instance: InstanceSummary; section: ServerSection } = $props();
 
@@ -84,6 +85,8 @@
       />
     {:else if section === 'console'}
       <ConsoleTab {instance} />
+    {:else if section === 'properties'}
+      <ServerSettings {instance} />
     {:else}
       <ExternalAccessCard {instance} startEditing={publishIntent} />
     {/if}

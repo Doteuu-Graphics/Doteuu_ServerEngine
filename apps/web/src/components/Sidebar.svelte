@@ -277,6 +277,15 @@
       grid-column: 1 / -1;
     }
 
+    /* 서버 메뉴는 항목이 많아 글자만 보여 준다 */
+    .sidebar.server .item {
+      padding: 6px 10px;
+    }
+
+    .sidebar.server .item :global(svg) {
+      display: none;
+    }
+
     .item {
       flex: none;
       min-height: 44px;

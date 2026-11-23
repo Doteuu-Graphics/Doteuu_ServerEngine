@@ -179,6 +179,27 @@ export interface CreateBedrockRequest {
   acceptEula: boolean;
 }
 
+export type SettingGroup = 'general' | 'players' | 'world' | 'performance' | 'advanced' | 'network';
+export type SettingKind = 'text' | 'bool' | 'integer' | 'choice';
+
+export interface SettingEntry {
+  key: string;
+  value: string;
+  group: SettingGroup;
+  kind: SettingKind;
+  min?: number;
+  max?: number;
+  options?: string[];
+  protected: boolean;
+}
+
+export interface ServerProperties {
+  revision: string;
+  raw: string;
+  settings: SettingEntry[];
+  restartRequired: boolean;
+}
+
 export interface ConsolePage {
   lines: ConsoleLine[];
   lastSeq: number;
@@ -269,6 +290,11 @@ export const api = {
     ),
   command: (i: string, command: string) => post<void>(`/instances/${id(i)}/command`, { command }),
   connection: (i: string) => request<ConnectionInfo>(`/instances/${id(i)}/connection`),
+  serverProperties: (i: string) => request<ServerProperties>(`/instances/${id(i)}/properties`),
+  updateProperties: (i: string, body: { revision: string; values: Record<string, string> }) =>
+    put<ServerProperties>(`/instances/${id(i)}/properties`, body),
+  updatePropertiesRaw: (i: string, body: { revision: string; raw: string }) =>
+    put<ServerProperties>(`/instances/${id(i)}/properties/raw`, body),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   uiPreferences: () => request<UiPreferences>('/ui/preferences'),
   updateUiPreferences: (p: Partial<UiPreferences>) => put<UiPreferences>('/ui/preferences', p),

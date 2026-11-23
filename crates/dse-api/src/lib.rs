@@ -18,11 +18,15 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use axum::{extract::DefaultBodyLimit, routing::post};
+use axum::{
+    extract::DefaultBodyLimit,
+    routing::{post, put},
+};
 use dse_core::{
     BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, Engine,
     EngineInfo, ExternalStatus, ImportedArchive, InstanceId, InstanceSummary, NetworkSettings,
-    Principal, UpdateNetworkSettings, UpdateUiPreferences, config::UiPreferences,
+    Principal, ServerProperties, UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw,
+    UpdateUiPreferences, config::UiPreferences,
     instance::Channel,
     netdiag::NetworkDiagnosis,
     provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
@@ -79,6 +83,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/command", post(send_command))
         .route("/instances/{id}/console", get(console))
         .route("/instances/{id}/connection", get(connection))
+        .route("/instances/{id}/properties", get(server_properties).put(update_properties))
+        .route("/instances/{id}/properties/raw", put(update_properties_raw))
         .route(
             "/provision/bedrock/archive",
             post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
@@ -263,6 +269,35 @@ async fn configure_external(
 ) -> ApiResult<Json<ExternalStatus>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.configure_external(&who, &id, body).await?))
+}
+
+async fn server_properties(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ServerProperties>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.server_properties(&who, &id)?))
+}
+
+async fn update_properties(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateProperties>,
+) -> ApiResult<Json<ServerProperties>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_server_properties(&who, &id, body).await?))
+}
+
+async fn update_properties_raw(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdatePropertiesRaw>,
+) -> ApiResult<Json<ServerProperties>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_server_properties_raw(&who, &id, body).await?))
 }
 
 async fn connection(

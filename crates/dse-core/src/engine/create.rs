@@ -7,6 +7,7 @@ use std::{collections::HashSet, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
+use crate::provision::settings::validate_level_name;
 use super::{Engine, InstanceRecord, external::ExternalAccess};
 use crate::{
     CoreError, CoreResult, InstanceId, Principal,
@@ -634,18 +635,6 @@ fn current_platform() -> CoreResult<BedrockPlatform> {
             "Bedrock Dedicated Server is only available for x86_64 Windows and Linux".into(),
         )
     })
-}
-
-/// 월드 이름: 1~64자, 파일 이름에 못 쓰는 문자와 `;` 금지
-fn validate_level_name(name: &str) -> CoreResult<String> {
-    let name = name.trim();
-    let bad = |c: char| c.is_control() || "/\\:*?\"<>|;`".contains(c);
-    if name.is_empty() || name.chars().count() > 64 || name.chars().any(bad) || name.starts_with('.') {
-        return Err(CoreError::InvalidInput(
-            "world name must be 1-64 characters without / \\ : * ? \" < > | ; `".into(),
-        ));
-    }
-    Ok(name.to_owned())
 }
 
 async fn verify_cached(path: &Path, platform: BedrockPlatform) -> bool {

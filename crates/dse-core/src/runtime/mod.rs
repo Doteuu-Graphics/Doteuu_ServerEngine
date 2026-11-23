@@ -27,6 +27,7 @@ use tokio::{
 use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus,
     events::EngineEvent,
+    provision::properties,
     util::now_rfc3339,
 };
 use console::{ConsoleBuffer, ConsolePage, ConsoleStream};
@@ -48,6 +49,8 @@ pub struct LaunchSpec {
     /// 입력이 파이프일 때 서버가 비ASCII를 제대로 받지 못함 (BDS, [`text`] 참고) → 그 경우 ASCII 명령만 허용.
     /// Windows에서 콘솔 입력(ConPTY)으로 띄우면 이 제한은 풀린다.
     pub ascii_only_input: bool,
+    /// 시작할 때 읽는 설정 파일. 실행 뒤 바뀌었는지 판단하는 데 쓴다.
+    pub settings_file: Option<PathBuf>,
 }
 
 /// 실행 중 정보 (API 노출용)
@@ -56,6 +59,8 @@ pub struct RuntimeSnapshot {
     pub pid: Option<u32>,
     pub started_at: Option<String>,
     pub last_exit_code: Option<i32>,
+    /// 이번 실행이 시작될 때의 설정 파일 지문
+    pub settings_revision: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +71,7 @@ struct RunState {
     pid: Option<u32>,
     started_at: Option<String>,
     last_exit_code: Option<i32>,
+    settings_revision: Option<String>,
     stdin: Option<mpsc::UnboundedSender<String>>,
     kill: Option<Arc<Notify>>,
     /// 사용자가 정지/강제 종료를 요청했는지 (종료 후 Stopped vs Crashed 판정)
@@ -110,6 +116,7 @@ impl InstanceRuntime {
             pid: s.pid,
             started_at: s.started_at.clone(),
             last_exit_code: s.last_exit_code,
+            settings_revision: s.settings_revision.clone(),
         }
     }
 
@@ -138,12 +145,19 @@ impl InstanceRuntime {
             });
         }
 
+        // 서버가 읽기 전의 내용을 기록하도록 프로세스를 띄우기 전에 읽는다
+        let settings_revision = spec
+            .settings_file
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
+            .map(|bytes| properties::revision(&bytes));
         let spawned = process::spawn(spec).map_err(|e| CoreError::io(&spec.program, e))?;
 
         state.run += 1;
         let run = state.run;
         state.pid = spawned.pid;
         state.started_at = Some(now_rfc3339());
+        state.settings_revision = settings_revision;
         state.stop_requested = false;
         // 콘솔 입력(ConPTY)이면 한글 등 유니코드 명령도 정상 전달된다
         state.ascii_only_input = spec.ascii_only_input && !spawned.unicode_input;
@@ -307,6 +321,7 @@ impl InstanceRuntime {
         let requested = state.stop_requested;
         state.pid = None;
         state.started_at = None;
+        state.settings_revision = None;
         state.stdin = None;
         state.kill = None;
         state.stop_requested = false;
