@@ -18,7 +18,7 @@ use crate::{
     provision::{
         bedrock::{self, BedrockPlatform, BedrockRelease},
         download_to, http_client,
-        ports::{BEDROCK_DEFAULT_PORTS, find_free_pair, pair_available},
+        ports::{BEDROCK_DEFAULT_PORTS, find_free_pair, local_udp_ports, pair_available},
         properties,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
@@ -389,6 +389,8 @@ impl Engine {
                 ("max-players", s.max_players.to_string()),
                 ("server-port", s.ports.0.to_string()),
                 ("server-portv6", s.ports.1.to_string()),
+                // nethernet의 플레이어 데이터 UDP 포트. 기본값이 19132로 고정이라 서버마다 바꿔야 한다.
+                ("server-udp-ports", s.ports.0.to_string()),
                 ("level-name", s.level_name.clone()),
                 ("allow-list", s.allow_list.to_string()),
             ],
@@ -461,9 +463,11 @@ impl Engine {
         let props = self.instance_dir(id).join(SERVER_DIR).join("server.properties");
         let text = std::fs::read_to_string(&props).unwrap_or_default();
         let port = |key| properties::get(&text, key).and_then(|v| v.parse().ok());
+        // nethernet은 server-port 하나를 IPv4·IPv6 겸용으로 쓰고 server-portv6은 무시한다
+        let nethernet = properties::get(&text, "transport") == Some("nethernet");
         Ok(ConnectionInfo {
             port_v4: port("server-port"),
-            port_v6: port("server-portv6"),
+            port_v6: if nethernet { None } else { port("server-portv6") },
             addresses: crate::network::host_addresses(),
         })
     }
@@ -509,6 +513,9 @@ impl Engine {
                         used.insert(port);
                     }
                 }
+                if let Some(spec) = properties::get(&text, "server-udp-ports") {
+                    used.extend(local_udp_ports(spec));
+                }
             }
         }
         used
@@ -519,7 +526,7 @@ impl Engine {
         let taken = self.ports_in_use();
         let pair = match (v4, v6) {
             (None, None) => find_free_pair(BEDROCK_DEFAULT_PORTS, &taken)
-                .ok_or_else(|| CoreError::InvalidInput("no free UDP port found".into()))?,
+                .ok_or_else(|| CoreError::InvalidInput("no free port found".into()))?,
             (Some(v4), v6) => {
                 let v6 = v6.unwrap_or_else(|| v4.wrapping_add(1));
                 if v4 < 1024 || v6 < 1024 {
@@ -527,7 +534,7 @@ impl Engine {
                 }
                 if !pair_available(v4, v6, &taken) {
                     return Err(CoreError::InvalidInput(format!(
-                        "UDP port {v4}/{v6} is already in use"
+                        "port {v4}/{v6} is already in use"
                     )));
                 }
                 (v4, v6)
