@@ -105,6 +105,11 @@ impl DataRoot {
         self.root.join("cache").join("downloads")
     }
 
+    /// 외부 서비스에서 받은 스킨 (다시 받을 수 있는 캐시)
+    pub fn skins_cache_dir(&self) -> PathBuf {
+        self.root.join("cache").join("skins")
+    }
+
     pub fn java_runtimes_dir(&self) -> PathBuf {
         self.root.join("runtimes").join("java")
     }

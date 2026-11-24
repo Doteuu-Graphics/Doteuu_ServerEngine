@@ -6,10 +6,13 @@
 //! - `--crash-on-start`: 시작 직후 종료 코드 3 (재시작 횟수 초과 시험)
 //! - `exit-clean`: 서버가 스스로 정상 종료(0)
 //! - `join 이름|xuid`, `leave 이름|xuid`: BDS 형식의 접속·퇴장 로그 출력
+//! - `tp`, `give`, `effect`, `xp`, `clear`, `kill`: 접속자에게 실제 BDS 형식으로 응답한다
+//! - `joinslow 이름|xuid`: 접속 직후처럼 첫 `kick`이 실패하는 플레이어
+//! - `kick "이름" 사유`: 접속자를 내보내고 BDS 형식의 퇴장 로그 출력
 //! - `allowlist add/remove "이름"`, `op/deop "이름"`, `permission reload`: 실제 BDS처럼 작업 폴더의 JSON을 고친다
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{BufRead, Write},
 };
 
@@ -33,6 +36,24 @@ fn quoted(text: &str) -> &str {
     text.trim().trim_matches('"')
 }
 
+/// 명령의 첫 따옴표 이름
+fn target_of(args: &str) -> Option<&str> {
+    let (_, rest) = args.split_once('"')?;
+    rest.split_once('"').map(|(name, _)| name)
+}
+
+fn action_reply(verb: &str, args: &str, name: &str) -> String {
+    match verb {
+        "tp" => format!("Teleported {name} to 1.50, 70.00, 1.50"),
+        "give" => format!("Gave Item * 1 to {name}"),
+        "effect" if args.ends_with(" clear") => format!("Took all effects from {name}"),
+        "effect" => format!("Gave Effect * 1 to {name} for 30 seconds"),
+        "xp" => format!("Gave 10 Experience to {name}"),
+        "clear" => format!("Cleared the inventory of {name}, removing 3 items"),
+        _ => format!("Killed {name}"),
+    }
+}
+
 fn set_permission(xuid: &str, level: &str) {
     let mut list = read_list("permissions.json");
     list.retain(|e| e["xuid"] != xuid);
@@ -44,6 +65,7 @@ fn main() {
     let ignore_stop = std::env::args().any(|a| a == "--ignore-stop");
     let mut out = std::io::stdout();
     let mut online: BTreeMap<String, String> = BTreeMap::new();
+    let mut not_ready: BTreeSet<String> = BTreeSet::new();
     let mut time_total: u32 = 1_000;
     let mut weather = "clear".to_owned();
     let mut rules: Vec<(&str, String)> = [
@@ -95,9 +117,12 @@ fn main() {
                 std::process::exit(3);
             }
             ("exit-clean", _) => std::process::exit(0),
-            ("join", who) if who.contains('|') => {
+            ("join" | "joinslow", who) if who.contains('|') => {
                 let (name, xuid) = who.split_once('|').unwrap();
                 online.insert(name.to_owned(), xuid.to_owned());
+                if verb == "joinslow" {
+                    not_ready.insert(name.to_owned());
+                }
                 writeln!(out, "{STAMP} Player connected: {name}, xuid: {xuid}").unwrap();
             }
             ("leave", who) if who.contains('|') => {
@@ -184,6 +209,23 @@ fn main() {
                 writeln!(out, "{STAMP} Set {}'s game mode to {mode}", quoted(target)).unwrap();
             }
             ("title", _) => writeln!(out, "{STAMP} Title command successfully executed").unwrap(),
+            ("kick", args) => match target_of(args).map(str::to_owned) {
+                Some(name) if not_ready.remove(&name) => {
+                    writeln!(out, "{ERROR} No targets matched selector").unwrap();
+                }
+                Some(name) if online.contains_key(&name) => {
+                    let xuid = online.remove(&name).unwrap();
+                    writeln!(out, "{STAMP} Kicked {name} from the game").unwrap();
+                    writeln!(out, "{STAMP} Player disconnected: {name}, xuid: {xuid}, pfid: fake").unwrap();
+                }
+                _ => writeln!(out, "{ERROR} No targets matched selector").unwrap(),
+            },
+            ("tp" | "give" | "effect" | "xp" | "clear" | "kill", args) => {
+                match target_of(args).filter(|name| online.contains_key(*name)) {
+                    Some(name) => writeln!(out, "{STAMP} {}", action_reply(verb, args, name)).unwrap(),
+                    None => writeln!(out, "{ERROR} No targets matched selector").unwrap(),
+                }
+            }
             _ => writeln!(out, "echo: {line}").unwrap(),
         }
         out.flush().unwrap();

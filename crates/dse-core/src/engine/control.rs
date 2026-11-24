@@ -12,7 +12,7 @@ use crate::{
     instance::{INSTANCE_FILE, SERVER_DIR, ServerKind},
     netdiag::{self, NetworkDiagnosis},
     provision::bedrock::BedrockPlatform,
-    runtime::{InstanceRuntime, LaunchSpec, console::ConsolePage, recovery::RestartPolicy},
+    runtime::{InstanceRuntime, LaunchSpec, PlayerActivity, console::ConsolePage, recovery::RestartPolicy},
 };
 
 /// 정지 명령 후 강제 종료까지 기다리는 시간 (M1 명세 §5)
@@ -120,6 +120,7 @@ impl Engine {
         }
         let active: Vec<_> = all.into_iter().filter(|(_, r)| r.is_active()).collect();
         if active.is_empty() {
+            self.histories.flush();
             return;
         }
         tracing::info!("stopping {} running server(s)", active.len());
@@ -137,6 +138,7 @@ impl Engine {
                 runtime.wait_for(Duration::from_secs(5), done).await;
             }
         }
+        self.histories.flush();
     }
 
     /// 외부 접속 진단. 공인 IP 조회로 외부 요청이 나가므로 사용자가 요청할 때만 실행한다.
@@ -153,11 +155,28 @@ impl Engine {
             let instances = Arc::clone(&self.instances);
             let manifest = self.instance_dir(id).join(INSTANCE_FILE);
             let owner = id.clone();
+            let history = self.histories.of(id, &self.instance_dir(id));
             InstanceRuntime::with_player_hook(
                 id.clone(),
                 self.events.clone(),
-                Arc::new(move |player| {
-                    super::players::remember_player(&instances, &owner, &manifest, player);
+                Arc::new(move |activity| match activity {
+                    PlayerActivity::Joined(player) => {
+                        super::players::remember_player(&instances, &owner, &manifest, player);
+                        let kick = super::bans::gate(&instances, &owner, &manifest, player);
+                        // 밴된 사람의 접속 시도는 접속 기록에 넣지 않는다
+                        if kick.is_none() {
+                            history.joined(player);
+                        }
+                        kick
+                    }
+                    PlayerActivity::Left(player) => {
+                        history.left(player);
+                        None
+                    }
+                    PlayerActivity::ServerStopped => {
+                        history.server_stopped();
+                        None
+                    }
                 }),
             )
         }))

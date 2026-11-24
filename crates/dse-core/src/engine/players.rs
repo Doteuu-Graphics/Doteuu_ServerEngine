@@ -5,7 +5,7 @@
 //! - `op`·`deop`은 접속 중인 사람에게만 동작한다 → 파일에 저장한 뒤 `permission reload`로 불러온다.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::Path,
     sync::{Arc, RwLock},
     time::{Duration, Instant},
@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{Engine, InstanceRecord};
+use super::{Engine, InstanceRecord, bans::{BanInfo, attach_bans}, skins::PlayerSkin};
 use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus, Principal,
     authz::{Access, authorize},
@@ -23,7 +23,11 @@ use crate::{
         permissions::{self, PermissionLevel},
         properties,
     },
-    runtime::{InstanceRuntime, players::OnlinePlayer},
+    runtime::{
+        InstanceRuntime,
+        history::{PlayerSession, PlayerStats},
+        players::OnlinePlayer,
+    },
 };
 
 /// 서버가 명령을 파일에 반영하기를 기다리는 최대 시간
@@ -45,6 +49,17 @@ pub struct PlayerEntry {
     pub permission: PermissionLevel,
     /// `permissions.json`에 따로 정해져 있는지
     pub custom_permission: bool,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+    /// 지금 접속 중이면 이번 접속 시작 시각
+    pub online_since: Option<String>,
+    /// 끝난 시각을 아는 접속과 지금 접속의 합
+    pub play_seconds: u64,
+    pub session_count: u32,
+    /// 올렸거나 외부에서 받은 스킨. 없으면 화면이 이름으로 얼굴을 만든다.
+    pub skin: Option<PlayerSkin>,
+    /// 유효한 밴이 있으면 그 내용
+    pub ban: Option<BanInfo>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +70,8 @@ pub struct PlayersView {
     pub allowlist_enabled: bool,
     pub default_permission: PermissionLevel,
     pub running: bool,
+    /// 외부 스킨 조회가 켜져 있는지
+    pub skin_lookup: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -71,6 +88,16 @@ pub struct SetPlayerPermission {
     pub level: PermissionLevel,
 }
 
+/// 플레이어 지정: XUID 또는 이름
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerRef {
+    #[serde(default)]
+    pub xuid: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 impl Engine {
     pub fn players(&self, who: &Principal, id: &InstanceId) -> CoreResult<PlayersView> {
         authorize(who, Access::Read)?;
@@ -79,29 +106,56 @@ impl Engine {
         let props_path = server_dir.join("server.properties");
         let text = std::fs::read_to_string(&props_path).map_err(|e| CoreError::io(&props_path, e))?;
         let default_permission = default_level(&text);
-        let known = self
+        let (known, bans) = self
             .instances
             .read()
             .expect("instances lock")
             .get(id)
-            .map(|r| r.manifest.known_players.clone())
+            .map(|r| (r.manifest.known_players.clone(), r.manifest.bans.clone()))
             .unwrap_or_default();
         let runtime = self.runtime(id);
         let online = runtime.online_players();
-        let players = merge_players(
+        let mut players = merge_players(
             &online,
             &allowlist::read_entries(&server_dir.join("allowlist.json")),
             &known,
             &permissions::read(&server_dir.join("permissions.json")),
             default_permission,
         );
+        attach_bans(&mut players, &bans, default_permission);
+        attach_history(&mut players, &self.histories.of(id, &self.instance_dir(id)).summaries());
+        let mut skins = self.player_skins(id);
+        for player in &mut players {
+            player.skin = player.xuid.as_ref().and_then(|x| skins.remove(x));
+        }
         Ok(PlayersView {
             players,
             online: online.len(),
             allowlist_enabled: properties::get(&text, "allow-list") == Some("true"),
             default_permission,
             running: runtime.status() == InstanceStatus::Running,
+            skin_lookup: self.third_party_skins_enabled(),
         })
+    }
+
+    /// 플레이어의 최근 접속 기록 (새것부터)
+    pub fn player_sessions(
+        &self,
+        who: &Principal,
+        id: &InstanceId,
+        player: PlayerRef,
+    ) -> CoreResult<Vec<PlayerSession>> {
+        authorize(who, Access::Read)?;
+        self.ensure_bedrock(id)?;
+        let xuid = player.xuid.as_deref().map(permissions::validate_xuid).transpose()?;
+        let name = player.name.as_deref().map(allowlist::validate_player_name).transpose()?;
+        if xuid.is_none() && name.is_none() {
+            return Err(CoreError::InvalidInput("player is required".into()));
+        }
+        Ok(self
+            .histories
+            .of(id, &self.instance_dir(id))
+            .sessions(name.as_deref(), xuid.as_deref()))
     }
 
     /// 허용 목록 추가·제거. 접속 범위 자체를 켜고 끄는 것은 외부 접속 기능(`Security`)이다.
@@ -114,6 +168,9 @@ impl Engine {
         authorize(who, Access::Manage)?;
         self.ensure_bedrock(id)?;
         let name = allowlist::validate_player_name(&req.name)?;
+        if req.allowed {
+            self.ensure_not_banned(id, &name)?;
+        }
         let _guard = self.external_ops.lock().await;
         let path = self.instance_dir(id).join(SERVER_DIR).join("allowlist.json");
         let runtime = self.runtime(id);
@@ -123,21 +180,11 @@ impl Engine {
         match (req.allowed, stored, live) {
             (true, Some(_), _) | (false, None, _) => {}
             (true, None, false) => allowlist::add_names(&path, &[name])?,
-            (false, Some(stored), false) => allowlist::remove_name(&path, &stored)?,
             (true, None, true) => {
                 runtime.send_command(&format!("allowlist add \"{name}\""))?;
                 ensure_applied(wait_until(|| allowlist::stored_name(&path, &name).is_some()).await)?;
             }
-            (false, Some(stored), true) => {
-                // 손으로 고친 파일의 이름이 명령을 깨지 않도록 검사한다
-                if allowlist::validate_player_name(&stored).ok().as_deref() != Some(stored.as_str()) {
-                    return Err(CoreError::Conflict(
-                        "this name can only be removed while the server is stopped".into(),
-                    ));
-                }
-                runtime.send_command(&format!("allowlist remove \"{stored}\""))?;
-                ensure_applied(wait_until(|| allowlist::stored_name(&path, &stored).is_none()).await)?;
-            }
+            (false, Some(stored), live) => remove_allowlisted(&runtime, &path, &stored, live).await?,
         }
         self.players(who, id)
     }
@@ -216,8 +263,28 @@ async fn apply_to_online(
     Ok(())
 }
 
+/// 허용 목록에서 뺀다. 실행 중이면 콘솔 명령으로 적용해 서버의 메모리와 파일을 함께 바꾼다.
+pub(super) async fn remove_allowlisted(
+    runtime: &InstanceRuntime,
+    path: &Path,
+    stored: &str,
+    live: bool,
+) -> CoreResult<()> {
+    if !live {
+        return allowlist::remove_name(path, stored);
+    }
+    // 손으로 고친 파일의 이름이 명령을 깨지 않도록 검사한다
+    if allowlist::validate_player_name(stored).ok().as_deref() != Some(stored) {
+        return Err(CoreError::Conflict(
+            "this name can only be removed while the server is stopped".into(),
+        ));
+    }
+    runtime.send_command(&format!("allowlist remove \"{stored}\""))?;
+    ensure_applied(wait_until(|| allowlist::stored_name(path, stored).is_none()).await)
+}
+
 /// 실행 중이면 콘솔로, 꺼져 있으면 파일로 적용한다. 시작·종료 중에는 어느 쪽도 안전하지 않다.
-fn is_live(runtime: &InstanceRuntime) -> CoreResult<bool> {
+pub(super) fn is_live(runtime: &InstanceRuntime) -> CoreResult<bool> {
     match runtime.status() {
         InstanceStatus::Running => Ok(true),
         InstanceStatus::Stopped | InstanceStatus::Crashed => Ok(false),
@@ -282,14 +349,7 @@ fn merge_players(
                 })
             });
         let index = index.unwrap_or_else(|| {
-            out.push(PlayerEntry {
-                name: None,
-                xuid: None,
-                online: false,
-                allowlisted: false,
-                permission: default_level,
-                custom_permission: false,
-            });
+            out.push(blank_player(default_level));
             out.len() - 1
         });
         let entry = &mut out[index];
@@ -316,7 +376,31 @@ fn merge_players(
         entry.permission = *level;
         entry.custom_permission = true;
     }
-    out.sort_by_cached_key(|p| {
+    sort_players(&mut out);
+    out
+}
+
+pub(super) fn blank_player(default_level: PermissionLevel) -> PlayerEntry {
+    PlayerEntry {
+        name: None,
+        xuid: None,
+        online: false,
+        allowlisted: false,
+        permission: default_level,
+        custom_permission: false,
+        first_seen: None,
+        last_seen: None,
+        online_since: None,
+        play_seconds: 0,
+        session_count: 0,
+        skin: None,
+        ban: None,
+    }
+}
+
+/// 접속 중인 사람이 먼저, 그다음 이름순
+pub(super) fn sort_players(players: &mut [PlayerEntry]) {
+    players.sort_by_cached_key(|p| {
         (
             !p.online,
             p.name.is_none(),
@@ -324,7 +408,26 @@ fn merge_players(
             p.xuid.clone(),
         )
     });
-    out
+}
+
+/// 접속 기록을 목록에 붙인다
+fn attach_history(players: &mut [PlayerEntry], history: &HashMap<String, PlayerStats>) {
+    for player in players {
+        let by_xuid = player.xuid.as_ref().and_then(|x| history.get(x));
+        let by_name = || {
+            player
+                .name
+                .as_ref()
+                .and_then(|n| history.get(&format!("name:{}", n.to_lowercase())))
+        };
+        if let Some(stats) = by_xuid.or_else(by_name).cloned() {
+            player.first_seen = Some(stats.first_seen);
+            player.last_seen = Some(stats.last_seen);
+            player.online_since = stats.online_since;
+            player.play_seconds = stats.play_seconds;
+            player.session_count = stats.session_count;
+        }
+    }
 }
 
 /// 접속한 플레이어를 `instance.toml`에 기억한다. 처음 보거나 이름이 바뀐 경우에만 파일을 쓴다.

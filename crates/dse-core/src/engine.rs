@@ -1,11 +1,14 @@
+mod bans;
 mod control;
 mod create;
 mod external;
 mod manage;
+mod player_actions;
 mod players;
 mod preferences;
 mod properties;
 mod recovery;
+mod skins;
 mod tuning;
 
 use std::{
@@ -18,14 +21,17 @@ use std::{
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
 };
-pub use players::{PlayerEntry, PlayersView, SetAllowlisted, SetPlayerPermission};
+pub use player_actions::{EffectKind, PlayerAction, PlayerActionRequest, PlayerActionResult};
+pub use players::{PlayerEntry, PlayerRef, PlayersView, SetAllowlisted, SetPlayerPermission};
 pub use preferences::UpdateUiPreferences;
 pub use properties::{ServerProperties, UpdateProperties, UpdatePropertiesRaw};
 pub use recovery::RunSettings;
+pub use skins::{PlayerSkin, SkinSettings, SkinSource};
 pub use tuning::{
     PlayerGameMode, RuleGroup, RuleState, RuleValue, SpawnPoint, TuningAction, TuningResult,
     TuningState, WeatherKind,
@@ -45,7 +51,7 @@ use crate::{
     instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
     monitor::{StatsGuard, StatsHub},
     paths::{DataRoot, DataRootMode},
-    runtime::{InstanceRuntime, recovery::RecoveryStatus},
+    runtime::{InstanceRuntime, history::PlayerHistories, recovery::RecoveryStatus},
     task::TaskManager,
 };
 
@@ -61,6 +67,14 @@ pub struct Engine {
     reserved_ports: Mutex<HashSet<u16>>,
     /// 인스턴스별 실행 상태 (처음 제어할 때 만든다)
     runtimes: Arc<Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>>,
+    /// 플레이어 접속 기록 (서버를 처음 제어할 때 불러온다)
+    histories: PlayerHistories,
+    /// 스킨 파일과 색인을 한 번에 하나씩 바꾼다
+    skin_ops: tokio::sync::Mutex<()>,
+    /// 외부 스킨을 받는 중인 서버
+    skin_syncing: Mutex<HashSet<InstanceId>>,
+    /// 외부 스킨 서비스에 한 번에 하나의 조회만 보낸다
+    skin_lookup_lane: tokio::sync::Mutex<()>,
     events: broadcast::Sender<EngineEvent>,
     /// 자원 사용량 샘플링 (구독 중일 때만)
     stats: Arc<StatsHub>,
@@ -158,6 +172,10 @@ impl Engine {
             tasks: TaskManager::new(events.clone()),
             reserved_ports: Mutex::new(HashSet::new()),
             runtimes,
+            histories: PlayerHistories::default(),
+            skin_ops: tokio::sync::Mutex::new(()),
+            skin_syncing: Mutex::new(HashSet::new()),
+            skin_lookup_lane: tokio::sync::Mutex::new(()),
             stats: StatsHub::new(events.clone(), pid_of),
             external_ops: tokio::sync::Mutex::new(()),
             folder_opener: OnceLock::new(),

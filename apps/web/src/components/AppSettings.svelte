@@ -4,6 +4,7 @@
   import { prefs } from '../lib/preferences.svelte';
   import { SETTINGS_MENU, type SettingsSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
+  import ExternalServices from './ExternalServices.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
 
   let { section }: { section: SettingsSection } = $props();
@@ -57,6 +58,8 @@
     </section>
   {:else if section === 'network'}
     <NetworkSettings />
+  {:else if section === 'services'}
+    <ExternalServices />
   {:else if store.info}
     <section class="panel">
       <h2>이 엔진</h2>

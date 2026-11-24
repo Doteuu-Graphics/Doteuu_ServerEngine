@@ -42,8 +42,16 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const res = await send(path, { ...init, headers });
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+/** 인증을 붙여 보내고, 실패하면 `ApiError`를 던진다 */
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  if (init.body) headers.set('Content-Type', 'application/json');
   const res = await fetch(`/api/v1${path}`, { ...init, headers });
   if (!res.ok) {
     let code: string | null = null;
@@ -57,8 +65,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     throw new ApiError(res.status, code, message);
   }
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return res;
 }
 
 const post = <T>(path: string, body?: unknown) =>
@@ -72,10 +79,12 @@ const put = <T>(path: string, body: unknown) =>
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type ServerListView = 'list' | 'card' | 'icon';
+export type PlayerListView = 'list' | 'gallery' | 'table';
 
 export interface UiPreferences {
   theme: ThemePreference;
   serverView: ServerListView;
+  playerView: PlayerListView;
 }
 
 export interface EngineInfo {
@@ -183,6 +192,43 @@ export interface PlayerEntry {
   allowlisted: boolean;
   permission: PermissionLevel;
   customPermission: boolean;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  onlineSince: string | null;
+  playSeconds: number;
+  sessionCount: number;
+  skin: PlayerSkin | null;
+  ban: BanInfo | null;
+}
+
+export interface BanInfo {
+  /** 관리자가 적은 사유 */
+  reason: string | null;
+  bannedAt: string;
+  /** 없으면 영구 */
+  expiresAt: string | null;
+}
+
+export interface BanRequest {
+  name: string | null;
+  xuid: string | null;
+  reason: string | null;
+  durationMinutes: number | null;
+}
+
+export type SkinModel = 'classic' | 'slim';
+
+export interface PlayerSkin {
+  source: 'upload' | 'geyser' | 'mcApi';
+  model: SkinModel;
+  /** 내용이 바뀌면 달라지는 값 */
+  version: string;
+}
+
+export type SkinProvider = 'none' | 'geyser' | 'mcApi';
+
+export interface SkinSettings {
+  provider: SkinProvider;
 }
 
 export interface PlayersView {
@@ -191,7 +237,47 @@ export interface PlayersView {
   allowlistEnabled: boolean;
   defaultPermission: PermissionLevel;
   running: boolean;
+  skinLookup: boolean;
 }
+
+export interface PlayerSession {
+  joinedAt: string;
+  leftAt: string | null;
+  /** 서버나 PC가 갑자기 꺼져 끝난 시각을 모른다 */
+  interrupted: boolean;
+  seconds: number | null;
+}
+
+export type EffectKind =
+  | 'speed'
+  | 'haste'
+  | 'strength'
+  | 'jump_boost'
+  | 'regeneration'
+  | 'resistance'
+  | 'fire_resistance'
+  | 'water_breathing'
+  | 'invisibility'
+  | 'night_vision'
+  | 'saturation'
+  | 'slow_falling'
+  | 'slowness'
+  | 'weakness'
+  | 'poison'
+  | 'levitation'
+  | 'blindness';
+
+export type PlayerAction =
+  | { action: 'teleport'; x: number; y: number; z: number }
+  | { action: 'teleportTo'; target: string }
+  | { action: 'effect'; effect: EffectKind; seconds: number; amplifier: number }
+  | { action: 'clearEffects' }
+  | { action: 'experience'; amount: number; levels: boolean }
+  | { action: 'give'; item: string; count: number }
+  | { action: 'clearInventory' }
+  | { action: 'kill' };
+
+export type PlayerActionRequest = PlayerAction & { player: string; confirmName?: string };
 
 export interface ProcessStats {
   cpuPercent: number;
@@ -400,6 +486,32 @@ export const api = {
     put<PlayersView>(`/instances/${id(i)}/players/allowlist`, body),
   setPlayerPermission: (i: string, body: { xuid: string; level: PermissionLevel }) =>
     put<PlayersView>(`/instances/${id(i)}/players/permission`, body),
+  playerSessions: (i: string, who: { xuid: string | null; name: string | null }) => {
+    const query = new URLSearchParams();
+    if (who.xuid) query.set('xuid', who.xuid);
+    if (who.name) query.set('name', who.name);
+    return request<PlayerSession[]>(`/instances/${id(i)}/players/sessions?${query}`);
+  },
+  applyPlayerAction: (i: string, body: PlayerActionRequest) =>
+    post<{ confirmed: boolean }>(`/instances/${id(i)}/players/action`, body),
+  banPlayer: (i: string, body: BanRequest) => post<PlayersView>(`/instances/${id(i)}/players/ban`, body),
+  unbanPlayer: (i: string, body: { name: string | null; xuid: string | null }) =>
+    post<PlayersView>(`/instances/${id(i)}/players/unban`, body),
+  skinImage: async (i: string, xuid: string) =>
+    (await send(`/instances/${id(i)}/players/skin?xuid=${encodeURIComponent(xuid)}`)).blob(),
+  uploadSkin: (i: string, xuid: string, model: SkinModel, file: File) =>
+    request<PlayerSkin>(`/instances/${id(i)}/players/skin?xuid=${encodeURIComponent(xuid)}&model=${model}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png' },
+      body: file,
+    }),
+  setSkinModel: (i: string, xuid: string, model: SkinModel) =>
+    put<PlayerSkin>(`/instances/${id(i)}/players/skin/model`, { xuid, model }),
+  removeSkin: (i: string, xuid: string) =>
+    request<void>(`/instances/${id(i)}/players/skin?xuid=${encodeURIComponent(xuid)}`, { method: 'DELETE' }),
+  syncSkins: (i: string) => post<{ started: boolean }>(`/instances/${id(i)}/players/skins/sync`),
+  skinSettings: () => request<SkinSettings>('/skins/settings'),
+  updateSkinSettings: (body: SkinSettings) => put<SkinSettings>('/skins/settings', body),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   uiPreferences: () => request<UiPreferences>('/ui/preferences'),
   updateUiPreferences: (p: Partial<UiPreferences>) => put<UiPreferences>('/ui/preferences', p),

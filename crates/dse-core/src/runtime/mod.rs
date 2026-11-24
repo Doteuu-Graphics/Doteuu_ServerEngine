@@ -8,6 +8,7 @@
 pub mod console;
 #[cfg(windows)]
 mod conpty;
+pub mod history;
 #[cfg(windows)]
 mod job;
 pub mod players;
@@ -16,6 +17,7 @@ pub mod recovery;
 pub mod text;
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -36,8 +38,29 @@ use console::{ConsoleBuffer, ConsolePage, ConsoleStream};
 use players::{OnlinePlayer, PlayerEvent, PlayerRoster};
 use recovery::{LAST_LINE_CHARS, LAST_LINES, RecoveryState, RecoveryStatus, RestartPolicy};
 
-/// 플레이어가 접속할 때 호출된다 (아는 플레이어 기록용)
-pub type PlayerSeen = Arc<dyn Fn(&OnlinePlayer) + Send + Sync>;
+/// 플레이어 접속 상태 변화 (아는 플레이어·접속 기록용)
+#[derive(Debug, Clone, Copy)]
+pub enum PlayerActivity<'a> {
+    Joined(&'a OnlinePlayer),
+    Left(&'a OnlinePlayer),
+    ServerStopped,
+}
+
+/// `Joined`에서 사유를 돌려주면 그 플레이어를 내보낸다 (밴)
+pub type PlayerSeen = Arc<dyn Fn(PlayerActivity<'_>) -> Option<String> + Send + Sync>;
+
+/// 접속 직후에는 `kick`이 실패할 수 있어 나갈 때까지 간격을 늘려 다시 보낸다
+const KICK_DELAYS: [Duration; 7] = [
+    Duration::ZERO,
+    Duration::from_millis(300),
+    Duration::from_millis(700),
+    Duration::from_millis(1_500),
+    Duration::from_secs(3),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
+const KICK_REPLY_WAIT: Duration = Duration::from_millis(1_200);
+const KICK_SETTLE: Duration = Duration::from_secs(2);
 
 struct PlayerHook(Option<PlayerSeen>);
 
@@ -161,6 +184,8 @@ pub struct InstanceRuntime {
     console: Mutex<ConsoleBuffer>,
     players: Mutex<PlayerRoster>,
     on_player: PlayerHook,
+    /// 지금 내보내는 중인 플레이어 (소문자 이름)
+    kicking: Mutex<HashSet<String>>,
     /// BDS 응답에는 요청 ID가 없어 응답을 기다리는 명령은 한 번에 하나씩 보낸다
     command_lane: tokio::sync::Mutex<()>,
     pending_reply: Mutex<Option<PendingReply>>,
@@ -194,6 +219,7 @@ impl InstanceRuntime {
             console: Mutex::new(ConsoleBuffer::default()),
             players: Mutex::new(PlayerRoster::default()),
             on_player: PlayerHook(on_player),
+            kicking: Mutex::new(HashSet::new()),
             command_lane: tokio::sync::Mutex::new(()),
             pending_reply: Mutex::new(None),
             nudge_replies: Mutex::new(0),
@@ -778,7 +804,47 @@ impl InstanceRuntime {
         });
     }
 
-    fn observe_players(&self, line: &str) {
+    /// 플레이어가 나갈 때까지 내보낸다. 이미 내보내는 중이면 아무것도 하지 않는다.
+    /// `message`는 호출하는 쪽에서 검증한 값이다.
+    pub fn kick_until_gone(self: &Arc<Self>, player: OnlinePlayer, message: String) {
+        let key = player.name.to_lowercase();
+        if !self.kicking.lock().expect("kicking").insert(key.clone()) {
+            return;
+        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let command = format!("kick \"{}\" {message}", player.name);
+            let is_here = |runtime: &Self| {
+                runtime.status() == InstanceStatus::Running
+                    && runtime
+                        .online_players()
+                        .iter()
+                        .any(|p| p.name.to_lowercase() == key)
+            };
+            let mut gone = false;
+            for delay in KICK_DELAYS {
+                tokio::time::sleep(delay).await;
+                if !is_here(&this) {
+                    gone = true;
+                    break;
+                }
+                let _ = this.ask(&command, is_kick_reply, false, KICK_REPLY_WAIT).await;
+            }
+            if !gone {
+                tokio::time::sleep(KICK_SETTLE).await;
+                gone = !is_here(&this);
+            }
+            this.kicking.lock().expect("kicking").remove(&key);
+            if !gone {
+                this.engine_line(format!("밴된 플레이어를 내보내지 못했습니다: {}", player.name));
+            } else if is_here(&this) {
+                // 표시를 지우는 사이에 다시 들어온 경우
+                this.kick_until_gone(player, message);
+            }
+        });
+    }
+
+    fn observe_players(self: &Arc<Self>, line: &str) {
         let Some(event) = players::parse_line(line) else {
             return;
         };
@@ -786,10 +852,18 @@ impl InstanceRuntime {
             let mut roster = self.players.lock().expect("players");
             (roster.apply(&event), roster.len())
         };
-        if let PlayerEvent::Joined(player) = &event
-            && let Some(hook) = &self.on_player.0
-        {
-            hook(player);
+        if let Some(hook) = &self.on_player.0 {
+            match &event {
+                PlayerEvent::Joined(player) => {
+                    if let Some(message) = hook(PlayerActivity::Joined(player)) {
+                        self.kick_until_gone(player.clone(), message);
+                    }
+                }
+                PlayerEvent::Left(player) if changed => {
+                    hook(PlayerActivity::Left(player));
+                }
+                PlayerEvent::Left(_) => {}
+            }
         }
         if changed {
             self.send_players(online);
@@ -797,6 +871,9 @@ impl InstanceRuntime {
     }
 
     fn clear_players(&self) {
+        if let Some(hook) = &self.on_player.0 {
+            hook(PlayerActivity::ServerStopped);
+        }
         if self.players.lock().expect("players").clear() {
             self.send_players(0);
         }
@@ -828,6 +905,10 @@ impl InstanceRuntime {
             line,
         });
     }
+}
+
+fn is_kick_reply(message: &str) -> bool {
+    message.starts_with("Kicked ")
 }
 
 async fn write_input(

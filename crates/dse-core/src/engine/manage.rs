@@ -184,6 +184,8 @@ impl Engine {
         let trash = self.data_root.instances_dir().join(format!("{DELETING_PREFIX}{id}"));
         {
             let _guard = self.external_ops.lock().await;
+            // 접속 기록 파일이 열려 있으면 Windows에서 폴더를 옮길 수 없다
+            self.histories.flush();
             if let Err(e) = move_with_retry(&dir, &trash).await {
                 tracing::warn!("cannot move server folder for deletion: {e}");
                 if let Some(copy) = &world_copy {
@@ -196,6 +198,7 @@ impl Engine {
             }
             self.instances.write().expect("instances lock").remove(id);
             self.runtimes.lock().expect("runtimes lock").remove(id);
+            self.histories.forget(id);
         }
         let _ = self.events.send(EngineEvent::InstanceRemoved {
             instance_id: id.clone(),

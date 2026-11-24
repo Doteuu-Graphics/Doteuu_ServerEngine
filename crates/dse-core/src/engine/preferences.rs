@@ -7,7 +7,7 @@ use super::Engine;
 use crate::{
     CoreResult, Principal,
     authz::{Access, authorize},
-    config::{ServerListView, ThemePreference, UiPreferences},
+    config::{PlayerListView, ServerListView, ThemePreference, UiPreferences},
 };
 
 /// 바꿀 항목만 보낸다 (없는 항목은 그대로 유지)
@@ -18,6 +18,8 @@ pub struct UpdateUiPreferences {
     pub theme: Option<ThemePreference>,
     #[serde(default)]
     pub server_view: Option<ServerListView>,
+    #[serde(default)]
+    pub player_view: Option<PlayerListView>,
 }
 
 impl Engine {
@@ -39,6 +41,9 @@ impl Engine {
         }
         if let Some(view) = update.server_view {
             prefs.server_view = view;
+        }
+        if let Some(view) = update.player_view {
+            prefs.player_view = view;
         }
         if config.ui != prefs {
             let mut next = config.clone();
@@ -72,6 +77,7 @@ mod tests {
                 UpdateUiPreferences {
                     theme: Some(ThemePreference::Light),
                     server_view: None,
+                    player_view: None,
                 },
             )
             .unwrap();
@@ -82,6 +88,7 @@ mod tests {
                 UpdateUiPreferences {
                     theme: None,
                     server_view: Some(ServerListView::Icon),
+                    player_view: Some(PlayerListView::Gallery),
                 },
             )
             .unwrap();
@@ -91,6 +98,7 @@ mod tests {
         let saved = engine.ui_preferences(&who).unwrap();
         assert_eq!(saved.theme, ThemePreference::Light);
         assert_eq!(saved.server_view, ServerListView::Icon);
+        assert_eq!(saved.player_view, PlayerListView::Gallery);
 
         let agent = Principal::Agent { token_id: "t".into() };
         assert!(matches!(

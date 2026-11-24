@@ -8,7 +8,7 @@ export type ServerSection =
   | 'properties'
   | 'network'
   | 'manage';
-export type SettingsSection = 'appearance' | 'network' | 'about';
+export type SettingsSection = 'appearance' | 'network' | 'services' | 'about';
 
 export type Route =
   | { page: 'dashboard' }
@@ -30,6 +30,7 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string }[] =
 export const SETTINGS_MENU: { id: SettingsSection; label: string; icon: string }[] = [
   { id: 'appearance', label: '화면', icon: 'appearance' },
   { id: 'network', label: '네트워크', icon: 'network' },
+  { id: 'services', label: '외부 서비스', icon: 'link' },
   { id: 'about', label: '정보', icon: 'info' },
 ];
 

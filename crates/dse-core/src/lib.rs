@@ -18,16 +18,18 @@ pub mod paths;
 mod principal;
 pub mod provision;
 pub mod runtime;
+pub mod skin;
 pub mod task;
 pub mod util;
 
 pub use engine::{
-    BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
-    DeleteInstance, DeletedInstance, Difficulty, Engine, EngineInfo, ExternalAccess, ExternalStatus,
-    GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings, OpenFolder,
-    PlayerEntry, PlayerGameMode, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,
+    BanInfo, BanPlayer, BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
+    DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, ExternalAccess,
+    ExternalStatus, GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings,
+    OpenFolder, PlayerAction, PlayerActionRequest, PlayerActionResult, PlayerEntry, PlayerGameMode,
+    PlayerRef, PlayerSkin, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,
     RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
-    SpawnPoint, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
+    SkinSettings, SkinSource, SpawnPoint, UnbanPlayer, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
     UpdatePropertiesRaw, UpdateUiPreferences, WeatherKind, WorldCopy,
 };
 pub use error::{CoreError, CoreResult};

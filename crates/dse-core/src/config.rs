@@ -24,6 +24,24 @@ pub struct EngineConfig {
     pub network: NetworkConfig,
     #[serde(default)]
     pub ui: UiPreferences,
+    #[serde(default)]
+    pub skins: SkinConfig,
+}
+
+/// 스킨을 물어볼 외부 서비스. XUID를 제3자에게 보내므로 기본은 사용 안 함이다 (D-033, D-040).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkinProvider {
+    #[default]
+    None,
+    Geyser,
+    McApi,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkinConfig {
+    #[serde(default)]
+    pub provider: SkinProvider,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +71,16 @@ pub enum ServerListView {
     Icon,
 }
 
+/// 플레이어 목록 보기 방식
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayerListView {
+    #[default]
+    List,
+    Gallery,
+    Table,
+}
+
 /// 화면 환경설정
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +89,8 @@ pub struct UiPreferences {
     pub theme: ThemePreference,
     #[serde(default)]
     pub server_view: ServerListView,
+    #[serde(default)]
+    pub player_view: PlayerListView,
 }
 
 /// 외부 접속 설정 (M1.5)
@@ -120,6 +150,7 @@ impl Default for EngineConfig {
             api: ApiConfig::default(),
             network: NetworkConfig::default(),
             ui: UiPreferences::default(),
+            skins: SkinConfig::default(),
         }
     }
 }

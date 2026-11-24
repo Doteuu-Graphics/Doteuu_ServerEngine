@@ -270,7 +270,7 @@ impl Engine {
         Ok(TuningResult { state, restart_required })
     }
 
-    fn running_runtime(&self, id: &InstanceId) -> CoreResult<std::sync::Arc<InstanceRuntime>> {
+    pub(super) fn running_runtime(&self, id: &InstanceId) -> CoreResult<std::sync::Arc<InstanceRuntime>> {
         let runtime = self.runtime(id);
         if runtime.status() == InstanceStatus::Running {
             Ok(runtime)

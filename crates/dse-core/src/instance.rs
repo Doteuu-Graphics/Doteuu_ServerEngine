@@ -146,6 +146,22 @@ pub struct KnownPlayer {
     pub xuid: String,
 }
 
+/// 엔진이 관리하는 밴 (BDS에는 밴 명령이 없다, D-032)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BanEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// 유닉스 시각 (초)
+    pub banned_at: u64,
+    /// 없으면 영구
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+}
+
 /// `instance.toml` 내용
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceManifest {
@@ -164,6 +180,8 @@ pub struct InstanceManifest {
     pub backup: BackupPolicy,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_players: Vec<KnownPlayer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bans: Vec<BanEntry>,
 }
 
 impl InstanceManifest {
@@ -180,6 +198,7 @@ impl InstanceManifest {
             eula: None,
             backup: BackupPolicy::default(),
             known_players: Vec::new(),
+            bans: Vec::new(),
         })
     }
 

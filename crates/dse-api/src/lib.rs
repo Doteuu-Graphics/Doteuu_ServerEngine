@@ -13,9 +13,10 @@ use std::sync::Arc;
 use axum::{
     Extension, Json, Router,
     extract::{Path, Query, State},
-    http::StatusCode,
+    body::Bytes,
+    http::{StatusCode, header},
     middleware,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use axum::{
@@ -23,16 +24,20 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
+    BanPlayer, BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, ExternalStatus, ImportedArchive,
-    InstanceId, InstanceSummary, NetworkSettings, PlayersView, Principal, RenameInstance,
+    InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
+    PlayerRef, PlayerSkin, PlayersView, Principal, RenameInstance,
     RenamedInstance, RunSettings, ServerProperties, SetAllowlisted, SetPlayerPermission,
-    TuningAction, TuningResult, TuningState,
+    SkinSettings, TuningAction, TuningResult, TuningState, UnbanPlayer,
     UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
     config::UiPreferences,
     instance::Channel,
     netdiag::NetworkDiagnosis,
-    provision::bedrock::BedrockRelease, runtime::console::ConsolePage, task::TaskInfo,
+    provision::bedrock::BedrockRelease,
+    runtime::{console::ConsolePage, history::PlayerSession},
+    skin::{MAX_SKIN_BYTES, SkinModel},
+    task::TaskInfo,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -97,6 +102,20 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/players", get(players))
         .route("/instances/{id}/players/allowlist", put(set_allowlisted))
         .route("/instances/{id}/players/permission", put(set_player_permission))
+        .route("/instances/{id}/players/sessions", get(player_sessions))
+        .route("/instances/{id}/players/action", post(apply_player_action))
+        .route("/instances/{id}/players/ban", post(ban_player))
+        .route("/instances/{id}/players/unban", post(unban_player))
+        .route(
+            "/instances/{id}/players/skin",
+            get(player_skin_image)
+                .put(set_player_skin)
+                .delete(remove_player_skin)
+                .layer(DefaultBodyLimit::max(MAX_SKIN_BYTES)),
+        )
+        .route("/instances/{id}/players/skin/model", put(set_player_skin_model))
+        .route("/instances/{id}/players/skins/sync", post(sync_player_skins))
+        .route("/skins/settings", get(skin_settings).put(update_skin_settings))
         .route(
             "/provision/bedrock/archive",
             post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
@@ -418,6 +437,138 @@ async fn set_player_permission(
 ) -> ApiResult<Json<PlayersView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.set_player_permission(&who, &id, body).await?))
+}
+
+async fn player_sessions(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(player): Query<PlayerRef>,
+) -> ApiResult<Json<Vec<PlayerSession>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.player_sessions(&who, &id, player)?))
+}
+
+async fn apply_player_action(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<PlayerActionRequest>,
+) -> ApiResult<Json<PlayerActionResult>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.apply_player_action(&who, &id, body).await?))
+}
+
+async fn ban_player(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<BanPlayer>,
+) -> ApiResult<Json<PlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.ban_player(&who, &id, body).await?))
+}
+
+async fn unban_player(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UnbanPlayer>,
+) -> ApiResult<Json<PlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.unban_player(&who, &id, body).await?))
+}
+
+#[derive(Deserialize)]
+struct SkinTarget {
+    xuid: String,
+    #[serde(default)]
+    model: Option<SkinModel>,
+}
+
+async fn player_skin_image(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(target): Query<SkinTarget>,
+) -> ApiResult<Response> {
+    let id = InstanceId::parse(&id)?;
+    Ok(match state.engine.player_skin_image(&who, &id, &target.xuid)? {
+        Some(png) => (
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::CACHE_CONTROL, "private, no-cache"),
+            ],
+            png,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
+async fn set_player_skin(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(target): Query<SkinTarget>,
+    body: Bytes,
+) -> ApiResult<Json<PlayerSkin>> {
+    let id = InstanceId::parse(&id)?;
+    let model = target.model.unwrap_or_default();
+    Ok(Json(state.engine.set_player_skin(&who, &id, &target.xuid, model, &body).await?))
+}
+
+async fn remove_player_skin(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(target): Query<SkinTarget>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.remove_player_skin(&who, &id, &target.xuid).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct SetSkinModel {
+    xuid: String,
+    model: SkinModel,
+}
+
+async fn set_player_skin_model(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<SetSkinModel>,
+) -> ApiResult<Json<PlayerSkin>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_player_skin_model(&who, &id, &body.xuid, body.model).await?))
+}
+
+async fn sync_player_skins(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let id = InstanceId::parse(&id)?;
+    let started = state.engine.sync_player_skins(&who, &id)?;
+    Ok(Json(json!({ "started": started })))
+}
+
+async fn skin_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<SkinSettings>> {
+    Ok(Json(state.engine.skin_settings(&who)?))
+}
+
+async fn update_skin_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<SkinSettings>,
+) -> ApiResult<Json<SkinSettings>> {
+    Ok(Json(state.engine.update_skin_settings(&who, body).await?))
 }
 
 async fn connection(
