@@ -186,6 +186,12 @@ impl Engine {
             }
             (false, Some(stored), live) => remove_allowlisted(&runtime, &path, &stored, live).await?,
         }
+        self.admin_log(
+            who,
+            id,
+            "player.allowlist",
+            serde_json::json!({ "name": req.name.trim(), "allowed": req.allowed }),
+        );
         self.players(who, id)
     }
 
@@ -234,6 +240,7 @@ impl Engine {
         } else {
             permissions::set(&path, &xuid, level)?;
         }
+        self.admin_log(who, id, "player.permission", serde_json::json!({ "xuid": xuid, "level": level }));
         self.players(who, id)
     }
 }

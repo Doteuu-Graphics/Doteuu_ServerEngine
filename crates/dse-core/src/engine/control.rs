@@ -2,6 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use super::Engine;
@@ -30,6 +31,7 @@ impl Engine {
         authorize(who, Access::Operate)?;
         let spec = self.launch_spec(id)?;
         self.runtime(id).start(&spec)?;
+        self.admin_log(who, id, "server.start", Value::Null);
         self.get_instance(who, id)
     }
 
@@ -37,6 +39,7 @@ impl Engine {
         authorize(who, Access::Operate)?;
         let spec = self.launch_spec(id)?;
         self.runtime(id).stop(&spec.stop_command, STOP_GRACE)?;
+        self.admin_log(who, id, "server.stop", Value::Null);
         self.get_instance(who, id)
     }
 
@@ -45,6 +48,7 @@ impl Engine {
         authorize(who, Access::Admin)?;
         self.ensure_exists(id)?;
         self.runtime(id).kill()?;
+        self.admin_log(who, id, "server.kill", Value::Null);
         self.get_instance(who, id)
     }
 
@@ -59,11 +63,13 @@ impl Engine {
         let runtime = self.runtime(id);
         if !runtime.is_active() {
             runtime.start(&spec)?;
+            self.admin_log(who, id, "server.restart", Value::Null);
             return self.get_instance(who, id);
         }
         if runtime.status() != InstanceStatus::Stopping {
             runtime.stop(&spec.stop_command, STOP_GRACE)?;
         }
+        self.admin_log(who, id, "server.restart", Value::Null);
         tokio::spawn(async move {
             let stopped = runtime
                 .wait_for(STOP_GRACE + Duration::from_secs(15), |s| {
@@ -88,9 +94,18 @@ impl Engine {
         // 콘솔에 직접 입력한 stop도 사용자의 정지다. 크래시로 오인해 재시작하지 않게 한다.
         if command.trim().trim_start_matches('/').eq_ignore_ascii_case("stop") {
             let spec = self.launch_spec(id)?;
-            return self.runtime(id).stop(&spec.stop_command, STOP_GRACE);
+            self.runtime(id).stop(&spec.stop_command, STOP_GRACE)?;
+            self.admin_log(who, id, "server.stop", json!({ "from": "console" }));
+            return Ok(());
         }
-        self.runtime(id).send_command(command)
+        let runtime = self.runtime(id);
+        runtime.send_command(command)?;
+        self.admin_log(who, id, "console.command", json!({ "command": command.trim() }));
+        let verb = command.trim().trim_start_matches('/').split_whitespace().next().unwrap_or("");
+        if verb.eq_ignore_ascii_case("reload") {
+            runtime.regreet_collector();
+        }
+        Ok(())
     }
 
     /// 콘솔 조회 (`after` 이후 줄, 최대 `limit`줄)
@@ -121,6 +136,7 @@ impl Engine {
         let active: Vec<_> = all.into_iter().filter(|(_, r)| r.is_active()).collect();
         if active.is_empty() {
             self.histories.flush();
+            self.logs.flush();
             return;
         }
         tracing::info!("stopping {} running server(s)", active.len());
@@ -139,6 +155,7 @@ impl Engine {
             }
         }
         self.histories.flush();
+        self.logs.flush();
     }
 
     /// 외부 접속 진단. 공인 IP 조회로 외부 요청이 나가므로 사용자가 요청할 때만 실행한다.
@@ -156,7 +173,8 @@ impl Engine {
             let manifest = self.instance_dir(id).join(INSTANCE_FILE);
             let owner = id.clone();
             let history = self.histories.of(id, &self.instance_dir(id));
-            InstanceRuntime::with_player_hook(
+            let log = self.instance_log(id);
+            InstanceRuntime::with_hooks(
                 id.clone(),
                 self.events.clone(),
                 Arc::new(move |activity| match activity {
@@ -178,6 +196,7 @@ impl Engine {
                         None
                     }
                 }),
+                log,
             )
         }))
     }
@@ -223,6 +242,7 @@ impl Engine {
                     ascii_only_input: true,
                     settings_file: Some(self.instance_dir(id).join(SERVER_DIR).join("server.properties")),
                     restart,
+                    collector: Some(self.collector_hook(id)),
                 })
             }
             ServerKind::Java => Err(CoreError::Unsupported(

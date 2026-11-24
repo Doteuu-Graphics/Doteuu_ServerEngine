@@ -162,6 +162,27 @@ pub struct BanEntry {
     pub expires_at: Option<u64>,
 }
 
+/// 활동 수집 애드온 설정 (D-030)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectorConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// 켜기 전의 콘솔 출력 설정. 끌 때 되돌린다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_console_output: Option<String>,
+    /// 사람이 업적 영향 안내를 확인한 시각
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_accepted_at: Option<String>,
+}
+
+impl CollectorConfig {
+    fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// `instance.toml` 내용
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceManifest {
@@ -180,6 +201,8 @@ pub struct InstanceManifest {
     pub backup: BackupPolicy,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_players: Vec<KnownPlayer>,
+    #[serde(default, skip_serializing_if = "CollectorConfig::is_unset")]
+    pub collector: CollectorConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bans: Vec<BanEntry>,
 }
@@ -198,6 +221,7 @@ impl InstanceManifest {
             eula: None,
             backup: BackupPolicy::default(),
             known_players: Vec::new(),
+            collector: CollectorConfig::default(),
             bans: Vec::new(),
         })
     }

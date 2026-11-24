@@ -1,0 +1,244 @@
+//! 수집 애드온이 콘솔로 보낸 줄을 읽는다 (M2.6-2, D-030)
+//!
+//! 형식: `[시각 INFO] [Scripting] DSE1|세션값|[이벤트...]`. 세션값이 맞는 줄만 인정한다.
+//! 내용에는 플레이어가 정한 이름 등이 들어가므로 종류·형식·길이를 모두 검사한다.
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::console::log_message;
+use crate::provision::allowlist::validate_player_name;
+
+const PREFIX: &str = "[Scripting] DSE1|";
+const MAX_LINE_BYTES: usize = 16 * 1024;
+const MAX_EVENTS: usize = 64;
+const MAX_TOKEN: usize = 64;
+const MAX_COORDINATE: i32 = 30_000_000;
+const MAX_HEIGHT: i32 = 4_096;
+
+/// 애드온이 보낼 수 있는 이벤트 종류
+const KINDS: &[&str] = &[
+    "player.spawn",
+    "player.death",
+    "player.gamemode",
+    "player.emote",
+    "player.dimension",
+    "block.break",
+    "block.place",
+    "interact.block",
+    "interact.entity",
+    "container.open",
+    "container.close",
+    "item.use",
+    "item.pickup",
+    "item.drop",
+    "inventory.change",
+    "mob.tame",
+    "mob.kill",
+    "mob.spawn",
+    "combat.hurt",
+    "combat.hit",
+    "combat.projectile",
+    "combat.explosion",
+    "redstone.lever",
+    "redstone.button",
+    "redstone.plate",
+    "redstone.tripwire",
+    "redstone.piston",
+    "world.weather",
+    "world.rule",
+];
+
+const DIMENSIONS: &[&str] = &["overworld", "nether", "the_end"];
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEvent {
+    k: String,
+    #[serde(default)]
+    p: Option<String>,
+    #[serde(default)]
+    w: Option<String>,
+    #[serde(default)]
+    at: Option<[i32; 3]>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    o: Option<String>,
+    #[serde(default)]
+    n: Option<f64>,
+}
+
+/// 검증을 통과한 활동 하나
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityEvent {
+    pub kind: &'static str,
+    pub player: Option<String>,
+    pub detail: Option<Value>,
+}
+
+/// 인정된 한 줄의 내용
+#[derive(Debug, Default, PartialEq)]
+pub struct CollectorBatch {
+    pub events: Vec<ActivityEvent>,
+    /// 형식이 틀려 버린 이벤트 수
+    pub rejected: u64,
+    /// 애드온이 큐가 차서 버린 이벤트 수
+    pub dropped: u64,
+    pub ready: bool,
+}
+
+fn is_token(text: &str) -> bool {
+    (1..=MAX_TOKEN).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-'))
+}
+
+fn clean(raw: RawEvent) -> Option<ActivityEvent> {
+    let kind = *KINDS.iter().find(|k| **k == raw.k)?;
+    let player = match raw.p {
+        Some(name) => Some(validate_player_name(&name).ok()?),
+        None => None,
+    };
+    let mut detail = Map::new();
+    if let Some(world) = raw.w {
+        if !DIMENSIONS.contains(&world.as_str()) {
+            return None;
+        }
+        detail.insert("w".into(), json!(world));
+    }
+    if let Some([x, y, z]) = raw.at {
+        if x.abs() > MAX_COORDINATE || z.abs() > MAX_COORDINATE || y.abs() > MAX_HEIGHT {
+            return None;
+        }
+        detail.insert("at".into(), json!([x, y, z]));
+    }
+    for (key, value) in [("id", raw.id), ("o", raw.o)] {
+        if let Some(text) = value {
+            if !is_token(&text) {
+                return None;
+            }
+            detail.insert(key.into(), json!(text));
+        }
+    }
+    if let Some(number) = raw.n {
+        if !number.is_finite() || number.abs() > 1e9 {
+            return None;
+        }
+        detail.insert("n".into(), json!(number));
+    }
+    Some(ActivityEvent {
+        kind,
+        player,
+        detail: (!detail.is_empty()).then_some(Value::Object(detail)),
+    })
+}
+
+/// 세션값이 맞는 수집 줄이면 내용을 돌려준다. 아니면 일반 서버 출력이다.
+pub fn parse_line(line: &str, session: &str) -> Option<CollectorBatch> {
+    if line.len() > MAX_LINE_BYTES {
+        return None;
+    }
+    let (level, message) = log_message(line)?;
+    if level != "INFO" {
+        return None;
+    }
+    let rest = message.strip_prefix(PREFIX)?;
+    let (given, body) = rest.split_once('|')?;
+    if given != session {
+        return None;
+    }
+    let mut batch = CollectorBatch::default();
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(body) else {
+        batch.rejected = 1;
+        return Some(batch);
+    };
+    if items.len() > MAX_EVENTS {
+        batch.rejected = items.len() as u64;
+        return Some(batch);
+    }
+    for item in items {
+        match item.get("k").and_then(Value::as_str) {
+            Some("collector.ready") => batch.ready = true,
+            Some("collector.dropped") => {
+                batch.dropped += item.get("n").and_then(Value::as_u64).unwrap_or(0).min(1_000_000);
+            }
+            _ => match serde_json::from_value::<RawEvent>(item).ok().and_then(clean) {
+                Some(event) => batch.events.push(event),
+                None => batch.rejected += 1,
+            },
+        }
+    }
+    Some(batch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SESSION: &str = "0123456789abcdef0123456789abcdef";
+
+    fn line(session: &str, body: &str) -> String {
+        format!("[2026-11-24 12:08:41:122 INFO] [Scripting] DSE1|{session}|{body}")
+    }
+
+    #[test]
+    fn reads_a_batch() {
+        let text = line(
+            SESSION,
+            r#"[{"k":"collector.ready","n":1},{"k":"block.break","p":"도트 친구","w":"overworld","at":[1,64,-2],"id":"minecraft:stone","o":"minecraft:iron_pickaxe"},{"k":"world.rule","id":"keepinventory","o":"true"},{"k":"collector.dropped","n":7}]"#,
+        );
+        let batch = parse_line(&text, SESSION).unwrap();
+        assert!(batch.ready);
+        assert_eq!(batch.dropped, 7);
+        assert_eq!(batch.rejected, 0);
+        assert_eq!(batch.events.len(), 2);
+        assert_eq!(batch.events[0].kind, "block.break");
+        assert_eq!(batch.events[0].player.as_deref(), Some("도트 친구"));
+        assert_eq!(batch.events[0].detail.as_ref().unwrap()["at"], json!([1, 64, -2]));
+    }
+
+    #[test]
+    fn other_lines_are_not_collector_lines() {
+        for text in [
+            line("ffffffffffffffffffffffffffffffff", "[]"),
+            format!("DSE1|{SESSION}|[]"),
+            format!("[Scripting] DSE1|{SESSION}|[]"),
+            format!("<Steve> [2026-11-24 12:08:41:122 INFO] [Scripting] DSE1|{SESSION}|[]"),
+            format!("[2026-11-24 12:08:41:122 WARN] [Scripting] DSE1|{SESSION}|[]"),
+            format!("[2026-11-24 12:08:41:122 INFO] Player said [Scripting] DSE1|{SESSION}|[]"),
+            line(SESSION, &format!("[{}]", " ".repeat(MAX_LINE_BYTES))),
+        ] {
+            assert_eq!(parse_line(&text, SESSION), None, "{}", &text[..text.len().min(80)]);
+        }
+    }
+
+    #[test]
+    fn bad_events_are_rejected_one_by_one() {
+        let long = "a".repeat(65);
+        let cases = [
+            r#"{"k":"server.stop"}"#.to_owned(),
+            r#"{"k":"block.break","p":"bad\"name"}"#.to_owned(),
+            r#"{"k":"block.break","w":"mars"}"#.to_owned(),
+            r#"{"k":"block.break","at":[40000000,1,1]}"#.to_owned(),
+            r#"{"k":"block.break","id":"a b"}"#.to_owned(),
+            format!(r#"{{"k":"block.break","o":"{long}"}}"#),
+            r#"{"k":"block.break","extra":1}"#.to_owned(),
+            r#"{"k":"block.break","n":1e12}"#.to_owned(),
+            r#"{"nokind":1}"#.to_owned(),
+        ];
+        let body = format!("[{},{{\"k\":\"block.place\"}}]", cases.join(","));
+        let batch = parse_line(&line(SESSION, &body), SESSION).unwrap();
+        assert_eq!(batch.rejected, cases.len() as u64);
+        assert_eq!(batch.events.len(), 1);
+    }
+
+    #[test]
+    fn broken_or_oversized_batches_do_not_crash() {
+        assert_eq!(parse_line(&line(SESSION, "not json"), SESSION).unwrap().rejected, 1);
+        assert_eq!(parse_line(&line(SESSION, r#"{"k":1}"#), SESSION).unwrap().rejected, 1);
+        let many = vec![r#"{"k":"block.place"}"#; MAX_EVENTS + 1].join(",");
+        let batch = parse_line(&line(SESSION, &format!("[{many}]")), SESSION).unwrap();
+        assert!(batch.events.is_empty());
+        assert_eq!(batch.rejected, (MAX_EVENTS + 1) as u64);
+    }
+}

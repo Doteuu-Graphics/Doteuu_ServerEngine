@@ -103,9 +103,9 @@
     min-width: 0;
     min-height: 38px;
     padding: 6px 8px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 

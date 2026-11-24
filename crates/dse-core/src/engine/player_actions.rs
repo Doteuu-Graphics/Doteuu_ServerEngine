@@ -84,7 +84,7 @@ impl EffectKind {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PlayerAction {
     Teleport { x: i32, y: i32, z: i32 },
@@ -151,7 +151,14 @@ impl Engine {
         };
         let command = build_command(&req.action, &target.name, destination)?;
         let reply = runtime.ask(&command, is_action_reply, false, REPLY_WAIT).await?;
-        outcome(reply)
+        let result = outcome(reply)?;
+        self.admin_log(
+            who,
+            id,
+            "player.action",
+            serde_json::json!({ "player": target.name, "request": req.action, "confirmed": result.confirmed }),
+        );
+        Ok(result)
     }
 }
 

@@ -27,6 +27,7 @@ fn spec(args: &[&str]) -> LaunchSpec {
         ascii_only_input: true,
         settings_file: None,
         restart: RestartPolicy::disabled(),
+        collector: None,
     }
 }
 

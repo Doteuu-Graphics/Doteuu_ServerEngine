@@ -441,7 +441,7 @@
   .ok {
     margin: 0;
     padding: 8px 12px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--ok);
   }
@@ -453,7 +453,7 @@
     gap: 10px;
     padding: 12px 16px;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
   }
 
@@ -529,9 +529,10 @@
   }
 
   .choices button.on {
-    border-color: var(--accent);
-    background: var(--surface-2);
-    font-weight: 600;
+    border-color: transparent;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-weight: 650;
   }
 
   input:not([type='checkbox']),
@@ -540,9 +541,9 @@
     min-width: 0;
     min-height: 36px;
     padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 

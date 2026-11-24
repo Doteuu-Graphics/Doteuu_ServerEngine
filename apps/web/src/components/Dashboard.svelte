@@ -4,6 +4,7 @@
   import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
+  import PixelIcon from './PixelIcon.svelte';
   import QuickAction from './QuickAction.svelte';
 
   const MAX_ROWS = 6;
@@ -37,19 +38,19 @@
   {:else}
     <div class="tiles">
       <div class="tile">
-        <p class="muted small">실행 중인 서버</p>
+        <p class="muted small label"><PixelIcon name="block" size={16} />실행 중인 서버</p>
         <p class="value">{running}<span class="muted unit"> / {total}</span></p>
       </div>
       <div class="tile" class:alert={crashed > 0}>
-        <p class="muted small">문제 있는 서버</p>
+        <p class="muted small label"><PixelIcon name="heart" size={16} />문제 있는 서버</p>
         <p class="value">{crashed}</p>
       </div>
       <div class="tile">
-        <p class="muted small">이 기기 CPU</p>
+        <p class="muted small label"><PixelIcon name="chip" size={16} />이 기기 CPU</p>
         <p class="value">{store.host ? `${store.host.cpuPercent.toFixed(0)}%` : '측정 중'}</p>
       </div>
       <div class="tile">
-        <p class="muted small">이 기기 메모리</p>
+        <p class="muted small label"><PixelIcon name="chest" size={16} />이 기기 메모리</p>
         <p class="value">
           {#if store.host}
             {formatBytes(store.host.memoryUsedBytes)}<span class="muted unit"> / {formatBytes(store.host.memoryTotalBytes)}</span>
@@ -62,7 +63,7 @@
 
     {#if total === 0}
       <section class="panel empty">
-        <span class="empty-icon"><Icon name="server" size={28} /></span>
+        <PixelIcon name="pickaxe" size={48} />
         <h2>아직 서버가 없어요</h2>
         <p class="muted small">공식 베드락 서버를 받아 몇 분 안에 띄울 수 있어요.</p>
         <a class="button primary" href={href.create}><Icon name="plus" /> 첫 서버 만들기</a>
@@ -76,7 +77,10 @@
         <ul class="rows">
           {#each rows as inst (inst.id)}
             <li>
-              <span class="status {inst.status}"></span>
+              <span class="row-icon">
+                <PixelIcon name="block" size={32} />
+                <span class="status {inst.status}"></span>
+              </span>
               <a class="name" href={href.server(inst.id)}>
                 <span class="title">{inst.name}</span>
                 <span class="muted small">
@@ -100,8 +104,8 @@
   }
 
   h1 {
-    margin: 0 0 16px;
-    font-size: 1.4rem;
+    margin: 0 0 18px;
+    font-size: 1.75rem;
   }
 
   .tiles {
@@ -111,15 +115,29 @@
   }
 
   .tile {
-    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 14px 16px 16px;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
     min-width: 0;
   }
 
+  .label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    margin-bottom: 4px;
+  }
+
   .tile.alert {
-    border-color: var(--danger);
+    background: var(--danger-soft);
+    border-color: transparent;
   }
 
   .tile.alert .value {
@@ -127,9 +145,11 @@
   }
 
   .value {
-    margin: 4px 0 0;
-    font-size: 1.35rem;
-    font-weight: 600;
+    max-width: 100%;
+    margin: 2px 0 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -173,8 +193,22 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 8px 0;
-    border-top: 1px solid var(--border);
+    padding: 10px 0;
+    border-top: 1px solid var(--separator);
+  }
+
+  .row-icon {
+    position: relative;
+    flex: none;
+  }
+
+  .row-icon .status {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    width: 11px;
+    height: 11px;
+    border: 2px solid var(--surface);
   }
 
   .rows li:first-child {
@@ -241,16 +275,6 @@
     margin: 0;
   }
 
-  .empty-icon {
-    display: grid;
-    place-items: center;
-    width: 56px;
-    height: 56px;
-    border-radius: 14px;
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-
   .empty .button {
     margin-top: 8px;
   }
@@ -263,16 +287,15 @@
 
   @media (max-width: 720px) {
     h1 {
-      font-size: 1.2rem;
-      margin-bottom: 12px;
+      font-size: 1.35rem;
     }
 
     .tile {
-      padding: 10px 12px;
+      padding: 12px 14px 14px;
     }
 
     .value {
-      font-size: 1.1rem;
+      font-size: 1.25rem;
     }
 
     .rows li {

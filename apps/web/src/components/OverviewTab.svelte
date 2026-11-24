@@ -236,7 +236,8 @@
     font-size: 0.75rem;
     padding: 1px 6px;
     border-radius: 999px;
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
+    background: var(--surface-2);
     color: var(--muted);
     text-align: center;
     white-space: nowrap;
@@ -244,12 +245,12 @@
 
   .tag.lan {
     color: var(--ok);
-    border-color: var(--ok);
+    background: var(--ok-soft);
   }
 
   .tag.tailscale {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--accent-ink);
+    background: var(--accent-soft);
   }
 
   .link {

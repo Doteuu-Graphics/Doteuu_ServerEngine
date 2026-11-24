@@ -5,6 +5,7 @@
 //! - 준비 완료 문구(베드락 `Server started.`)가 보이면 `Running`.
 //! - 정지: stdin에 `stop` → 유예 시간 안에 안 끝나면 강제 종료.
 
+pub mod collector;
 pub mod console;
 #[cfg(windows)]
 mod conpty;
@@ -31,6 +32,7 @@ use tokio::{
 use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus,
     events::EngineEvent,
+    logstore::LogSink,
     provision::properties,
     util::{format_rfc3339_utc, now_rfc3339},
 };
@@ -70,6 +72,44 @@ impl std::fmt::Debug for PlayerHook {
     }
 }
 
+/// 서버 시작 직전에 호출한다. 수집이 켜져 있으면 분류 목록을 돌려준다.
+#[derive(Clone)]
+pub struct CollectorHook(pub Arc<dyn Fn() -> CoreResult<Option<String>> + Send + Sync>);
+
+impl std::fmt::Debug for CollectorHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CollectorHook")
+    }
+}
+
+/// 수집 애드온의 이번 실행 상태
+#[derive(Debug)]
+struct CollectorRun {
+    session: String,
+    categories: String,
+    ready: bool,
+    ended: bool,
+    received: u64,
+    rejected: u64,
+    dropped: u64,
+    /// 스크립트 출력 뒤에 붙는 빈 줄을 건너뛴다
+    skip_blank: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollectorSnapshot {
+    pub ready: bool,
+    pub ended: bool,
+    pub received: u64,
+    pub rejected: u64,
+    pub dropped: u64,
+}
+
+const COLLECTOR_HELLO_ATTEMPTS: u32 = 6;
+const COLLECTOR_REPLY_WAIT: Duration = Duration::from_millis(1_200);
+const COLLECTOR_HELLO_GAP: Duration = Duration::from_secs(1);
+const COLLECTOR_RELOAD_DELAYS: [Duration; 2] = [Duration::from_millis(1_500), Duration::from_secs(3)];
+
 /// 명령 한 줄 최대 길이
 pub const MAX_COMMAND_LEN: usize = 1_024;
 
@@ -91,6 +131,8 @@ pub struct LaunchSpec {
     pub settings_file: Option<PathBuf>,
     /// 비정상 종료 시 자동 재시작 정책
     pub restart: RestartPolicy,
+    /// 활동 수집 애드온 준비
+    pub collector: Option<CollectorHook>,
 }
 
 /// 서버 명령에 대한 응답
@@ -186,6 +228,9 @@ pub struct InstanceRuntime {
     on_player: PlayerHook,
     /// 지금 내보내는 중인 플레이어 (소문자 이름)
     kicking: Mutex<HashSet<String>>,
+    /// 콘솔에 남는 줄을 내구 로그에도 남긴다
+    log: Option<LogSink>,
+    collector: Mutex<Option<CollectorRun>>,
     /// BDS 응답에는 요청 ID가 없어 응답을 기다리는 명령은 한 번에 하나씩 보낸다
     command_lane: tokio::sync::Mutex<()>,
     pending_reply: Mutex<Option<PendingReply>>,
@@ -196,21 +241,23 @@ pub struct InstanceRuntime {
 
 impl InstanceRuntime {
     pub fn new(id: InstanceId, events: broadcast::Sender<EngineEvent>) -> Arc<Self> {
-        Self::build(id, events, None)
+        Self::build(id, events, None, None)
     }
 
-    pub fn with_player_hook(
+    pub fn with_hooks(
         id: InstanceId,
         events: broadcast::Sender<EngineEvent>,
         on_player: PlayerSeen,
+        log: LogSink,
     ) -> Arc<Self> {
-        Self::build(id, events, Some(on_player))
+        Self::build(id, events, Some(on_player), Some(log))
     }
 
     fn build(
         id: InstanceId,
         events: broadcast::Sender<EngineEvent>,
         on_player: Option<PlayerSeen>,
+        log: Option<LogSink>,
     ) -> Arc<Self> {
         Arc::new(Self {
             id,
@@ -220,6 +267,8 @@ impl InstanceRuntime {
             players: Mutex::new(PlayerRoster::default()),
             on_player: PlayerHook(on_player),
             kicking: Mutex::new(HashSet::new()),
+            log,
+            collector: Mutex::new(None),
             command_lane: tokio::sync::Mutex::new(()),
             pending_reply: Mutex::new(None),
             nudge_replies: Mutex::new(0),
@@ -277,6 +326,26 @@ impl InstanceRuntime {
 
     /// `auto_token`이 있으면 자동 재시작이다. 그사이 취소됐으면 아무것도 하지 않는다.
     fn start_run(self: &Arc<Self>, spec: &LaunchSpec, auto_token: Option<u64>) -> CoreResult<()> {
+        // 파일을 고치기 전에 시작할 수 있는 상태인지 본다. 실행 상태 잠금을 쥔 채 인스턴스 잠금을 잡지 않는다.
+        {
+            let state = self.state.lock().expect("run state");
+            if auto_token.is_some_and(|token| token != state.restart_token) {
+                return Ok(());
+            }
+            if self.is_active() {
+                return Err(CoreError::Conflict("server is already running".into()));
+            }
+            if state.delete_locked {
+                return Err(CoreError::Conflict("server is being deleted".into()));
+            }
+        }
+        // 수집 준비가 실패해도 서버는 시작한다
+        let (collector_categories, collector_error) = match spec.collector.as_ref().map(|hook| (hook.0)()) {
+            Some(Ok(categories)) => (categories, None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+
         let mut state = self.state.lock().expect("run state");
         if auto_token.is_some_and(|token| token != state.restart_token) {
             return Ok(());
@@ -309,6 +378,16 @@ impl InstanceRuntime {
             state.restart_token += 1;
             state.policy = spec.restart;
         }
+        *self.collector.lock().expect("collector") = collector_categories.map(|categories| CollectorRun {
+            session: new_session(),
+            categories,
+            ready: false,
+            ended: false,
+            received: 0,
+            rejected: 0,
+            dropped: 0,
+            skip_blank: false,
+        });
         state.last_spec = Some(spec.clone());
         state.live_spawn = None;
         *self.nudge_replies.lock().expect("nudge replies") = 0;
@@ -338,6 +417,10 @@ impl InstanceRuntime {
             "서버를 시작합니다 (PID {})",
             spawned.pid.map_or("?".into(), |p| p.to_string())
         ));
+        if let Some(e) = collector_error {
+            tracing::warn!("cannot prepare collector: {e}");
+            self.engine_line("활동 수집을 준비하지 못해 이번 실행에서는 수집하지 않습니다".into());
+        }
 
         tokio::spawn(Arc::clone(self).read_output(
             spawned.stdout,
@@ -628,12 +711,17 @@ impl InstanceRuntime {
                 Ok(_) => {
                     let text = text::decode_output(&buf);
                     let text = text.trim_end_matches(['\r', '\n']);
+                    // 애드온이 보낸 줄은 콘솔에 넣지 않는다
+                    if kind == ConsoleStream::Stdout && self.take_collector_line(text) {
+                        continue;
+                    }
                     if !ready_marker.is_empty()
                         && text.contains(ready_marker.as_str())
                         && self.status() == InstanceStatus::Starting
                     {
                         self.state.lock().expect("run state").running_since = Some(Instant::now());
                         self.set_status(InstanceStatus::Running);
+                        self.greet_collector();
                     }
                     if kind == ConsoleStream::Stdout {
                         self.observe_players(text);
@@ -679,6 +767,11 @@ impl InstanceRuntime {
         let recovery = state.recovery.clone();
         drop(state);
         self.clear_players();
+        // 세션은 남겨 둔다. 프로세스가 끝난 뒤 남은 출력도 콘솔에 새지 않게 구분한다.
+        if let Some(collector) = self.collector.lock().expect("collector").as_mut() {
+            collector.ended = true;
+            collector.ready = false;
+        }
 
         let code_text = code.map_or("알 수 없음".into(), |c| c.to_string());
         if requested {
@@ -804,6 +897,107 @@ impl InstanceRuntime {
         });
     }
 
+    /// 수집 애드온의 이번 실행 상태
+    pub fn collector_snapshot(&self) -> Option<CollectorSnapshot> {
+        self.collector.lock().expect("collector").as_ref().map(|c| CollectorSnapshot {
+            ready: c.ready,
+            ended: c.ended,
+            received: c.received,
+            rejected: c.rejected,
+            dropped: c.dropped,
+        })
+    }
+
+    /// 실행 중인 애드온의 수집 분류를 바꾼다. 세션값이 콘솔에 남지 않게 숨겨서 보낸다.
+    pub async fn update_collector_categories(&self, categories: &str) {
+        let command = {
+            let mut guard = self.collector.lock().expect("collector");
+            let Some(run) = guard.as_mut().filter(|c| !c.ended) else {
+                return;
+            };
+            run.categories = categories.to_owned();
+            format!("scriptevent dse:config {}|{categories}", run.session)
+        };
+        let _ = self.ask(&command, is_script_event_reply, true, COLLECTOR_REPLY_WAIT).await;
+    }
+
+    /// 서버가 준비되면 애드온에 세션값과 분류를 알려 준다
+    fn greet_collector(self: &Arc<Self>) {
+        let command = match self.collector.lock().expect("collector").as_ref() {
+            Some(run) => format!("scriptevent dse:hello {}|{}", run.session, run.categories),
+            None => return,
+        };
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            for attempt in 0..COLLECTOR_HELLO_ATTEMPTS {
+                if attempt > 0 {
+                    tokio::time::sleep(COLLECTOR_HELLO_GAP).await;
+                }
+                match this.collector_snapshot() {
+                    Some(s) if s.ready => return,
+                    Some(s) if !s.ended => {}
+                    _ => return,
+                }
+                if this.status() != InstanceStatus::Running {
+                    return;
+                }
+                let _ = this.ask(&command, is_script_event_reply, true, COLLECTOR_REPLY_WAIT).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if this.collector_snapshot().is_some_and(|s| !s.ready && !s.ended) {
+                this.engine_line("활동 수집 애드온이 응답하지 않았습니다".into());
+            }
+        });
+    }
+
+    /// `reload`는 스크립트를 새로 시작해 세션값을 잊게 하므로 다시 알려 준다.
+    /// 다시 불러오는 시간을 알 수 없어 시간을 두고 두 번 보낸다.
+    pub fn regreet_collector(self: &Arc<Self>) {
+        let command = match self.collector.lock().expect("collector").as_ref().filter(|c| !c.ended) {
+            Some(run) => format!("scriptevent dse:hello {}|{}", run.session, run.categories),
+            None => return,
+        };
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            for delay in COLLECTOR_RELOAD_DELAYS {
+                tokio::time::sleep(delay).await;
+                if this.status() != InstanceStatus::Running {
+                    return;
+                }
+                let _ = this.ask(&command, is_script_event_reply, true, COLLECTOR_REPLY_WAIT).await;
+            }
+        });
+    }
+
+    /// 애드온이 보낸 줄이면 활동 로그에 넣고 true
+    fn take_collector_line(&self, text: &str) -> bool {
+        let mut guard = self.collector.lock().expect("collector");
+        let Some(run) = guard.as_mut() else {
+            return false;
+        };
+        if run.skip_blank {
+            run.skip_blank = false;
+            if text.is_empty() {
+                return true;
+            }
+        }
+        let Some(batch) = collector::parse_line(text, &run.session) else {
+            return false;
+        };
+        run.skip_blank = true;
+        run.ready |= batch.ready;
+        run.received += batch.events.len() as u64;
+        run.rejected += batch.rejected;
+        run.dropped += batch.dropped;
+        drop(guard);
+        if let Some(log) = &self.log {
+            for event in batch.events {
+                log.activity(event.kind, event.player, event.detail);
+            }
+        }
+        true
+    }
+
     /// 플레이어가 나갈 때까지 내보낸다. 이미 내보내는 중이면 아무것도 하지 않는다.
     /// `message`는 호출하는 쪽에서 검증한 값이다.
     pub fn kick_until_gone(self: &Arc<Self>, player: OnlinePlayer, message: String) {
@@ -900,11 +1094,25 @@ impl InstanceRuntime {
 
     fn push_line(&self, stream: ConsoleStream, text: &str) {
         let line = self.console.lock().expect("console").push(stream, text);
+        if let Some(log) = &self.log {
+            log.server_line(stream, &line.text);
+        }
         let _ = self.events.send(EngineEvent::Console {
             instance_id: self.id.clone(),
             line,
         });
     }
+}
+
+fn is_script_event_reply(message: &str) -> bool {
+    message.starts_with("Script event dse:")
+}
+
+/// 애드온과 엔진만 아는 이번 실행의 값
+fn new_session() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("OS random source unavailable");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn is_kick_reply(message: &str) -> bool {

@@ -58,6 +58,7 @@ impl Engine {
         }
         self.runtime(id)
             .set_restart_policy(RestartPolicy::new(req.restart_on_crash, req.max_restarts));
+        self.admin_log(who, id, "server.run_settings", serde_json::to_value(req).unwrap_or_default());
         Ok(req)
     }
 
@@ -66,6 +67,7 @@ impl Engine {
         authorize(who, Access::Operate)?;
         self.get_instance(who, id)?;
         self.runtime(id).cancel_recovery();
+        self.admin_log(who, id, "server.recovery_cancel", serde_json::Value::Null);
         Ok(())
     }
 }

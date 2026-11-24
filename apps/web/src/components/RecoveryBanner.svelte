@@ -129,7 +129,7 @@
     padding: 8px 10px;
     max-height: 220px;
     overflow: auto;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: #0d0f14;
     color: #d7dce5;
     font-size: 0.75rem;

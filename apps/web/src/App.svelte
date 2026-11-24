@@ -75,14 +75,14 @@
 <style>
   .layout {
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     height: 100%;
   }
 
   .content {
     display: flex;
     flex-direction: column;
-    padding: 24px;
+    padding: 28px 32px;
     min-width: 0;
     min-height: 0;
     overflow: auto;
@@ -95,10 +95,9 @@
     justify-content: space-between;
     gap: 12px;
     margin-bottom: 12px;
-    padding: 10px 14px;
-    border: 1px solid var(--ok);
-    border-radius: var(--radius);
-    background: var(--surface);
+    padding: 12px 16px;
+    border-radius: var(--radius-sm);
+    background: var(--ok-soft);
   }
 
   .flash div {

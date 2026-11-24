@@ -127,7 +127,7 @@
 
   h1 {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: 1.75rem;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -139,6 +139,15 @@
     display: flex;
     gap: 8px;
     flex: none;
+  }
+
+  /* 작업 영역 위의 버튼은 카드색으로 띄운다 */
+  .actions button:not(.primary) {
+    background: var(--surface);
+  }
+
+  .actions button:not(.primary):hover:not(:disabled) {
+    background: var(--surface-3);
   }
 
   .body {
@@ -179,8 +188,13 @@
       bottom: 0;
       margin: 0;
       padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-      background: var(--surface);
-      border-top: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid var(--separator);
+    }
+
+    .actions button:not(.primary) {
+      background: var(--surface-2);
     }
 
     .actions button {

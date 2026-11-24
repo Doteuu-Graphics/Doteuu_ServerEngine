@@ -5,6 +5,7 @@
   import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
+  import PixelIcon from './PixelIcon.svelte';
 
   const VIEWS: { id: ServerListView; label: string; icon: string }[] = [
     { id: 'list', label: '리스트', icon: 'list' },
@@ -57,7 +58,7 @@
     {#if !store.error}<p class="muted">엔진에 연결하는 중…</p>{/if}
   {:else if store.instances.length === 0}
     <section class="panel empty">
-      <span class="tile-icon"><Icon name="server" size={28} /></span>
+      <PixelIcon name="pickaxe" size={48} />
       <h2>아직 서버가 없어요</h2>
       <p class="muted small">공식 베드락 서버를 받아 몇 분 안에 띄울 수 있어요.</p>
       <a class="button primary" href={href.create}><Icon name="plus" /> 첫 서버 만들기</a>
@@ -67,7 +68,7 @@
       {#each store.instances as inst (inst.id)}
         <li>
           <a href={href.server(inst.id)}>
-            <span class="status {inst.status}"></span>
+            <span class="row-icon"><PixelIcon name="block" size={32} /><span class="status corner {inst.status}"></span></span>
             <span class="name">{inst.name}</span>
             <span class="muted meta">{KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}</span>
             <span class="badge {inst.status}">{statusText(inst)}</span>
@@ -81,7 +82,7 @@
         <li>
           <a href={href.server(inst.id)}>
             <span class="card-head">
-              <span class="tile-icon small-icon"><Icon name="server" size={20} /></span>
+              <span class="row-icon"><PixelIcon name="block" size={32} /></span>
               <span class="badge {inst.status}">{statusText(inst)}</span>
             </span>
             <span class="name">{inst.name}</span>
@@ -96,8 +97,8 @@
       {#each store.instances as inst (inst.id)}
         <li>
           <a href={href.server(inst.id)} title={`${inst.name} · ${statusText(inst)}`}>
-            <span class="tile-icon">
-              <Icon name="server" size={28} />
+            <span class="row-icon">
+              <PixelIcon name="block" size={48} />
               <span class="status corner {inst.status}"></span>
             </span>
             <span class="name">{inst.name}</span>
@@ -126,7 +127,7 @@
 
   h1 {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: 1.75rem;
   }
 
   .count {
@@ -144,8 +145,8 @@
     display: inline-flex;
     gap: 2px;
     padding: 3px;
-    border-radius: 9px;
-    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface-3);
   }
 
   .views button {
@@ -161,7 +162,7 @@
 
   .views button.on {
     background: var(--surface);
-    border-color: var(--border);
+    box-shadow: var(--shadow-card);
     color: var(--text);
   }
 
@@ -205,28 +206,16 @@
     background: var(--danger);
   }
 
-  .tile-icon {
+  .row-icon {
     position: relative;
-    display: grid;
-    place-items: center;
-    width: 56px;
-    height: 56px;
-    border-radius: 14px;
-    background: var(--surface-2);
-    color: var(--muted);
+    display: inline-grid;
     flex: none;
-  }
-
-  .small-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
   }
 
   .corner {
     position: absolute;
-    right: -2px;
-    top: -2px;
+    right: -3px;
+    bottom: -3px;
     width: 12px;
     height: 12px;
     border: 2px solid var(--surface);
@@ -235,22 +224,23 @@
   /* 리스트 */
   .list {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
     overflow: hidden;
   }
 
   .list li + li {
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
   }
 
   .list a {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, 200px) 92px;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 200px) 104px;
     align-items: center;
     gap: 12px;
-    min-height: 52px;
-    padding: 8px 16px;
+    min-height: 60px;
+    padding: 10px 16px;
   }
 
   .list a:hover,
@@ -282,17 +272,18 @@
     flex-direction: column;
     gap: 3px;
     height: 100%;
-    padding: 14px 16px;
+    padding: 16px 18px;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
   }
 
   .card-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
 
   /* 아이콘 */
@@ -337,7 +328,7 @@
 
   @media (max-width: 720px) {
     h1 {
-      font-size: 1.2rem;
+      font-size: 1.35rem;
     }
 
     header {

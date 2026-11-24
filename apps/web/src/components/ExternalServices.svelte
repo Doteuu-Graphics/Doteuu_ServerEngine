@@ -106,7 +106,7 @@
   .ok {
     margin-bottom: 8px;
     padding: 8px 12px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--ok);
   }
@@ -122,13 +122,14 @@
     gap: 10px;
     min-height: 44px;
     padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
     cursor: pointer;
   }
 
   label.on {
-    border-color: var(--accent);
+    background: var(--accent-soft);
   }
 
   label > span {

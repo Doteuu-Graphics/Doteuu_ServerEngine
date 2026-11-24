@@ -107,7 +107,7 @@
     flex: none;
     cursor: grab;
     touch-action: pan-y;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
   }
 
   .viewer:active {

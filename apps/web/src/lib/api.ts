@@ -225,6 +225,18 @@ export interface PlayerSkin {
   version: string;
 }
 
+export interface CollectorStatus {
+  enabled: boolean;
+  categories: string[];
+  catalog: { id: string; defaultOn: boolean }[];
+  installed: boolean;
+  active: boolean;
+  restartRequired: boolean;
+  received: number;
+  rejected: number;
+  dropped: number;
+}
+
 export type SkinProvider = 'none' | 'geyser' | 'mcApi';
 
 export interface SkinSettings {
@@ -494,6 +506,9 @@ export const api = {
   },
   applyPlayerAction: (i: string, body: PlayerActionRequest) =>
     post<{ confirmed: boolean }>(`/instances/${id(i)}/players/action`, body),
+  collector: (i: string) => request<CollectorStatus>(`/instances/${id(i)}/collector`),
+  updateCollector: (i: string, body: { enabled: boolean; categories?: string[]; acceptRisk?: boolean }) =>
+    put<CollectorStatus>(`/instances/${id(i)}/collector`, body),
   banPlayer: (i: string, body: BanRequest) => post<PlayersView>(`/instances/${id(i)}/players/ban`, body),
   unbanPlayer: (i: string, body: { name: string | null; xuid: string | null }) =>
     post<PlayersView>(`/instances/${id(i)}/players/unban`, body),

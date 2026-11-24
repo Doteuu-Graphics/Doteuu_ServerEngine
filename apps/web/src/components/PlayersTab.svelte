@@ -517,7 +517,7 @@
   .hint {
     margin: 0;
     padding: 8px 12px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
 
@@ -533,7 +533,7 @@
   .panel {
     margin: 0;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
     padding: 12px 16px;
     display: flex;
@@ -554,9 +554,9 @@
   input,
   select {
     font: inherit;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
     padding: 6px 10px;
     min-height: 36px;
@@ -595,9 +595,9 @@
     gap: 8px;
     padding-left: 10px;
     color: var(--muted);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    background: var(--field);
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
   }
 
   .search:focus-within {
@@ -616,8 +616,8 @@
     display: flex;
     gap: 2px;
     padding: 2px;
-    background: var(--surface-2);
-    border-radius: 8px;
+    background: var(--surface-3);
+    border-radius: var(--radius-sm);
   }
 
   .views button {
@@ -645,6 +645,7 @@
   }
 
   .filters button {
+    background: var(--surface);
     padding: 4px 12px;
     min-height: 32px;
     font-size: 0.85rem;
@@ -686,7 +687,7 @@
     align-items: center;
     gap: 10px;
     padding: 6px 0;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
     content-visibility: auto;
     contain-intrinsic-size: auto 50px;
   }
@@ -806,7 +807,7 @@
   .table-wrap {
     overflow-x: auto;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
   }
 
@@ -838,7 +839,7 @@
   }
 
   tbody tr + tr > * {
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
   }
 
   tbody th {

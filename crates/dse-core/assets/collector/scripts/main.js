@@ -1,0 +1,292 @@
+// 도트 서버 엔진 수집 애드온 (M2.6-2, D-030)
+// 안정 API만 쓴다. 켠 분류의 이벤트만 구독하고, 틱마다 묶어서 콘솔 한 줄로 엔진에 전달한다.
+// 제어 명령은 서버 콘솔에서 보낸 것만 받는다.
+
+import { system, world } from "@minecraft/server";
+
+const TAG = "DSE1";
+const VERSION = 1;
+const MAX_QUEUE = 2000;
+const MAX_PER_TICK = 40;
+const MAX_CHARS = 3000;
+const MAX_TEXT = 64;
+
+let session = null;
+let enabled = new Set();
+let queue = [];
+let dropped = 0;
+let flushing = false;
+const handles = new Map();
+
+const has = (category) => enabled.has(category);
+const isPlayer = (entity) => entity?.typeId === "minecraft:player";
+const nameOf = (entity) => (isPlayer(entity) ? entity.name : undefined);
+const text = (value) => (value === undefined || value === null ? undefined : String(value).slice(0, MAX_TEXT));
+const pos = (l) => (l ? [Math.floor(l.x), Math.floor(l.y), Math.floor(l.z)] : undefined);
+
+function dim(dimension) {
+  const id = typeof dimension === "string" ? dimension : dimension?.id;
+  return id?.replace("minecraft:", "").toLowerCase();
+}
+
+const actor = (entity) => ({ p: nameOf(entity), w: dim(entity?.dimension), at: pos(entity?.location) });
+const blockAt = (block) => ({ w: dim(block?.dimension), at: pos(block?.location) });
+
+function flush() {
+  flushing = false;
+  if (!session) {
+    queue = [];
+    return;
+  }
+  if (dropped > 0) {
+    queue.unshift(JSON.stringify({ k: "collector.dropped", n: dropped }));
+    dropped = 0;
+  }
+  const parts = [];
+  let chars = 0;
+  while (parts.length < queue.length && parts.length < MAX_PER_TICK) {
+    const item = queue[parts.length];
+    if (parts.length > 0 && chars + item.length + 1 > MAX_CHARS) break;
+    parts.push(item);
+    chars += item.length + 1;
+  }
+  queue.splice(0, parts.length);
+  if (parts.length > 0) console.log(`${TAG}|${session}|[${parts.join(",")}]`);
+  if (queue.length > 0) schedule();
+}
+
+function schedule() {
+  if (flushing) return;
+  flushing = true;
+  system.run(flush);
+}
+
+function emit(kind, fields) {
+  if (!session) return;
+  if (queue.length >= MAX_QUEUE) {
+    dropped++;
+    return;
+  }
+  queue.push(JSON.stringify({ k: kind, ...fields }));
+  schedule();
+}
+
+function read(getter) {
+  try {
+    return getter();
+  } catch {
+    return undefined;
+  }
+}
+
+/** 플레이어가 관련된 전투만 남긴다 */
+const anyPlayer = (...entities) => entities.find(isPlayer);
+
+const EVENTS = {
+  playerSpawn: { on: ["player"], run: (e) => emit("player.spawn", { ...actor(e.player), n: e.initialSpawn ? 1 : 0 }) },
+  entityDie: {
+    on: ["player", "mob"],
+    run: (e) => {
+      const dead = e.deadEntity;
+      const killer = e.damageSource?.damagingEntity;
+      if (isPlayer(dead)) {
+        if (has("player")) emit("player.death", { ...actor(dead), id: text(killer?.typeId), o: text(e.damageSource?.cause) });
+      } else if (isPlayer(killer) && has("mob")) {
+        emit("mob.kill", { ...actor(killer), id: text(dead?.typeId) });
+      }
+    },
+  },
+  playerGameModeChange: {
+    on: ["player"],
+    run: (e) => emit("player.gamemode", { ...actor(e.player), id: text(e.fromGameMode), o: text(e.toGameMode) }),
+  },
+  playerEmote: { on: ["player"], run: (e) => emit("player.emote", { ...actor(e.player), id: text(e.personaPieceId) }) },
+  playerDimensionChange: {
+    on: ["movement"],
+    run: (e) =>
+      emit("player.dimension", {
+        p: nameOf(e.player),
+        w: dim(e.toDimension),
+        at: pos(e.toLocation),
+        id: dim(e.fromDimension),
+        o: dim(e.toDimension),
+      }),
+  },
+  playerBreakBlock: {
+    on: ["block"],
+    run: (e) =>
+      emit("block.break", {
+        p: nameOf(e.player),
+        ...blockAt(e.block),
+        id: text(e.brokenBlockPermutation?.type?.id),
+        o: text(e.itemStackBeforeBreak?.typeId),
+      }),
+  },
+  playerPlaceBlock: {
+    on: ["block"],
+    run: (e) => emit("block.place", { p: nameOf(e.player), ...blockAt(e.block), id: text(e.block?.typeId) }),
+  },
+  playerInteractWithBlock: {
+    on: ["interaction"],
+    run: (e) => {
+      if (e.isFirstEvent === false) return;
+      emit("interact.block", { p: nameOf(e.player), ...blockAt(e.block), id: text(e.block?.typeId), o: text(e.itemStack?.typeId) });
+    },
+  },
+  playerInteractWithEntity: {
+    on: ["interaction"],
+    run: (e) => emit("interact.entity", { ...actor(e.player), id: text(e.target?.typeId), o: text(e.itemStack?.typeId) }),
+  },
+  blockContainerOpened: {
+    on: ["interaction"],
+    run: (e) => emit("container.open", { p: nameOf(e.player ?? e.source ?? e.entity), ...blockAt(e.block), id: text(e.block?.typeId) }),
+  },
+  blockContainerClosed: {
+    on: ["interaction"],
+    run: (e) => emit("container.close", { p: nameOf(e.player ?? e.source ?? e.entity), ...blockAt(e.block), id: text(e.block?.typeId) }),
+  },
+  itemUse: {
+    on: ["item"],
+    run: (e) => {
+      if (isPlayer(e.source)) emit("item.use", { ...actor(e.source), id: text(e.itemStack?.typeId) });
+    },
+  },
+  entityItemPickup: {
+    on: ["item"],
+    run: (e) => {
+      const who = e.entity ?? e.source;
+      if (isPlayer(who)) emit("item.pickup", { ...actor(who), id: text((e.itemStack ?? e.items?.[0])?.typeId) });
+    },
+  },
+  entityItemDrop: {
+    on: ["item"],
+    run: (e) => {
+      const who = e.entity ?? e.source;
+      if (isPlayer(who)) emit("item.drop", { ...actor(who), id: text((e.itemStack ?? e.items?.[0])?.typeId) });
+    },
+  },
+  playerInventoryItemChange: {
+    on: ["inventory"],
+    run: (e) =>
+      emit("inventory.change", { ...actor(e.player), id: text(e.itemStack?.typeId), o: text(e.beforeItemStack?.typeId), n: e.slot }),
+  },
+  entityTamed: {
+    on: ["mob"],
+    run: (e) => {
+      const who = e.tamer ?? e.player ?? e.source;
+      emit("mob.tame", { ...actor(who), id: text((e.entity ?? e.tamedEntity)?.typeId) });
+    },
+  },
+  entitySpawn: {
+    on: ["spawn"],
+    run: (e) => emit("mob.spawn", { w: dim(e.entity?.dimension), at: pos(e.entity?.location), id: text(e.entity?.typeId), o: text(e.cause) }),
+  },
+  entityHurt: {
+    on: ["combat"],
+    run: (e) => {
+      const source = e.damageSource?.damagingEntity;
+      const who = anyPlayer(source, e.hurtEntity);
+      if (who) emit("combat.hurt", { ...actor(who), id: text(e.hurtEntity?.typeId), o: text(e.damageSource?.cause), n: e.damage });
+    },
+  },
+  entityHitEntity: {
+    on: ["combat"],
+    run: (e) => {
+      const who = anyPlayer(e.damagingEntity, e.hitEntity);
+      if (who) emit("combat.hit", { ...actor(who), id: text(e.hitEntity?.typeId), o: text(e.damagingEntity?.typeId) });
+    },
+  },
+  projectileHitEntity: {
+    on: ["combat"],
+    run: (e) => {
+      if (isPlayer(e.source)) emit("combat.projectile", { ...actor(e.source), id: text(e.projectile?.typeId), o: "entity" });
+    },
+  },
+  projectileHitBlock: {
+    on: ["combat"],
+    run: (e) => {
+      if (isPlayer(e.source)) emit("combat.projectile", { ...actor(e.source), id: text(e.projectile?.typeId), o: "block" });
+    },
+  },
+  explosion: {
+    on: ["combat"],
+    run: (e) => {
+      // 폭발한 TNT처럼 원인 개체가 이미 사라졌을 수 있다
+      const blocks = read(() => e.getImpactedBlocks()) ?? [];
+      emit("combat.explosion", {
+        p: read(() => nameOf(e.source)),
+        w: dim(e.dimension),
+        at: read(() => pos(e.source?.location)) ?? read(() => pos(blocks[0]?.location)),
+        id: read(() => text(e.source?.typeId)),
+        n: blocks.length,
+      });
+    },
+  },
+  leverAction: {
+    on: ["redstone"],
+    run: (e) => emit("redstone.lever", { p: nameOf(e.player), ...blockAt(e.block), n: e.isPowered ? 1 : 0 }),
+  },
+  buttonPush: {
+    on: ["redstone"],
+    run: (e) => emit("redstone.button", { p: nameOf(e.source), ...blockAt(e.block), id: text(e.block?.typeId) }),
+  },
+  pressurePlatePush: {
+    on: ["redstone"],
+    run: (e) => emit("redstone.plate", { p: nameOf(e.source), ...blockAt(e.block), id: text(e.block?.typeId), n: 1 }),
+  },
+  tripWireTrip: {
+    on: ["redstone"],
+    run: (e) => emit("redstone.tripwire", { p: nameOf(e.sources?.find(isPlayer)), ...blockAt(e.block), n: e.isPowered ? 1 : 0 }),
+  },
+  pistonActivate: {
+    on: ["redstone"],
+    run: (e) => emit("redstone.piston", { ...blockAt(e.block), n: e.isExpanding ? 1 : 0 }),
+  },
+  weatherChange: {
+    on: ["world"],
+    run: (e) => emit("world.weather", { w: dim(e.dimension), id: text(e.newWeather), o: text(e.previousWeather) }),
+  },
+  gameRuleChange: { on: ["world"], run: (e) => emit("world.rule", { id: text(e.rule), o: text(e.value) }) },
+};
+
+function safely(run) {
+  return (event) => {
+    try {
+      run(event);
+    } catch {
+      // 사라진 개체의 값을 읽으면 예외가 난다. 게임에는 영향을 주지 않는다.
+    }
+  };
+}
+
+function applyCategories(list) {
+  enabled = new Set(list.split(",").filter(Boolean));
+  for (const [name, definition] of Object.entries(EVENTS)) {
+    const signal = world.afterEvents[name];
+    if (!signal) continue;
+    const wanted = definition.on.some(has);
+    if (wanted && !handles.has(name)) {
+      handles.set(name, signal.subscribe(safely(definition.run)));
+    } else if (!wanted && handles.has(name)) {
+      signal.unsubscribe(handles.get(name));
+      handles.delete(name);
+    }
+  }
+}
+
+system.afterEvents.scriptEventReceive.subscribe(
+  (event) => {
+    if (event.sourceType !== "Server") return;
+    const [key, list = ""] = event.message.split("|");
+    if (event.id === "dse:hello" && /^[0-9a-f]{32}$/.test(key)) {
+      // 스크립트가 실행되는 동안 세션은 처음 받은 값으로 고정한다
+      if (session !== null && session !== key) return;
+      session = key;
+      applyCategories(list);
+      emit("collector.ready", { n: VERSION });
+    } else if (event.id === "dse:config" && key === session) {
+      applyCategories(list);
+    }
+  },
+  { namespaces: ["dse"] },
+);

@@ -258,10 +258,17 @@ impl Engine {
             expires_at: req.duration_minutes.map(|m| now + u64::from(m) * 60),
         };
         let message = kick_message(&entry);
+        let logged = serde_json::json!({
+            "name": entry.name,
+            "xuid": entry.xuid,
+            "reason": entry.reason,
+            "minutes": req.duration_minutes,
+        });
         self.update_bans(id, |bans| {
             bans.retain(|b| is_active(b, now) && !is_same(b, name.as_deref(), xuid.as_deref()));
             bans.push(entry);
         })?;
+        self.admin_log(who, id, "player.ban", logged);
 
         // 밴은 이미 저장됐다. 허용 목록 정리에 실패해도 접속은 막히고, 화면은 실제 상태를 보여 준다.
         if let Some(name) = &name {
@@ -300,6 +307,7 @@ impl Engine {
         self.update_bans(id, |bans| {
             bans.retain(|b| is_active(b, now) && !is_same(b, name.as_deref(), xuid.as_deref()));
         })?;
+        self.admin_log(who, id, "player.unban", serde_json::json!({ "name": name, "xuid": xuid }));
         self.players(who, id)
     }
 }

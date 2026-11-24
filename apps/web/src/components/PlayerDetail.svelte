@@ -653,7 +653,7 @@
 
   .ok {
     padding: 8px 12px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--ok);
   }
@@ -664,7 +664,7 @@
     gap: 10px;
     padding: 12px 14px;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
   }
 
@@ -686,7 +686,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
 
@@ -726,7 +726,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 3px;
     padding: 3px;
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
 
@@ -788,7 +788,7 @@
 
   .group + .group {
     padding-top: 10px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
   }
 
   .label {
@@ -847,9 +847,9 @@
     min-width: 0;
     min-height: 38px;
     padding: 6px 8px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 
@@ -887,7 +887,7 @@
     flex-wrap: wrap;
     gap: 2px 12px;
     padding: 6px 0;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
     font-size: 0.85rem;
     font-variant-numeric: tabular-nums;
   }

@@ -209,7 +209,7 @@ pub struct TuningResult {
 }
 
 /// 조정 요청. 항목마다 값의 형식과 범위를 검사한다.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TuningAction {
     Time { ticks: u32 },
@@ -259,7 +259,9 @@ impl Engine {
             TuningAction::Weather { kind, .. } => Some(*kind),
             _ => None,
         };
+        let logged = serde_json::to_value(&action).unwrap_or_default();
         self.run_action(id, &runtime, action).await?;
+        self.admin_log(who, id, "tuning.apply", logged);
         let mut state = self.read_tuning(id, &runtime).await?;
         // 비가 서서히 그치는 동안 서버는 이전 날씨를 보고하므로 방금 적용한 값을 보여 준다
         if let Some(kind) = requested_weather {

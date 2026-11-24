@@ -85,7 +85,7 @@
 <style>
   h1 {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: 1.75rem;
   }
 
   .settings {
@@ -98,7 +98,7 @@
     max-width: 100%;
     padding: 3px;
     gap: 3px;
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
 
@@ -112,7 +112,7 @@
 
   .segments button.on {
     background: var(--surface);
-    border-color: var(--border);
+    border-color: transparent;
     color: var(--text);
     font-weight: 600;
   }

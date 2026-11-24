@@ -11,6 +11,7 @@ mod engine;
 mod error;
 pub mod events;
 pub mod instance;
+pub mod logstore;
 pub mod monitor;
 pub mod netdiag;
 pub mod network;
@@ -23,13 +24,13 @@ pub mod task;
 pub mod util;
 
 pub use engine::{
-    BanInfo, BanPlayer, BedrockDefaults, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
+    BanInfo, BanPlayer, BedrockDefaults, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, ExternalAccess,
     ExternalStatus, GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings,
     OpenFolder, PlayerAction, PlayerActionRequest, PlayerActionResult, PlayerEntry, PlayerGameMode,
     PlayerRef, PlayerSkin, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,
-    RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
-    SkinSettings, SkinSource, SpawnPoint, UnbanPlayer, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
+    ReadLogs, RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
+    SkinSettings, SkinSource, SpawnPoint, UnbanPlayer, UpdateCollector, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
     UpdatePropertiesRaw, UpdateUiPreferences, WeatherKind, WorldCopy,
 };
 pub use error::{CoreError, CoreResult};

@@ -129,7 +129,7 @@
     margin-top: 12px;
     padding: 12px 16px;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
   }
 
@@ -149,7 +149,7 @@
     display: flex;
     gap: 2px;
     padding: 2px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
 
@@ -159,7 +159,7 @@
     color: var(--muted);
     padding: 3px 10px;
     font-size: 0.8rem;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
   }
 
   .ranges button.on {
@@ -184,7 +184,7 @@
     margin-top: 6px;
     overflow: auto;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
   }
 
   table {

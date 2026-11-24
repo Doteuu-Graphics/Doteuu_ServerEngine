@@ -1,3 +1,5 @@
+import type { PixelIconName } from './pixelArt';
+
 // 화면 이동. 주소의 # 뒤를 쓰므로 뒤로 가기·새로고침이 동작하고, 엔진은 경로마다 처리할 필요가 없다.
 
 export type ServerSection =
@@ -17,21 +19,21 @@ export type Route =
   | { page: 'server'; id: string; section: ServerSection }
   | { page: 'settings'; section: SettingsSection };
 
-export const SERVER_MENU: { id: ServerSection; label: string; icon: string }[] = [
-  { id: 'overview', label: '개요', icon: 'overview' },
-  { id: 'console', label: '콘솔', icon: 'console' },
-  { id: 'players', label: '플레이어', icon: 'users' },
-  { id: 'tuning', label: '조정', icon: 'tune' },
-  { id: 'properties', label: '서버 설정', icon: 'sliders' },
-  { id: 'network', label: '외부 접속', icon: 'network' },
-  { id: 'manage', label: '관리', icon: 'wrench' },
+export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixel: PixelIconName }[] = [
+  { id: 'overview', label: '개요', icon: 'overview', pixel: 'compass' },
+  { id: 'console', label: '콘솔', icon: 'console', pixel: 'book' },
+  { id: 'players', label: '플레이어', icon: 'users', pixel: 'head' },
+  { id: 'tuning', label: '조정', icon: 'tune', pixel: 'clock' },
+  { id: 'properties', label: '서버 설정', icon: 'sliders', pixel: 'anvil' },
+  { id: 'network', label: '외부 접속', icon: 'network', pixel: 'globe' },
+  { id: 'manage', label: '관리', icon: 'wrench', pixel: 'chest' },
 ];
 
-export const SETTINGS_MENU: { id: SettingsSection; label: string; icon: string }[] = [
-  { id: 'appearance', label: '화면', icon: 'appearance' },
-  { id: 'network', label: '네트워크', icon: 'network' },
-  { id: 'services', label: '외부 서비스', icon: 'link' },
-  { id: 'about', label: '정보', icon: 'info' },
+export const SETTINGS_MENU: { id: SettingsSection; label: string; icon: string; pixel: PixelIconName }[] = [
+  { id: 'appearance', label: '화면', icon: 'appearance', pixel: 'sun' },
+  { id: 'network', label: '네트워크', icon: 'network', pixel: 'globe' },
+  { id: 'services', label: '외부 서비스', icon: 'link', pixel: 'bell' },
+  { id: 'about', label: '정보', icon: 'info', pixel: 'scroll' },
 ];
 
 export const href = {

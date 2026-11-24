@@ -119,6 +119,11 @@ impl Engine {
             next.save(&self.data_root.config_file())?;
             *config = next;
         }
+        self.engine_admin_log(
+            who,
+            "network.settings",
+            serde_json::json!({ "start": block.start, "end": block.end, "forwarded": req.block_forwarded }),
+        );
         self.network_settings(who)
     }
 
@@ -192,6 +197,7 @@ impl Engine {
             }
             // BDS가 파일에 반영할 시간을 잠깐 준다
             tokio::time::sleep(Duration::from_millis(300)).await;
+            self.admin_log(who, id, "network.external", serde_json::json!({ "addedPlayers": players }));
             return self.external_status(who, id);
         }
 
@@ -212,6 +218,12 @@ impl Engine {
             let spec = self.launch_spec(id)?;
             runtime.start(&spec)?;
         }
+        self.admin_log(
+            who,
+            id,
+            "network.external",
+            serde_json::json!({ "exposed": req.enabled, "access": access, "addedPlayers": players }),
+        );
         self.external_status(who, id)
     }
 

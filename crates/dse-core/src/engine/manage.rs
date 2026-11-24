@@ -7,6 +7,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -117,6 +118,7 @@ impl Engine {
             }
             return Err(e);
         }
+        self.admin_log(who, id, "server.rename", serde_json::json!({ "name": name }));
         let (_, text, revision) = self.read_server_properties(id)?;
         let restart_required = self.properties_view(id, text, revision).restart_required;
         Ok(RenamedInstance {
@@ -164,8 +166,13 @@ impl Engine {
             runtime.lock_for_delete()?;
         }
         let result = self.finish_delete(id, req.keep_world).await;
-        if result.is_err() {
-            runtime.unlock_after_failed_delete();
+        match &result {
+            Ok(done) => self.engine_admin_log(
+                who,
+                "instance.delete",
+                serde_json::json!({ "id": id.as_str(), "name": name, "worldCopy": done.world_copy.is_some() }),
+            ),
+            Err(_) => runtime.unlock_after_failed_delete(),
         }
         result
     }
@@ -184,9 +191,15 @@ impl Engine {
         let trash = self.data_root.instances_dir().join(format!("{DELETING_PREFIX}{id}"));
         {
             let _guard = self.external_ops.lock().await;
-            // 접속 기록 파일이 열려 있으면 Windows에서 폴더를 옮길 수 없다
+            // 기록 파일이 열려 있으면 Windows에서 폴더를 옮길 수 없다
             self.histories.flush();
-            if let Err(e) = move_with_retry(&dir, &trash).await {
+            let log_dir = dir.join("logs");
+            let logs = Arc::clone(&self.logs);
+            let closing = log_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || logs.close_dir(&closing)).await;
+            let moved = move_with_retry(&dir, &trash).await;
+            self.logs.release_dir(&log_dir);
+            if let Err(e) = moved {
                 tracing::warn!("cannot move server folder for deletion: {e}");
                 if let Some(copy) = &world_copy {
                     let path = copy.path.clone();

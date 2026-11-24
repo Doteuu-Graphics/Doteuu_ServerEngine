@@ -173,7 +173,7 @@
     overflow: auto;
     background: var(--console-bg);
     color: var(--console-text);
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
     border-radius: var(--radius);
     font-family: var(--mono);
     font-size: 13px;
@@ -245,9 +245,9 @@
     min-width: 0;
     font: inherit;
     padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 </style>

@@ -3,6 +3,7 @@
   import { friendlyError } from '../lib/labels';
   import { href, router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
+  import CollectorPanel from './CollectorPanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -189,6 +190,8 @@
     </section>
   {/if}
 
+  <CollectorPanel {instance} />
+
   {#if store.info?.canOpenFolder}
     <section class="panel">
       <h2>서버 폴더</h2>
@@ -258,7 +261,7 @@
 
   .panel {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
     padding: 12px 16px;
     display: flex;
@@ -291,9 +294,9 @@
     min-width: 0;
     min-height: 36px;
     padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 
@@ -339,9 +342,9 @@
     font: inherit;
     min-height: 36px;
     padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 

@@ -310,7 +310,7 @@
     display: inline-flex;
     padding: 3px;
     gap: 3px;
-    border-radius: 9px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
 
@@ -324,7 +324,7 @@
 
   .segments button.on {
     background: var(--surface);
-    border-color: var(--border);
+    border-color: transparent;
     color: var(--text);
     font-weight: 600;
   }
@@ -335,9 +335,9 @@
   textarea {
     font: inherit;
     color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    background: var(--field);
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
     padding: 6px 10px;
   }
 
@@ -392,7 +392,7 @@
     gap: 16px;
     padding: 10px 8px;
     margin: 0 -8px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--separator);
     border-left: 2px solid transparent;
   }
 
@@ -502,7 +502,8 @@
     margin-top: 12px;
     padding: 10px 14px;
     background: var(--surface);
-    border: 1px solid var(--accent);
+    border: 1px solid transparent;
+    box-shadow: var(--shadow-float);
     border-radius: var(--radius);
   }
 

@@ -14,6 +14,7 @@
   } from '../lib/api';
   import { DIFFICULTY_LABEL, GAMEMODE_LABEL, TASK_STEPS, friendlyError } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import PixelIcon from './PixelIcon.svelte';
 
   let {
     onDone,
@@ -220,6 +221,7 @@
   {#if step === 'kind'}
     <div class="kinds">
       <button class="kind" disabled={!defaults?.supported} onclick={() => (step = 'settings')}>
+        <PixelIcon name="block" size={32} />
         <strong>베드락 (바닐라)</strong>
         <span class="muted small">공식 최신 버전을 자동으로 받아 바로 띄워요. 휴대폰·콘솔·PC 베드락 에디션용.</span>
         {#if defaults && !defaults.supported}
@@ -227,6 +229,7 @@
         {/if}
       </button>
       <button class="kind" disabled>
+        <PixelIcon name="pickaxe" size={32} />
         <strong>자바 (바닐라)</strong>
         <span class="muted small">곧 지원할 예정이에요.</span>
       </button>
@@ -426,7 +429,7 @@
 
   h1 {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: 1.75rem;
   }
 
   .steps {
@@ -442,12 +445,14 @@
   .steps li {
     padding: 4px 10px;
     border-radius: 999px;
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
+    background: var(--surface);
   }
 
   .steps li.on {
-    color: var(--text);
-    border-color: var(--accent);
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    font-weight: 600;
   }
 
   .kinds {
@@ -462,12 +467,21 @@
     align-items: flex-start;
     gap: 6px;
     text-align: left;
-    padding: 16px;
+    padding: 18px;
     border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--shadow-card);
+    font-weight: 400;
+  }
+
+  .kind strong {
+    margin-top: 6px;
+    font-size: 1.02rem;
   }
 
   .kind:not(:disabled):hover {
-    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
   }
 
   .form {
@@ -487,9 +501,9 @@
   select {
     font: inherit;
     padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
   }
 
@@ -515,8 +529,9 @@
     gap: 10px;
     margin-left: 24px;
     padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
   }
 
   .block {
@@ -609,7 +624,7 @@
     align-items: center;
     cursor: pointer;
     border: 1px dashed var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     padding: 8px 12px;
   }
 

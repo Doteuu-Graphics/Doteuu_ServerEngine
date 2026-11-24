@@ -1,7 +1,9 @@
 mod bans;
+mod collector;
 mod control;
 mod create;
 mod external;
+mod logs;
 mod manage;
 mod player_actions;
 mod players;
@@ -22,7 +24,9 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
+pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
+pub use logs::ReadLogs;
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
 };
@@ -49,6 +53,7 @@ use crate::{
     config::EngineConfig,
     events::{EVENT_CAPACITY, EngineEvent},
     instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
+    logstore::LogStore,
     monitor::{StatsGuard, StatsHub},
     paths::{DataRoot, DataRootMode},
     runtime::{InstanceRuntime, history::PlayerHistories, recovery::RecoveryStatus},
@@ -69,6 +74,8 @@ pub struct Engine {
     runtimes: Arc<Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>>,
     /// 플레이어 접속 기록 (서버를 처음 제어할 때 불러온다)
     histories: PlayerHistories,
+    /// 서버·관리 로그 (쓰기 스레드는 처음 기록할 때 만든다)
+    logs: Arc<LogStore>,
     /// 스킨 파일과 색인을 한 번에 하나씩 바꾼다
     skin_ops: tokio::sync::Mutex<()>,
     /// 외부 스킨을 받는 중인 서버
@@ -173,6 +180,7 @@ impl Engine {
             reserved_ports: Mutex::new(HashSet::new()),
             runtimes,
             histories: PlayerHistories::default(),
+            logs: Arc::new(LogStore::default()),
             skin_ops: tokio::sync::Mutex::new(()),
             skin_syncing: Mutex::new(HashSet::new()),
             skin_lookup_lane: tokio::sync::Mutex::new(()),

@@ -138,12 +138,12 @@
     gap: 10px;
     padding: 14px 16px;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
   }
 
   .share.public {
-    border-color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 7%, var(--surface));
   }
 
   .head {
@@ -170,7 +170,7 @@
     gap: 2px;
     min-width: 0;
     padding: 8px 12px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--bg);
   }
 

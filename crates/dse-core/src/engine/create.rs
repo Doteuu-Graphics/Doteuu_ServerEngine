@@ -289,6 +289,11 @@ impl Engine {
             req.allow_list
         };
         let ports = self.reserve_ports(req.port_v4, req.port_v6, block)?;
+        self.engine_admin_log(
+            who,
+            "instance.create",
+            serde_json::json!({ "name": name, "external": req.external, "eulaAccepted": true }),
+        );
         let settings = BedrockSettings {
             channel: req.channel,
             server_name: name.clone(),

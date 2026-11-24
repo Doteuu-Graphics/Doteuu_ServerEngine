@@ -7,6 +7,9 @@
 //! - `exit-clean`: 서버가 스스로 정상 종료(0)
 //! - `join 이름|xuid`, `leave 이름|xuid`: BDS 형식의 접속·퇴장 로그 출력
 //! - `tp`, `give`, `effect`, `xp`, `clear`, `kill`: 접속자에게 실제 BDS 형식으로 응답한다
+//! - `scriptevent dse:hello 세션|분류`: 수집 애드온처럼 준비 응답을 보낸다
+//! - `collect JSON`, `forge 세션|JSON`: 수집 줄 출력 (`forge`는 임의의 세션값)
+//! - `spam 개수`: 번호가 붙은 로그 줄을 빠르게 출력 (로그 부하 시험)
 //! - `joinslow 이름|xuid`: 접속 직후처럼 첫 `kick`이 실패하는 플레이어
 //! - `kick "이름" 사유`: 접속자를 내보내고 BDS 형식의 퇴장 로그 출력
 //! - `allowlist add/remove "이름"`, `op/deop "이름"`, `permission reload`: 실제 BDS처럼 작업 폴더의 JSON을 고친다
@@ -66,6 +69,7 @@ fn main() {
     let mut out = std::io::stdout();
     let mut online: BTreeMap<String, String> = BTreeMap::new();
     let mut not_ready: BTreeSet<String> = BTreeSet::new();
+    let mut session = String::new();
     let mut time_total: u32 = 1_000;
     let mut weather = "clear".to_owned();
     let mut rules: Vec<(&str, String)> = [
@@ -117,6 +121,29 @@ fn main() {
                 std::process::exit(3);
             }
             ("exit-clean", _) => std::process::exit(0),
+            ("scriptevent", args) => {
+                let (id, message) = args.split_once(' ').unwrap_or((args, ""));
+                writeln!(out, "{STAMP} Script event {id} has been sent").unwrap();
+                if id == "dse:hello" {
+                    session = message.split('|').next().unwrap_or("").to_owned();
+                    writeln!(out, "{STAMP} [Scripting] DSE1|{session}|[{{\"k\":\"collector.ready\",\"n\":1}}]").unwrap();
+                    writeln!(out).unwrap();
+                }
+            }
+            ("collect", body) => {
+                writeln!(out, "{STAMP} [Scripting] DSE1|{session}|{body}").unwrap();
+                writeln!(out).unwrap();
+            }
+            ("forge", args) => {
+                let (fake, body) = args.split_once('|').unwrap_or(("", args));
+                writeln!(out, "{STAMP} [Scripting] DSE1|{fake}|{body}").unwrap();
+                writeln!(out).unwrap();
+            }
+            ("spam", count) => {
+                for number in 0..count.parse::<u32>().unwrap_or(0) {
+                    writeln!(out, "{STAMP} spam line {number}").unwrap();
+                }
+            }
             ("join" | "joinslow", who) if who.contains('|') => {
                 let (name, xuid) = who.split_once('|').unwrap();
                 online.insert(name.to_owned(), xuid.to_owned());

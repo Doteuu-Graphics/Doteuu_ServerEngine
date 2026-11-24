@@ -238,7 +238,7 @@
   .panel {
     margin-top: 0;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
     padding: 12px 16px;
     display: flex;
@@ -262,8 +262,9 @@
     flex-direction: column;
     gap: 8px;
     padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
   }
 
   .radio {
@@ -284,9 +285,9 @@
   .field input {
     font: inherit;
     padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
     width: 100%;
   }
@@ -306,7 +307,7 @@
 
   .verdict {
     padding: 10px 12px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     border-left: 3px solid var(--muted);
     background: var(--bg);
   }

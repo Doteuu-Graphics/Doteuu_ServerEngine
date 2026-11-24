@@ -1,68 +1,129 @@
+/*
+ * 도트 서버 엔진 디자인 토큰 (D-044)
+ * 키 컬러: 이끼 초록. 그 밖의 색은 상태를 알릴 때만 쓴다.
+ * 둥글기: 컨트롤 12px, 카드 18px, 큰 카드 24px (iOS 그룹 목록 느낌)
+ */
 :root {
   color-scheme: light;
-  --bg: #f5f6f8;
+  /* 표면 단계: 사이드바(chrome) < 작업 영역(bg) < 카드(surface) / 카드 안 입력·눌림(surface-2·3) */
+  --chrome: #e2e7e1;
+  --bg: #edf0ec;
   --surface: #ffffff;
-  --surface-2: #eef0f4;
-  --border: #dfe3e9;
-  --text: #1b1e24;
-  --muted: #5d6675;
-  --accent: #2563eb;
+  --surface-2: #f1f4f0;
+  --surface-3: #e4e9e3;
+  --field: #f1f4f0;
+  --field-border: rgba(30, 45, 35, 0.09);
+  --card-border: transparent;
+  --chrome-hover: rgba(255, 255, 255, 0.55);
+  --border: #e1e6e0;
+  --separator: rgba(40, 52, 44, 0.09);
+  --text: #161a17;
+  --muted: #5f6862;
+  --accent: #2e7a57;
+  --accent-hover: #276a4b;
+  --accent-soft: rgba(46, 122, 87, 0.12);
+  --accent-ink: #225c42;
   --accent-text: #ffffff;
-  --ok: #15803d;
-  --warn: #a16207;
-  --danger: #c62f2f;
-  --chart-line: #2563eb;
-  --radius: 10px;
+  --ok: #1d8644;
+  --ok-soft: rgba(29, 134, 68, 0.12);
+  --warn: #9a5a00;
+  --warn-soft: rgba(196, 128, 0, 0.14);
+  --danger: #c4392f;
+  --danger-soft: rgba(196, 57, 47, 0.1);
+  --chart-line: #2e7a57;
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius: 18px;
+  --radius-lg: 24px;
+  --shadow-card: none;
+  --shadow-float: 0 2px 6px rgba(22, 34, 26, 0.08), 0 12px 32px rgba(22, 34, 26, 0.1);
   --mono: ui-monospace, 'Cascadia Mono', 'D2Coding', Consolas, monospace;
 
   /* 콘솔은 두 테마 모두 어두운 터미널로 둔다 */
-  --console-bg: #0b0d11;
-  --console-text: #d6dae2;
-  --console-engine: #7aa2ff;
+  --console-bg: #0e1110;
+  --console-text: #d7dcd8;
+  --console-engine: #7cc4a0;
   --console-command: #e6c07b;
   --console-error: #ff7b7b;
   --console-warn: #e5b567;
 
   font-family:
-    'Pretendard', 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+    'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI',
+    'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.5;
+  letter-spacing: -0.01em;
   color: var(--text);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --bg: #111318;
-    --surface: #1a1d24;
-    --surface-2: #242832;
-    --border: #2d323d;
-    --text: #e6e8ec;
-    --muted: #9aa2b1;
-    --accent: #6d9aff;
-    --accent-text: #0b1220;
-    --ok: #3ecf7c;
-    --warn: #e5ad45;
-    --danger: #f27474;
-    --chart-line: #5b8ff5;
+    --chrome: #0b0d0c;
+    --bg: #131714;
+    --surface: #1d221e;
+    --surface-2: #262c27;
+    --surface-3: #303731;
+    --field: #262c27;
+    --field-border: rgba(255, 255, 255, 0.06);
+    --card-border: transparent;
+    --chrome-hover: rgba(255, 255, 255, 0.05);
+    --border: #2a302b;
+    --separator: rgba(220, 235, 225, 0.07);
+    --text: #eceeec;
+    --muted: #9aa39c;
+    --accent: #5cbf8f;
+    --accent-hover: #6fcb9d;
+    --accent-soft: rgba(92, 191, 143, 0.14);
+    --accent-ink: #8fd8b2;
+    --ok: #47c97a;
+    --ok-soft: rgba(71, 201, 122, 0.14);
+    --warn: #e8ac45;
+    --warn-soft: rgba(232, 172, 69, 0.14);
+    --danger: #f07a70;
+    --danger-soft: rgba(240, 122, 112, 0.13);
+    --chart-line: #5cbf8f;
+    --shadow-card: none;
+    --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.45);
   }
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #111318;
-  --surface: #1a1d24;
-  --surface-2: #242832;
-  --border: #2d323d;
-  --text: #e6e8ec;
-  --muted: #9aa2b1;
-  --accent: #6d9aff;
-  --accent-text: #0b1220;
-  --ok: #3ecf7c;
-  --warn: #e5ad45;
-  --danger: #f27474;
-  --chart-line: #5b8ff5;
+  --chrome: #0b0d0c;
+  --bg: #131714;
+  --surface: #1d221e;
+  --surface-2: #262c27;
+  --surface-3: #303731;
+  --field: #262c27;
+  --field-border: rgba(255, 255, 255, 0.06);
+  --card-border: transparent;
+  --chrome-hover: rgba(255, 255, 255, 0.05);
+  --border: #2a302b;
+  --separator: rgba(220, 235, 225, 0.07);
+  --text: #eceeec;
+  --muted: #9aa39c;
+  --accent: #5cbf8f;
+  --accent-hover: #6fcb9d;
+  --accent-soft: rgba(92, 191, 143, 0.14);
+  --accent-ink: #8fd8b2;
+  --ok: #47c97a;
+  --ok-soft: rgba(71, 201, 122, 0.14);
+  --warn: #e8ac45;
+  --warn-soft: rgba(232, 172, 69, 0.14);
+  --danger: #f07a70;
+  --danger-soft: rgba(240, 122, 112, 0.13);
+  --chart-line: #5cbf8f;
+  --shadow-card: none;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* 다크 테마의 채운 버튼은 흰 글자 대비를 지키도록 키 컬러를 어둡게 쓴다 */
+:root {
+  --fill-accent: #2e7a57;
+  --fill-accent-hover: #276a4b;
 }
 
 * {
@@ -80,35 +141,70 @@ body {
   background: var(--bg);
 }
 
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+}
+
+h1 {
+  font-weight: 700;
+}
+
+h2,
+h3 {
+  font-weight: 650;
+}
+
 button {
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--surface-2);
   color: var(--text);
   padding: 8px 14px;
+  min-height: 36px;
+  transition:
+    background-color 0.15s ease,
+    transform 0.1s ease;
 }
 
 button:hover:not(:disabled) {
-  background: var(--surface-2);
+  background: var(--surface-3);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--fill-accent);
+  border-color: var(--fill-accent);
   color: var(--accent-text);
-  font-weight: 600;
 }
 
 button.primary:hover:not(:disabled) {
-  background: var(--accent);
-  filter: brightness(1.08);
+  background: var(--fill-accent-hover);
 }
 
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* :where로 우선순위를 0으로 두어 각 화면의 입력칸 스타일이 이긴다 */
+:where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea) {
+  font: inherit;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--field-border);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
 }
 
 :focus-visible {
@@ -123,13 +219,14 @@ code {
 .panel {
   margin-top: 12px;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
-  padding: 12px 16px;
+  padding: 14px 18px;
+  box-shadow: var(--shadow-card);
 }
 
 .panel h2 {
-  font-size: 0.95rem;
+  font-size: 0.98rem;
   margin: 0 0 10px;
 }
 
@@ -138,34 +235,34 @@ a.button {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 36px;
   padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--text);
+  font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
+  transition: background-color 0.15s ease;
 }
 
 a.button:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
 }
 
 a.button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--fill-accent);
   color: var(--accent-text);
-  font-weight: 600;
 }
 
 a.button.primary:hover {
-  background: var(--accent);
-  filter: brightness(1.08);
+  background: var(--fill-accent-hover);
 }
 
 .small-btn {
-  padding: 2px 10px;
-  font-size: 0.8rem;
+  padding: 4px 12px;
+  min-height: 30px;
+  font-size: 0.82rem;
 }
 
 .muted {
@@ -188,8 +285,8 @@ a.button.primary:hover {
 
 .banner {
   padding: 10px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
   color: var(--danger);
   margin: 12px 0;
 }
@@ -199,26 +296,50 @@ a.button.primary:hover {
 }
 
 .badge {
-  font-size: 0.8rem;
-  padding: 2px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 10px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  background: var(--surface-2);
   color: var(--muted);
   white-space: nowrap;
 }
 
+.badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+
 .badge.running {
   color: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-soft);
 }
 
 .badge.starting,
 .badge.stopping {
   color: var(--warn);
-  border-color: var(--warn);
+  background: var(--warn-soft);
 }
 
 .badge.crashed {
   color: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  a.button {
+    transition: none;
+  }
+
+  button:active:not(:disabled) {
+    transform: none;
+  }
 }

@@ -24,15 +24,16 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    BanPlayer, BedrockDefaults, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
+    BanPlayer, BedrockDefaults, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, ExternalStatus, ImportedArchive,
     InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
-    PlayerRef, PlayerSkin, PlayersView, Principal, RenameInstance,
+    PlayerRef, PlayerSkin, PlayersView, Principal, ReadLogs, RenameInstance,
     RenamedInstance, RunSettings, ServerProperties, SetAllowlisted, SetPlayerPermission,
-    SkinSettings, TuningAction, TuningResult, TuningState, UnbanPlayer,
+    SkinSettings, TuningAction, TuningResult, TuningState, UnbanPlayer, UpdateCollector,
     UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
     config::UiPreferences,
     instance::Channel,
+    logstore::LogPage,
     netdiag::NetworkDiagnosis,
     provision::bedrock::BedrockRelease,
     runtime::{console::ConsolePage, history::PlayerSession},
@@ -90,6 +91,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/restart", post(restart_instance))
         .route("/instances/{id}/command", post(send_command))
         .route("/instances/{id}/console", get(console))
+        .route("/instances/{id}/logs", get(read_logs))
+        .route("/instances/{id}/collector", get(collector_status).put(update_collector))
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
@@ -457,6 +460,35 @@ async fn apply_player_action(
 ) -> ApiResult<Json<PlayerActionResult>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.apply_player_action(&who, &id, body).await?))
+}
+
+async fn collector_status(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<CollectorStatus>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.collector_status(&who, &id)?))
+}
+
+async fn update_collector(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateCollector>,
+) -> ApiResult<Json<CollectorStatus>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_collector(&who, &id, body).await?))
+}
+
+async fn read_logs(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(query): Query<ReadLogs>,
+) -> ApiResult<Json<LogPage>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.read_logs(&who, &id, query).await?))
 }
 
 async fn ban_player(

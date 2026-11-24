@@ -45,6 +45,21 @@ pub struct UpdatePropertiesRaw {
     pub raw: String,
 }
 
+/// 값이 달라진 항목의 이름. 값은 로그에 남기지 않는다.
+fn changed_keys(previous: &str, next: &str) -> Vec<String> {
+    let before: BTreeMap<&str, &str> = properties::entries(previous).rev().collect();
+    let after: BTreeMap<&str, &str> = properties::entries(next).rev().collect();
+    before
+        .keys()
+        .chain(after.keys())
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter(|key| before.get(key) != after.get(key))
+        .map(str::to_owned)
+        .collect()
+}
+
 impl Engine {
     pub fn server_properties(&self, who: &Principal, id: &InstanceId) -> CoreResult<ServerProperties> {
         authorize(who, Access::Read)?;
@@ -81,7 +96,7 @@ impl Engine {
             return Ok(self.properties_view(id, text, revision));
         }
         let next = properties::apply(&text, &changes);
-        self.commit_properties(id, &path, &text, next)
+        self.commit_properties(who, id, &path, &text, next)
     }
 
     /// 원문 저장. 보호 항목이 바뀌면 거부한다.
@@ -102,7 +117,7 @@ impl Engine {
         if next == text {
             return Ok(self.properties_view(id, text, revision));
         }
-        self.commit_properties(id, &path, &text, next)
+        self.commit_properties(who, id, &path, &text, next)
     }
 
     pub(super) fn ensure_bedrock(&self, id: &InstanceId) -> CoreResult<()> {
@@ -130,12 +145,19 @@ impl Engine {
 
     fn commit_properties(
         &self,
+        who: &Principal,
         id: &InstanceId,
         path: &std::path::Path,
         previous: &str,
         next: String,
     ) -> CoreResult<ServerProperties> {
         write_atomic(path, next.as_bytes()).map_err(|e| CoreError::io(path, e))?;
+        self.admin_log(
+            who,
+            id,
+            "settings.update",
+            serde_json::json!({ "keys": changed_keys(previous, &next) }),
+        );
 
         // 게임에 보이는 서버 이름과 앱의 서버 이름을 맞춘다
         let new_name = properties::get(&next, "server-name");

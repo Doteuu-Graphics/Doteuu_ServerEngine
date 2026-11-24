@@ -292,11 +292,13 @@ impl Engine {
         let dir = self.upload_dir(id);
         store_image(&dir, &xuid, &clean)?;
         let mut index = read_index(&dir);
+        let logged = serde_json::json!({ "xuid": xuid, "model": model });
         index.skins.insert(
             xuid,
             SkinRecord { model, version: Some(version.clone()), ..SkinRecord::default() },
         );
         write_index(&dir, &index)?;
+        self.admin_log(who, id, "skin.upload", logged);
         Ok(PlayerSkin { source: SkinSource::Upload, model, version })
     }
 
@@ -322,6 +324,7 @@ impl Engine {
         record.model = model;
         let version = record.version.clone().expect("checked above");
         write_index(&dir, &index)?;
+        self.admin_log(who, id, "skin.model", serde_json::json!({ "xuid": xuid, "model": model }));
         Ok(PlayerSkin { source: SkinSource::Upload, model, version })
     }
 
@@ -337,6 +340,7 @@ impl Engine {
             write_index(&dir, &index)?;
         }
         remove_image(&dir, &xuid);
+        self.admin_log(who, id, "skin.remove", serde_json::json!({ "xuid": xuid }));
         Ok(())
     }
 
@@ -372,6 +376,9 @@ impl Engine {
             {
                 tracing::warn!("cannot clear skin cache: {e}");
             }
+        }
+        if changed {
+            self.engine_admin_log(who, "skins.provider", serde_json::json!({ "provider": update.provider }));
         }
         Ok(update)
     }

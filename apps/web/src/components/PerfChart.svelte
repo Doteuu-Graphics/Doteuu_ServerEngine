@@ -166,7 +166,7 @@
 
   svg {
     display: block;
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     touch-action: pan-y;
     cursor: crosshair;
   }
@@ -217,7 +217,7 @@
     align-items: center;
     padding: 3px 8px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--radius-xs);
     background: var(--surface-2);
     font-size: 0.75rem;
     line-height: 1.3;
