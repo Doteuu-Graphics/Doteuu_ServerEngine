@@ -19,12 +19,14 @@ pub mod paths;
 mod principal;
 pub mod provision;
 pub mod runtime;
+pub mod secrets;
 pub mod skin;
 pub mod task;
 pub mod util;
 
 pub use engine::{
-    BanInfo, BanPlayer, BedrockDefaults, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
+    AddDiscordWebhook, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    UpdateDiscordWebhook, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, EventCategoryState,
     EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ExternalAccess, ReadEvents,
     UpdateEventSettings,

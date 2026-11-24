@@ -72,6 +72,7 @@ const ADMIN: Record<string, string> = {
   'settings.update': '서버 설정 변경',
   'collector.update': '활동 수집 설정',
   'events.update': '이벤트 분류 설정',
+  'discord.update': '디스코드 설정',
   'server.recovery_cancel': '자동 재시작 취소',
   'network.external': '외부 접속 설정',
   'skin.upload': '스킨 올리기',

@@ -212,6 +212,7 @@ impl Engine {
             self.instances.write().expect("instances lock").remove(id);
             self.runtimes.lock().expect("runtimes lock").remove(id);
             self.histories.forget(id);
+            self.forget_discord(id);
         }
         let _ = self.events.send(EngineEvent::InstanceRemoved {
             instance_id: id.clone(),

@@ -2,6 +2,7 @@ mod bans;
 mod collector;
 mod control;
 mod create;
+mod discord;
 pub mod events;
 mod external;
 mod logs;
@@ -27,6 +28,7 @@ use tokio::sync::broadcast;
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
+pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
 pub use events::{
     EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,
     UpdateEventSettings,
@@ -59,6 +61,7 @@ use crate::{
     events::{EVENT_CAPACITY, EngineEvent},
     instance::{INSTANCE_FILE, InstanceId, InstanceManifest, ServerKind, SourceType},
     logstore::LogStore,
+    secrets::SecretStore,
     monitor::{StatsGuard, StatsHub},
     paths::{DataRoot, DataRootMode},
     runtime::{InstanceRuntime, history::PlayerHistories, recovery::RecoveryStatus},
@@ -90,6 +93,10 @@ pub struct Engine {
     events: broadcast::Sender<EngineEvent>,
     /// 이벤트 화면을 연 구독자 수 (서버별). 0이면 실시간 이벤트를 만들지 않는다.
     event_watchers: Arc<Mutex<HashMap<InstanceId, usize>>>,
+    /// 웹훅 주소 같은 비밀값 (D-035)
+    secrets: Arc<SecretStore>,
+    /// 디스코드 웹훅 전송 (보낼 것이 생길 때 시작)
+    discord: Arc<discord::DiscordHub>,
     /// 자원 사용량 샘플링 (구독 중일 때만)
     stats: Arc<StatsHub>,
     /// 외부 공개 변경을 한 번에 하나씩 처리
@@ -167,6 +174,13 @@ impl Engine {
             instances.len()
         );
         let events = broadcast::channel(EVENT_CAPACITY).0;
+        let instances = Arc::new(RwLock::new(instances));
+        let secrets = Arc::new(SecretStore::new(data_root.path().join("secrets.bin")));
+        let discord = Arc::new(discord::DiscordHub::new(
+            Arc::clone(&secrets),
+            Arc::clone(&instances),
+            data_root.instances_dir(),
+        ));
         let runtimes: Arc<Mutex<HashMap<InstanceId, Arc<InstanceRuntime>>>> = Arc::default();
         let pid_of = {
             let runtimes = Arc::clone(&runtimes);
@@ -182,7 +196,7 @@ impl Engine {
             started_at: Instant::now(),
             data_root,
             config: RwLock::new(config),
-            instances: Arc::new(RwLock::new(instances)),
+            instances,
             tasks: TaskManager::new(events.clone()),
             reserved_ports: Mutex::new(HashSet::new()),
             runtimes,
@@ -195,6 +209,8 @@ impl Engine {
             external_ops: tokio::sync::Mutex::new(()),
             folder_opener: OnceLock::new(),
             event_watchers: Arc::default(),
+            secrets,
+            discord,
             events,
         })
     }

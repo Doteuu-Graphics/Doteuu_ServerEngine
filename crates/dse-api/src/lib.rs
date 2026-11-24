@@ -24,7 +24,8 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    BanPlayer, BedrockDefaults, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
+    AddDiscordWebhook, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
     InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
@@ -96,6 +97,12 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/collector", get(collector_status).put(update_collector))
         .route("/instances/{id}/events", get(read_events))
         .route("/instances/{id}/events/settings", get(event_settings).put(update_event_settings))
+        .route("/instances/{id}/discord", get(discord_webhooks).post(add_discord_webhook))
+        .route(
+            "/instances/{id}/discord/{webhook}",
+            put(update_discord_webhook).delete(remove_discord_webhook),
+        )
+        .route("/instances/{id}/discord/{webhook}/test", post(test_discord_webhook))
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
@@ -492,6 +499,53 @@ async fn read_events(
 ) -> ApiResult<Json<EventPage>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.read_events(&who, &id, query).await?))
+}
+
+async fn discord_webhooks(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<DiscordWebhookView>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.discord_webhooks(&who, &id)?))
+}
+
+async fn add_discord_webhook(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<AddDiscordWebhook>,
+) -> ApiResult<Json<Vec<DiscordWebhookView>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.add_discord_webhook(&who, &id, body).await?))
+}
+
+async fn update_discord_webhook(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, webhook)): Path<(String, String)>,
+    Json(body): Json<UpdateDiscordWebhook>,
+) -> ApiResult<Json<Vec<DiscordWebhookView>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_discord_webhook(&who, &id, &webhook, body).await?))
+}
+
+async fn remove_discord_webhook(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, webhook)): Path<(String, String)>,
+) -> ApiResult<Json<Vec<DiscordWebhookView>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.remove_discord_webhook(&who, &id, &webhook).await?))
+}
+
+async fn test_discord_webhook(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, webhook)): Path<(String, String)>,
+) -> ApiResult<Json<DiscordTestResult>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.test_discord_webhook(&who, &id, &webhook).await?))
 }
 
 async fn event_settings(

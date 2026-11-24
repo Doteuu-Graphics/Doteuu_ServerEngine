@@ -269,6 +269,19 @@ export interface EventSettingsView {
   collectorEnabled: boolean;
 }
 
+export interface DiscordWebhookView {
+  id: string;
+  name: string;
+  /** 가린 주소 */
+  url: string;
+  categories: string[];
+  enabled: boolean;
+  broken: 'notFound' | 'unauthorized' | null;
+  sent: number;
+  dropped: number;
+  lastError: string | null;
+}
+
 export interface EventQuery {
   before?: number | null;
   since?: number | null;
@@ -558,6 +571,18 @@ export const api = {
     return request<EventPage>(`/instances/${id(i)}/events?${query}`);
   },
   eventSettings: (i: string) => request<EventSettingsView>(`/instances/${id(i)}/events/settings`),
+  discordWebhooks: (i: string) => request<DiscordWebhookView[]>(`/instances/${id(i)}/discord`),
+  addDiscordWebhook: (i: string, body: { name: string; url: string; categories: string[] }) =>
+    post<DiscordWebhookView[]>(`/instances/${id(i)}/discord`, body),
+  updateDiscordWebhook: (
+    i: string,
+    w: string,
+    body: { name?: string; url?: string; categories?: string[]; enabled?: boolean },
+  ) => put<DiscordWebhookView[]>(`/instances/${id(i)}/discord/${id(w)}`, body),
+  removeDiscordWebhook: (i: string, w: string) =>
+    request<DiscordWebhookView[]>(`/instances/${id(i)}/discord/${id(w)}`, { method: 'DELETE' }),
+  testDiscordWebhook: (i: string, w: string) =>
+    post<{ ok: boolean; message: string | null }>(`/instances/${id(i)}/discord/${id(w)}/test`),
   updateEventSettings: (i: string, body: { record: string[]; show: string[] }) =>
     put<EventSettingsView>(`/instances/${id(i)}/events/settings`, body),
   updateCollector: (i: string, body: { enabled: boolean; categories?: string[]; acceptRisk?: boolean }) =>

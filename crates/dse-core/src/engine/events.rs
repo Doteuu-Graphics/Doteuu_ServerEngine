@@ -117,14 +117,22 @@ fn flags(manifest: &InstanceManifest, category: &str) -> (bool, bool) {
     }
 }
 
-/// 수집 애드온이 보낼 분류: 기록이나 화면 표시 중 하나라도 켠 것
+/// 디스코드로 보내는 분류인지 (켜져 있고 멈추지 않은 웹훅만)
+fn sent_to_discord(manifest: &InstanceManifest, category: &str) -> bool {
+    manifest
+        .discord
+        .iter()
+        .any(|w| w.enabled && w.broken.is_none() && w.categories.iter().any(|c| c == category))
+}
+
+/// 수집 애드온이 보낼 분류: 기록·화면 표시·디스코드 중 하나라도 켠 것
 pub(super) fn collected_categories(manifest: &InstanceManifest) -> Vec<String> {
     CATEGORIES
         .iter()
         .filter(|c| c.source == EventSource::Collector)
         .filter(|c| {
             let (record, show) = flags(manifest, c.id);
-            record || show
+            record || show || sent_to_discord(manifest, c.id)
         })
         .map(|c| c.id.to_owned())
         .collect()
@@ -247,7 +255,7 @@ fn admin_mentions(entry: &LogEntry, player: &str) -> bool {
     })
 }
 
-fn validate_list(list: &[String]) -> CoreResult<Vec<String>> {
+pub(super) fn validate_list(list: &[String]) -> CoreResult<Vec<String>> {
     if let Some(bad) = list.iter().find(|c| !CATEGORIES.iter().any(|d| d.id == c.as_str())) {
         return Err(CoreError::InvalidInput(format!("unknown event category: {bad}")));
     }
@@ -321,16 +329,24 @@ impl Engine {
         let instances = Arc::clone(&self.instances);
         let watchers = Arc::clone(&self.event_watchers);
         let events: broadcast::Sender<EngineEvent> = self.events.clone();
+        let discord = Arc::clone(&self.discord);
         let owner = id.clone();
         Arc::new(move |kind, entry| {
             let Some(category) = category_of(kind, &entry.s) else {
                 return true;
             };
-            let (record, show) = instances
-                .read()
-                .expect("instances lock")
-                .get(&owner)
-                .map_or((true, false), |r| flags(&r.manifest, category));
+            let (record, show) = {
+                let guard = instances.read().expect("instances lock");
+                match guard.get(&owner) {
+                    Some(r) => {
+                        if !r.manifest.discord.is_empty() {
+                            discord.route(&r.manifest, category, &EventItem::from_entry(category, kind, entry));
+                        }
+                        flags(&r.manifest, category)
+                    }
+                    None => (true, false),
+                }
+            };
             let watched = watchers.lock().expect("event watchers").get(&owner).is_some_and(|n| *n > 0);
             if show && watched {
                 let _ = events.send(EngineEvent::Activity {
@@ -400,6 +416,23 @@ impl Engine {
             .get(id)
             .map(|r| current_settings(&r.manifest))
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))
+    }
+
+    /// 수집 분류가 바뀌었을 수 있을 때, 수집 중이면 애드온에 바로 알린다
+    pub(super) async fn apply_collected(&self, id: &InstanceId) {
+        let Some((enabled, list)) = self
+            .instances
+            .read()
+            .expect("instances lock")
+            .get(id)
+            .map(|r| (r.manifest.collector.enabled, r.manifest.collector.categories.clone()))
+        else {
+            return;
+        };
+        let runtime = self.runtime(id);
+        if enabled && runtime.status() == InstanceStatus::Running {
+            runtime.update_collector_categories(&list.join(",")).await;
+        }
     }
 
     fn collected_now(&self, id: &InstanceId) -> CoreResult<Vec<String>> {

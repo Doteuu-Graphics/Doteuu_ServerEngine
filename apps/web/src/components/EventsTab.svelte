@@ -21,6 +21,7 @@
   import { friendlyError } from '../lib/labels';
   import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
+  import DiscordPanel from './DiscordPanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -43,7 +44,8 @@
   /** 고른 분류 (비어 있으면 화면 표시를 켠 분류 전부) */
   let picked = $state<string[]>([]);
   let openKey = $state<string | null>(null);
-  let settingsOpen = $state(false);
+  /** 로그 위에 펼친 설정 (한 번에 하나) */
+  let openPanel = $state<'settings' | 'discord' | null>(null);
   let saving = $state(false);
   let settingsNotice = $state<string | null>(null);
 
@@ -224,6 +226,24 @@
           <button class="small-btn" onclick={() => (paused = true)}>일시 정지</button>
         {/if}
       </div>
+      <div class="tools">
+        <button
+          class="small-btn"
+          class:on={openPanel === 'settings'}
+          aria-expanded={openPanel === 'settings'}
+          onclick={() => (openPanel = openPanel === 'settings' ? null : 'settings')}
+        >
+          분류 설정
+        </button>
+        <button
+          class="small-btn"
+          class:on={openPanel === 'discord'}
+          aria-expanded={openPanel === 'discord'}
+          onclick={() => (openPanel = openPanel === 'discord' ? null : 'discord')}
+        >
+          디스코드
+        </button>
+      </div>
       <div class="filters">
         <label class="sr-only" for="event-period">기간</label>
         <select id="event-period" bind:value={period}>
@@ -252,63 +272,13 @@
     {/if}
   </section>
 
-  {#if error}<div class="banner danger" role="alert">{error}</div>{/if}
-  {#if collectorOff}
-    <p class="muted small note">
-      활동 수집이 꺼져 있어 서버·접속·관리 이벤트만 보여요. 블록·아이템·전투 같은 플레이어 행동은
-      <a href={href.server(instance.id, 'manage')}>관리 탭의 활동 수집</a>을 켜야 받을 수 있어요.
-    </p>
-  {/if}
-
-  <section class="panel list-panel">
-    {#if events.length === 0}
-      <p class="muted small empty">
-        {loading ? '불러오는 중…' : settings && shown.length === 0 ? '화면에 보여 줄 분류가 없어요. 아래 분류 설정에서 켜 주세요.' : '이 조건에 맞는 이벤트가 없어요.'}
-      </p>
-    {:else}
-      <ul class="list">
-        {#each events as e (keyOf(e))}
-          {@const text = describeEvent(e)}
-          <li class:open={openKey === keyOf(e)}>
-            <button class="item" onclick={() => (openKey = openKey === keyOf(e) ? null : keyOf(e))} aria-expanded={openKey === keyOf(e)}>
-              <span class="time">{time(e.t)}</span>
-              <span class="cat c-{e.category}">{categoryLabel(e.category)}</span>
-              <span class="text">
-                <span class="action">{text.action}</span>
-                {#if text.target}<span class="target">{text.target}</span>{/if}
-                {#if text.extra}<span class="muted extra">{text.extra}</span>{/if}
-              </span>
-              {#if e.by}<span class="who" title={e.admin ? '작업한 주체' : '플레이어'}>{e.admin ? actorLabel(e.by) : e.by}</span>{/if}
-            </button>
-            {#if openKey === keyOf(e)}
-              <dl class="detail">
-                {#each detailRows(e) as row (row.label)}
-                  <div><dt>{row.label}</dt><dd>{row.value}</dd></div>
-                {/each}
-                <div><dt>시각</dt><dd>{new Date(e.t / 1000).toLocaleString('ko-KR')}</dd></div>
-              </dl>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      <div class="foot">
-        {#if nextBefore}
-          <button disabled={loading} onclick={loadMore}>{loading ? '불러오는 중…' : '이전 이벤트 더 보기'}</button>
-        {:else}
-          <span class="muted small">이 기간의 이벤트를 모두 보여 드렸어요.</span>
-        {/if}
-        {#if damaged > 0}<span class="muted small">손상된 기록 {damaged}줄은 건너뛰었어요.</span>{/if}
-      </div>
-    {/if}
-    <p class="muted tiny trust">플레이어 이름과 아이템 이름은 게임에서 받은 값을 그대로 보여 줘요.</p>
-  </section>
-
+  {#if openPanel === 'settings'}
   <section class="panel settings">
-    <button class="head" onclick={() => (settingsOpen = !settingsOpen)} aria-expanded={settingsOpen}>
+    <div class="head">
       <h2>분류 설정</h2>
-      <span class="muted small">{settingsOpen ? '접기' : '기록할 분류와 화면에 보여 줄 분류를 골라요'}</span>
-    </button>
-    {#if settingsOpen && settings}
+      <button class="small-btn" onclick={() => (openPanel = null)}>닫기</button>
+    </div>
+    {#if settings}
       <p class="muted small">
         <strong>기록</strong>은 디스크에 오래 남기고, <strong>화면</strong>은 이 목록에 보여 줘요. 활동 수집 애드온은 둘 중 하나라도 켠 분류만 보내요.
       </p>
@@ -350,6 +320,61 @@
       </table>
     {/if}
   </section>
+  {:else if openPanel === 'discord'}
+    <DiscordPanel {instance} onClose={() => (openPanel = null)} />
+  {/if}
+
+  {#if error}<div class="banner danger" role="alert">{error}</div>{/if}
+  {#if collectorOff}
+    <p class="muted small note">
+      활동 수집이 꺼져 있어 서버·접속·관리 이벤트만 보여요. 블록·아이템·전투 같은 플레이어 행동은
+      <a href={href.server(instance.id, 'manage')}>관리 탭의 활동 수집</a>을 켜야 받을 수 있어요.
+    </p>
+  {/if}
+
+  <section class="panel list-panel">
+    {#if events.length === 0}
+      <p class="muted small empty">
+        {loading ? '불러오는 중…' : settings && shown.length === 0 ? '화면에 보여 줄 분류가 없어요. 위의 분류 설정에서 켜 주세요.' : '이 조건에 맞는 이벤트가 없어요.'}
+      </p>
+    {:else}
+      <ul class="list">
+        {#each events as e (keyOf(e))}
+          {@const text = describeEvent(e)}
+          <li class:open={openKey === keyOf(e)}>
+            <button class="item" onclick={() => (openKey = openKey === keyOf(e) ? null : keyOf(e))} aria-expanded={openKey === keyOf(e)}>
+              <span class="time">{time(e.t)}</span>
+              <span class="cat c-{e.category}">{categoryLabel(e.category)}</span>
+              <span class="text">
+                <span class="action">{text.action}</span>
+                {#if text.target}<span class="target">{text.target}</span>{/if}
+                {#if text.extra}<span class="muted extra">{text.extra}</span>{/if}
+              </span>
+              {#if e.by}<span class="who" title={e.admin ? '작업한 주체' : '플레이어'}>{e.admin ? actorLabel(e.by) : e.by}</span>{/if}
+            </button>
+            {#if openKey === keyOf(e)}
+              <dl class="detail">
+                {#each detailRows(e) as row (row.label)}
+                  <div><dt>{row.label}</dt><dd>{row.value}</dd></div>
+                {/each}
+                <div><dt>시각</dt><dd>{new Date(e.t / 1000).toLocaleString('ko-KR')}</dd></div>
+              </dl>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      <div class="foot">
+        {#if nextBefore}
+          <button disabled={loading} onclick={loadMore}>{loading ? '불러오는 중…' : '이전 이벤트 더 보기'}</button>
+        {:else}
+          <span class="muted small">이 기간의 이벤트를 모두 보여 드렸어요.</span>
+        {/if}
+        {#if damaged > 0}<span class="muted small">손상된 기록 {damaged}줄은 건너뛰었어요.</span>{/if}
+      </div>
+    {/if}
+    <p class="muted tiny trust">플레이어 이름과 아이템 이름은 게임에서 받은 값을 그대로 보여 줘요.</p>
+  </section>
+
 </div>
 
 <style>
@@ -593,17 +618,22 @@
     font-size: 0.75rem;
   }
 
+  .tools {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .tools .on {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
   .settings .head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 12px;
-    width: 100%;
-    padding: 0;
-    min-height: 0;
-    background: none;
-    text-align: left;
-    font-weight: 400;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
 
   .settings h2 {
@@ -672,6 +702,10 @@
   @media (max-width: 720px) {
     .filters {
       width: 100%;
+    }
+
+    .tools {
+      margin-left: 0;
     }
 
     .filters select,

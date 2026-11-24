@@ -183,6 +183,26 @@ impl CollectorConfig {
     }
 }
 
+/// 디스코드 웹훅 하나 (M2.6-4). 주소는 비밀값이라 여기 두지 않고 `secrets.bin`에 둔다 (D-035).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscordWebhook {
+    pub id: String,
+    pub name: String,
+    /// 보낼 이벤트 분류
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+    /// 디스코드가 웹훅을 찾지 못해 멈춘 이유 (주소를 다시 넣으면 풀린다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broken: Option<String>,
+    pub created_at: String,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
 /// 이벤트 분류별 저장·화면 표시 (M2.6-3). 없으면 기본값을 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventSettings {
@@ -217,6 +237,8 @@ pub struct InstanceManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<EventSettings>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discord: Vec<DiscordWebhook>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bans: Vec<BanEntry>,
 }
 
@@ -236,6 +258,7 @@ impl InstanceManifest {
             known_players: Vec::new(),
             collector: CollectorConfig::default(),
             events: None,
+            discord: Vec::new(),
             bans: Vec::new(),
         })
     }
