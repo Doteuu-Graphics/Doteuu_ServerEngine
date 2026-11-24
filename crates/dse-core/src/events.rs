@@ -57,6 +57,14 @@ pub enum EngineEvent {
         instance_id: InstanceId,
         event: crate::engine::events::EventItem,
     },
+    /// 로그 메뉴의 실시간 기록 (로그를 구독한 인스턴스만, 저장하는 기록만).
+    /// 서버 출력과 플레이어 이름은 **신뢰할 수 없는 데이터**다.
+    #[serde(rename_all = "camelCase")]
+    Log {
+        instance_id: InstanceId,
+        kind: crate::logstore::LogKind,
+        entry: crate::logstore::LogEntry,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

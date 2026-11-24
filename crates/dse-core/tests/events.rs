@@ -68,7 +68,7 @@ impl Fixture {
     }
 
     async fn kinds(&self, kind: LogKind) -> Vec<String> {
-        let req = ReadLogs { kind, before: None, limit: Some(500) };
+        let req = ReadLogs { limit: Some(500), ..ReadLogs::of(kind) };
         let page = self.engine.read_logs(&Principal::LocalUi, &self.id, req).await.unwrap();
         page.entries.into_iter().map(|e| e.s).collect()
     }

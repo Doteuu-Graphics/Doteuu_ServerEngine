@@ -55,7 +55,7 @@ export function actorLabel(by: string | undefined): string {
   return by;
 }
 
-const ADMIN: Record<string, string> = {
+export const ADMIN: Record<string, string> = {
   'server.start': '서버 시작',
   'server.stop': '서버 정지',
   'server.kill': '서버 강제 종료',
@@ -78,6 +78,7 @@ const ADMIN: Record<string, string> = {
   'skin.upload': '스킨 올리기',
   'skin.remove': '스킨 지우기',
   'skin.model': '스킨 팔 모양 변경',
+  'logs.export': '로그 내보내기',
 };
 
 export interface EventText {
@@ -214,6 +215,16 @@ export function describeEvent(e: EventItem): EventText {
     default:
       return { action: e.kind };
   }
+}
+
+/** 활동 종류 → 이벤트 분류 (엔진의 category_of와 같다) */
+export function categoryOf(kind: string): string {
+  if (['player.join', 'player.leave', 'ban.blocked'].includes(kind)) return 'connection';
+  if (kind === 'player.dimension') return 'movement';
+  if (kind === 'mob.spawn') return 'spawn';
+  const head = kind.split('.')[0];
+  if (head === 'interact' || head === 'container') return 'interaction';
+  return EVENT_CATEGORIES[head] ? head : 'player';
 }
 
 /** 상세 보기에서 보여 줄 값 */

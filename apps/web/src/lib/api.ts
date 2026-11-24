@@ -282,6 +282,46 @@ export interface DiscordWebhookView {
   lastError: string | null;
 }
 
+export type LogKind = 'server' | 'activity' | 'admin';
+
+/** 저장된 로그 한 줄. 서버 출력과 플레이어 이름은 신뢰할 수 없는 데이터다. */
+export interface LogEntry {
+  /** 유닉스 마이크로초 */
+  t: number;
+  /** 서버 로그는 출력 종류, 활동은 이벤트 종류, 관리는 작업 이름 */
+  s: string;
+  by?: string;
+  m?: string;
+  d?: Record<string, unknown>;
+}
+
+export interface LogPage {
+  /** 오래된 것부터 */
+  entries: LogEntry[];
+  nextBefore: number | null;
+  damaged: number;
+  untrusted: boolean;
+  /** 한 번에 훑는 한도에 걸려 이 시각보다 오래된 기록은 아직 찾지 않았다 */
+  searchedTo?: number;
+}
+
+export interface LogQuery {
+  kind: LogKind;
+  before?: number | null;
+  since?: number | null;
+  until?: number | null;
+  limit?: number;
+  q?: string;
+  player?: string;
+  /** 쉼표로 구분, 점으로 끝나면 앞부분이 같은 종류 */
+  action?: string;
+  x?: number | null;
+  z?: number | null;
+  radius?: number | null;
+}
+
+export type ExportFormat = 'text' | 'jsonl';
+
 export interface EventQuery {
   before?: number | null;
   since?: number | null;
@@ -515,7 +555,8 @@ export type EngineEvent =
   | { type: 'task'; task: TaskInfo }
   | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
   | { type: 'host'; stats: HostStats }
-  | { type: 'activity'; instanceId: string; event: EventItem };
+  | { type: 'activity'; instanceId: string; event: EventItem }
+  | { type: 'log'; instanceId: string; kind: LogKind; entry: LogEntry };
 
 const id = (v: string) => encodeURIComponent(v);
 
@@ -571,6 +612,16 @@ export const api = {
     return request<EventPage>(`/instances/${id(i)}/events?${query}`);
   },
   eventSettings: (i: string) => request<EventSettingsView>(`/instances/${id(i)}/events/settings`),
+  logs: (i: string, q: LogQuery) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(q)) {
+      if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
+    }
+    return request<LogPage>(`/instances/${id(i)}/logs?${query}`);
+  },
+  /** 한 번만 쓰는 내려받기 주소를 받는다 (관리자 권한) */
+  exportLogs: (i: string, body: LogQuery & { format: ExportFormat; offsetMinutes: number }) =>
+    post<{ url: string; fileName: string }>(`/instances/${id(i)}/logs/export`, body),
   discordWebhooks: (i: string) => request<DiscordWebhookView[]>(`/instances/${id(i)}/discord`),
   addDiscordWebhook: (i: string, body: { name: string; url: string; categories: string[] }) =>
     post<DiscordWebhookView[]>(`/instances/${id(i)}/discord`, body),
@@ -658,6 +709,8 @@ export interface Subscription {
   stats?: string[];
   /** 이벤트 메뉴 실시간 항목 */
   events?: string[];
+  /** 로그 메뉴 실시간 기록 */
+  logs?: string[];
   host?: boolean;
 }
 

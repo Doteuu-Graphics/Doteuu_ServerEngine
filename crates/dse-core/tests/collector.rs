@@ -102,7 +102,7 @@ impl Fixture {
 
     /// 애드온이 보낸 활동만 (엔진이 남기는 서버 시작·종료는 뺀다)
     async fn activity(&self) -> Vec<LogEntry> {
-        let req = ReadLogs { kind: LogKind::Activity, before: None, limit: Some(500) };
+        let req = ReadLogs { limit: Some(500), ..ReadLogs::of(LogKind::Activity) };
         let mut entries = self.engine.read_logs(&Principal::LocalUi, &self.id, req).await.unwrap().entries;
         entries.retain(|e| !e.s.starts_with("server."));
         entries

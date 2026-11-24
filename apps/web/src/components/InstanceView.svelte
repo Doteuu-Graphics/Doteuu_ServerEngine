@@ -6,6 +6,7 @@
   import { store } from '../lib/store.svelte';
   import ConsoleTab from './ConsoleTab.svelte';
   import EventsTab from './EventsTab.svelte';
+  import LogsTab from './LogsTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
@@ -23,12 +24,16 @@
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
   let title = $derived(SERVER_MENU.find((m) => m.id === section)?.label ?? '');
 
-  // 보고 있는 것만 구독: 통계는 개요, 콘솔은 콘솔 화면, 실시간 이벤트는 이벤트 화면일 때만
+  /** 로그 화면에서 실시간 따라가기를 켰는지 (로그 화면이 정한다) */
+  let logsLive = $state(true);
+
+  // 보고 있는 것만 구독: 통계는 개요, 콘솔은 콘솔 화면, 실시간 이벤트·로그는 그 화면일 때만
   $effect(() => {
     store.watch(
       section === 'overview' ? instance.id : null,
       section === 'console' ? instance.id : null,
       section === 'events' ? instance.id : null,
+      section === 'logs' && logsLive ? instance.id : null,
     );
   });
 
@@ -103,6 +108,8 @@
       <ConsoleTab {instance} />
     {:else if section === 'events'}
       <EventsTab {instance} />
+    {:else if section === 'logs'}
+      <LogsTab {instance} bind:live={logsLive} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
     {:else if section === 'tuning'}

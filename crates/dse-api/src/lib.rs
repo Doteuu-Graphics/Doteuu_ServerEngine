@@ -26,7 +26,7 @@ use axum::{
 use dse_core::{
     AddDiscordWebhook, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
-    DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExternalStatus,
+    DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
     InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
     PlayerRef, PlayerSkin, PlayersView, Principal, ReadLogs, RenameInstance,
@@ -94,6 +94,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/command", post(send_command))
         .route("/instances/{id}/console", get(console))
         .route("/instances/{id}/logs", get(read_logs))
+        .route("/instances/{id}/logs/export", post(prepare_log_export))
         .route("/instances/{id}/collector", get(collector_status).put(update_collector))
         .route("/instances/{id}/events", get(read_events))
         .route("/instances/{id}/events/settings", get(event_settings).put(update_event_settings))
@@ -146,6 +147,8 @@ pub fn router(state: ApiState) -> Router {
             auth::require_local_token,
         ))
         .route("/health", get(health))
+        // 로그 내보내기: 한 번만 쓰는 표가 권한이다 (브라우저 내려받기는 헤더를 못 붙인다)
+        .route("/downloads/{ticket}", get(download))
         // WebSocket은 헤더 대신 하위 프로토콜로 토큰을 받으므로 자체 인증 (ws.rs)
         .route("/events", get(ws::events))
         .fallback(api_not_found);
@@ -577,6 +580,44 @@ async fn read_logs(
     Ok(Json(state.engine.read_logs(&who, &id, query).await?))
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportLink {
+    url: String,
+    file_name: String,
+}
+
+async fn prepare_log_export(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<ExportLogs>,
+) -> ApiResult<Json<ExportLink>> {
+    let id = InstanceId::parse(&id)?;
+    let ticket = state.engine.prepare_log_export(&who, &id, body)?;
+    Ok(Json(ExportLink { url: format!("/api/v1/downloads/{}", ticket.ticket), file_name: ticket.file_name }))
+}
+
+async fn download(State(state): State<ApiState>, Path(ticket): Path<String>) -> ApiResult<Response> {
+    let Some(download) = state.engine.take_log_export(&ticket)? else {
+        return Ok((StatusCode::NOT_FOUND, Json(json!({ "error": "not_found", "message": "download link expired" })))
+            .into_response());
+    };
+    let stream = futures_util::stream::unfold(download.chunks, |mut chunks| async move {
+        chunks.recv().await.map(|chunk| (chunk, chunks))
+    });
+    Ok((
+        [
+            (header::CONTENT_TYPE, download.content_type.to_owned()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", download.file_name)),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response())
+}
+
 async fn ban_player(
     State(state): State<ApiState>,
     Extension(who): Extension<Principal>,
@@ -894,6 +935,45 @@ mod tests {
 
         let res = call(&app, "/api/v1/provision/bedrock/defaults", Some("secret")).await;
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn log_export_link_works_once_without_token() {
+        use dse_core::instance::{INSTANCE_FILE, InstanceManifest, ServerKind, Source, SourceType};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = DataRoot::at(tmp.path().join("dse"), DataRootMode::Custom);
+        root.ensure_layout().unwrap();
+        let source = Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()) };
+        let manifest = InstanceManifest::new("logs", ServerKind::Bedrock, source).unwrap();
+        let dir = root.instances_dir().join(manifest.id.as_str());
+        std::fs::create_dir_all(&dir).unwrap();
+        manifest.save(&dir.join(INSTANCE_FILE)).unwrap();
+        let app = TestApp { router: router(ApiState::new(Arc::new(Engine::open(root).unwrap()), "secret")), _tmp: tmp };
+
+        let path = format!("/api/v1/instances/{}/logs/export", manifest.id.as_str());
+        let post = |token: Option<&str>| {
+            let mut req = Request::post(&path).header("content-type", "application/json");
+            if let Some(t) = token {
+                req = req.header("authorization", format!("Bearer {t}"));
+            }
+            req.body(Body::from(r#"{"kind":"admin","format":"text","offsetMinutes":540}"#)).unwrap()
+        };
+        let res = app.router.clone().oneshot(post(None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let res = app.router.clone().oneshot(post(Some("secret"))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let link = json_body(res).await;
+        let url = link["url"].as_str().unwrap().to_owned();
+        assert!(link["fileName"].as_str().unwrap().ends_with(".txt"));
+
+        let res = call(&app, &url, None).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let disposition = res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().to_owned();
+        assert!(disposition.starts_with("attachment; filename=\"dse-admin-"));
+        let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        assert!(String::from_utf8(body.to_vec()).unwrap().starts_with("# 도트 서버 엔진 로그"));
+        assert_eq!(call(&app, &url, None).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "/api/v1/downloads/nope", None).await.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

@@ -33,7 +33,7 @@ pub use engine::{
     ExternalStatus, GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings,
     OpenFolder, PlayerAction, PlayerActionRequest, PlayerActionResult, PlayerEntry, PlayerGameMode,
     PlayerRef, PlayerSkin, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,
-    ReadLogs, RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
+    ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs, RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
     SkinSettings, SkinSource, SpawnPoint, UnbanPlayer, UpdateCollector, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
     UpdatePropertiesRaw, UpdateUiPreferences, WeatherKind, WorldCopy,
 };

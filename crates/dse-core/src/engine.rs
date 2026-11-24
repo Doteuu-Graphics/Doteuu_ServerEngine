@@ -33,7 +33,7 @@ pub use events::{
     EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,
     UpdateEventSettings,
 };
-pub use logs::ReadLogs;
+pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
 };
@@ -93,6 +93,10 @@ pub struct Engine {
     events: broadcast::Sender<EngineEvent>,
     /// 이벤트 화면을 연 구독자 수 (서버별). 0이면 실시간 이벤트를 만들지 않는다.
     event_watchers: Arc<Mutex<HashMap<InstanceId, usize>>>,
+    /// 로그 화면을 연 구독자 수 (서버별). 0이면 실시간 로그를 보내지 않는다.
+    log_watchers: Arc<Mutex<HashMap<InstanceId, usize>>>,
+    /// 내려받기를 기다리는 로그 내보내기 (표 → 조건)
+    log_exports: Mutex<HashMap<String, logs::PendingExport>>,
     /// 웹훅 주소 같은 비밀값 (D-035)
     secrets: Arc<SecretStore>,
     /// 디스코드 웹훅 전송 (보낼 것이 생길 때 시작)
@@ -209,6 +213,8 @@ impl Engine {
             external_ops: tokio::sync::Mutex::new(()),
             folder_opener: OnceLock::new(),
             event_watchers: Arc::default(),
+            log_watchers: Arc::default(),
+            log_exports: Mutex::default(),
             secrets,
             discord,
             events,

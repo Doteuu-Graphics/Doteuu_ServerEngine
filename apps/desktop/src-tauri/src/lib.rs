@@ -148,6 +148,15 @@ fn open_main_window(app: &AppHandle) {
             }
             tauri::webview::NewWindowResponse::Deny
         })
+        // 로그 내보내기 같은 내려받기는 다운로드 폴더에 저장하고, 끝나면 탐색기로 파일 위치를 보여 준다
+        .on_download(|_webview, event| {
+            if let tauri::webview::DownloadEvent::Finished { path: Some(path), success: true, .. } = event
+                && let Err(e) = tauri_plugin_opener::reveal_item_in_dir(&path)
+            {
+                tracing::warn!("cannot show downloaded file: {e}");
+            }
+            true
+        })
         .build();
     match result {
         Ok(window) => {

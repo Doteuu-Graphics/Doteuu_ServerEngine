@@ -10,6 +10,8 @@ import {
   type EventItem,
   type HostStats,
   type InstanceSummary,
+  type LogEntry,
+  type LogKind,
   type NetworkDiagnosis,
   type ProcessStats,
   type TaskInfo,
@@ -20,6 +22,13 @@ import { PERF_KEEP_MS, type PerfSample } from './perf';
 const CONSOLE_KEEP = 5000;
 /** 이벤트 화면이 받아 두는 실시간 항목 수 */
 const ACTIVITY_KEEP = 1000;
+/** 로그 화면이 받아 두는 실시간 기록 수 */
+const LOG_KEEP = 5000;
+
+export interface LiveLog {
+  kind: LogKind;
+  entry: LogEntry;
+}
 
 class EngineStore {
   info = $state<EngineInfo | null>(null);
@@ -45,17 +54,21 @@ class EngineStore {
   activityVersion = $state(0);
   /** 연결이 밀려 이벤트를 놓쳤을 때 올라간다. 이벤트 화면은 목록을 다시 읽는다. */
   resyncTick = $state(0);
+  /** 실시간 로그를 받을 때마다 올라간다 (기록은 일반 Map에 둔다) */
+  logVersion = $state(0);
 
   #activity = new Map<string, EventItem[]>();
+  #logs = new Map<string, LiveLog[]>();
 
   #perf = new Map<string, PerfSample[]>();
   #perfBreak = new Set<string>();
 
   #consoles = new Map<string, ConsoleLine[]>();
-  #watch: { stats: string | null; console: string | null; events: string | null } = {
+  #watch: { stats: string | null; console: string | null; events: string | null; logs: string | null } = {
     stats: null,
     console: null,
     events: null,
+    logs: null,
   };
   #events = connectEvents(
     (events) => this.#onEvents(events),
@@ -119,16 +132,23 @@ class EngineStore {
     this.perfVersion++;
   }
 
-  /** 보고 있는 인스턴스의 통계·콘솔·이벤트만 구독 (엔진은 구독 중일 때만 샘플링·전송) */
-  watch(stats: string | null, console: string | null, events: string | null = null) {
+  /** 보고 있는 인스턴스의 통계·콘솔·이벤트·로그만 구독 (엔진은 구독 중일 때만 샘플링·전송) */
+  watch(stats: string | null, console: string | null, events: string | null = null, logs: string | null = null) {
     if (this.#watch.events && this.#watch.events !== events) this.#activity.delete(this.#watch.events);
-    this.#watch = { stats, console, events };
+    if (this.#watch.logs && this.#watch.logs !== logs) this.#logs.delete(this.#watch.logs);
+    this.#watch = { stats, console, events, logs };
     this.#events.subscribe({
       stats: stats ? [stats] : [],
       console: console ? [console] : [],
       events: events ? [events] : [],
+      logs: logs ? [logs] : [],
       host: true,
     });
+  }
+
+  /** 구독을 시작한 뒤 받은 실시간 로그 (오래된 것부터) */
+  liveLogs(id: string): LiveLog[] {
+    return this.#logs.get(id) ?? [];
   }
 
   /** 구독을 시작한 뒤 받은 실시간 이벤트 (오래된 것부터) */
@@ -161,6 +181,7 @@ class EngineStore {
   #onEvents(events: EngineEvent[]) {
     let consoleChanged = false;
     let activityChanged = false;
+    let logChanged = false;
     for (const ev of events) {
       switch (ev.type) {
         case 'status':
@@ -217,6 +238,14 @@ class EngineStore {
           activityChanged = true;
           break;
         }
+        case 'log': {
+          const list = this.#logs.get(ev.instanceId) ?? [];
+          list.push({ kind: ev.kind, entry: ev.entry });
+          if (list.length > LOG_KEEP) list.splice(0, list.length - LOG_KEEP);
+          this.#logs.set(ev.instanceId, list);
+          logChanged = true;
+          break;
+        }
         case 'resync':
           this.load();
           if (this.#watch.console) this.loadConsole(this.#watch.console);
@@ -226,6 +255,7 @@ class EngineStore {
     }
     if (consoleChanged) this.consoleVersion++;
     if (activityChanged) this.activityVersion++;
+    if (logChanged) this.logVersion++;
   }
 }
 

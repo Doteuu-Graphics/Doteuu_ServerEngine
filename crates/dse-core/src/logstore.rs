@@ -89,6 +89,9 @@ pub struct LogPage {
     pub damaged: u64,
     /// 항목에 플레이어가 입력한 내용이 섞일 수 있다
     pub untrusted: bool,
+    /// 한 번에 훑는 한도에 걸려 이 시각보다 오래된 기록은 아직 찾지 않았다. `next_before`로 이어서 찾는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub searched_to: Option<u64>,
 }
 
 /// 저장 한도
@@ -460,8 +463,25 @@ impl LogStore {
 
     /// 새 기록부터 오래된 순서로 한 쪽을 읽는다. 디스크를 읽으므로 블로킹 스레드에서 호출한다.
     pub fn read_page(&self, root: &Path, kind: LogKind, before: Option<u64>, limit: usize) -> io::Result<LogPage> {
+        self.scan(root, kind, &LogScan { before, since: None, limit, keep: &|_| true, needle: None, budget: u64::MAX })
+    }
+
+    /// 조건(검색어·기간·훑는 한도)에 맞는 기록을 최근 쪽부터 한 쪽 읽는다
+    pub fn scan(&self, root: &Path, kind: LogKind, scan: &LogScan) -> io::Result<LogPage> {
         self.flush();
-        read_page(&root.join(kind.folder()), kind, before, limit, None, &|_| true)
+        read_page(&root.join(kind.folder()), kind, scan)
+    }
+
+    /// 기간의 맞는 기록을 오래된 것부터 모두 넘긴다. 디스크를 읽으므로 블로킹 스레드에서 호출한다.
+    pub fn export(
+        &self,
+        root: &Path,
+        kind: LogKind,
+        range: &LogRange,
+        out: &mut dyn FnMut(&LogEntry) -> io::Result<bool>,
+    ) -> io::Result<ExportStats> {
+        self.flush();
+        export_dir(&root.join(kind.folder()), range, out)
     }
 
     /// 조건에 맞는 기록만 모아 한 쪽을 읽는다. `since`(마이크로초)보다 오래된 파일은 열지 않는다.
@@ -474,8 +494,7 @@ impl LogStore {
         since: Option<u64>,
         keep: &dyn Fn(&LogEntry) -> bool,
     ) -> io::Result<LogPage> {
-        self.flush();
-        read_page(&root.join(kind.folder()), kind, before, limit, since, keep)
+        self.scan(root, kind, &LogScan { before, since, limit, keep, needle: None, budget: u64::MAX })
     }
 }
 
@@ -483,12 +502,16 @@ impl LogStore {
 /// 이벤트 메뉴의 "기록"·"화면 표시" 설정과 실시간 전송이 여기에 걸린다.
 pub type LogTap = Arc<dyn Fn(LogKind, &LogEntry) -> bool + Send + Sync>;
 
+/// 저장하기로 한 기록을 실시간으로 보는 함수 (로그 메뉴의 실시간 따라가기)
+pub type LogWatch = Arc<dyn Fn(LogKind, &LogEntry) + Send + Sync>;
+
 /// 서버 하나(또는 엔진 전체)의 로그에 쓰는 손잡이
 #[derive(Clone)]
 pub struct LogSink {
     store: Arc<LogStore>,
     root: Arc<Path>,
     tap: Option<LogTap>,
+    watch: Option<LogWatch>,
 }
 
 impl std::fmt::Debug for LogSink {
@@ -499,7 +522,7 @@ impl std::fmt::Debug for LogSink {
 
 impl LogSink {
     pub fn new(store: Arc<LogStore>, root: PathBuf) -> Self {
-        Self { store, root: Arc::from(root), tap: None }
+        Self { store, root: Arc::from(root), tap: None, watch: None }
     }
 
     pub fn with_tap(mut self, tap: LogTap) -> Self {
@@ -507,10 +530,22 @@ impl LogSink {
         self
     }
 
+    pub fn with_watch(mut self, watch: LogWatch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
     fn push_event(&self, kind: LogKind, entry: LogEntry) {
         if self.tap.as_ref().is_none_or(|tap| tap(kind, &entry)) {
-            self.store.push(&self.root, kind, entry);
+            self.keep(kind, entry);
         }
+    }
+
+    fn keep(&self, kind: LogKind, entry: LogEntry) {
+        if let Some(watch) = &self.watch {
+            watch(kind, &entry);
+        }
+        self.store.push(&self.root, kind, entry);
     }
 
     pub fn server_line(&self, stream: ConsoleStream, text: &str) {
@@ -520,8 +555,7 @@ impl LogSink {
             ConsoleStream::Engine => "engine",
             ConsoleStream::Command => "command",
         };
-        self.store.push(
-            &self.root,
+        self.keep(
             LogKind::Server,
             LogEntry { t: unix_micros(), s: source.to_owned(), by: None, m: Some(text.to_owned()), d: None },
         );
@@ -820,87 +854,428 @@ fn segment_reader(segment: &Segment) -> io::Result<Box<dyn BufRead>> {
     })
 }
 
-fn read_page(
-    dir: &Path,
-    kind: LogKind,
-    before: Option<u64>,
-    limit: usize,
-    since: Option<u64>,
-    keep: &dyn Fn(&LogEntry) -> bool,
-) -> io::Result<LogPage> {
-    let limit = limit.clamp(1, MAX_LOG_PAGE);
-    let before = before.unwrap_or(u64::MAX);
-    let since = since.unwrap_or(0);
-    let segments = list_segments(dir)?;
-    let mut collected: VecDeque<LogEntry> = VecDeque::new();
-    let mut damaged = 0;
-    let mut more = false;
-    for segment in segments.iter().rev().filter(|s| s.first_t < before) {
-        let want = limit + 1 - collected.len();
-        let mut window: VecDeque<LogEntry> = VecDeque::with_capacity(want.min(64));
-        let mut reader = segment_reader(segment)?;
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            let read = reader.by_ref().take(MAX_READ_LINE).read_until(b'\n', &mut line);
-            match read {
-                Ok(0) => break,
-                Ok(_) => {}
-                // 끝이 잘린 압축본은 읽은 데까지만 쓴다
-                Err(_) => {
-                    damaged += 1;
-                    break;
-                }
+/// 거꾸로 읽을 때 한 번에 읽는 크기
+const SCAN_CHUNK: u64 = 64 * 1024;
+/// 이분 탐색을 그만두는 구간 크기. 남은 구간은 줄 단위로 훑는다.
+const PROBE_SPAN: u64 = 64 * 1024;
+/// 검색 한 번이 훑는 기본 한도 (압축을 푼 크기). 넘으면 거기까지 찾은 결과를 돌려주고 이어서 찾게 한다.
+pub const DEFAULT_SCAN_BUDGET: u64 = 64 * 1024 * 1024;
+
+/// 최근 쪽부터 한 쪽을 읽는 조건
+pub struct LogScan<'a> {
+    /// 이 시각(마이크로초)보다 오래된 기록만
+    pub before: Option<u64>,
+    /// 이 시각 이후 기록만. 더 오래된 파일은 열지 않는다.
+    pub since: Option<u64>,
+    pub limit: usize,
+    pub keep: &'a dyn Fn(&LogEntry) -> bool,
+    /// 줄 원문(ASCII만 소문자로 바꿈)에 이 바이트열이 없으면 풀어 보지 않고 건너뛴다.
+    /// `keep`이 받아들이는 기록의 원문에는 반드시 들어 있어야 한다.
+    pub needle: Option<&'a [u8]>,
+    /// 훑을 최대 바이트 (압축을 푼 크기)
+    pub budget: u64,
+}
+
+/// 줄 앞부분에서 시각만 빨리 읽는다 (`xxxxxxxx {"t":123,...`). 체크섬은 보지 않는다.
+fn peek_t(line: &[u8]) -> Option<u64> {
+    let rest = line.get(9..)?.strip_prefix(b"{\"t\":")?;
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || digits > 20 {
+        return None;
+    }
+    std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()
+}
+
+/// `needle`은 ASCII 소문자. 줄의 ASCII만 소문자로 바꿔 비교한다.
+fn contains_folded(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    if hay.len() < needle.len() {
+        return false;
+    }
+    (0..=hay.len() - needle.len()).any(|at| {
+        hay[at].to_ascii_lowercase() == first
+            && hay[at + 1..at + needle.len()].iter().zip(rest).all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
+}
+
+enum Seen {
+    /// `before` 이후 기록
+    TooNew,
+    /// `since` 이전 기록
+    TooOld,
+    Skipped(u64),
+    Damaged,
+    Hit(LogEntry),
+}
+
+fn examine(keep: &dyn Fn(&LogEntry) -> bool, needle: Option<&[u8]>, before: u64, since: u64, line: &[u8]) -> Seen {
+    if let Some(t) = peek_t(line) {
+        if t >= before {
+            return Seen::TooNew;
+        }
+        if t >= since
+            && let Some(needle) = needle
+            && !contains_folded(line, needle)
+        {
+            return Seen::Skipped(t);
+        }
+    }
+    let Some(entry) = decode(line) else { return Seen::Damaged };
+    if entry.t >= before {
+        Seen::TooNew
+    } else if entry.t < since {
+        Seen::TooOld
+    } else if keep(&entry) {
+        Seen::Hit(entry)
+    } else {
+        Seen::Skipped(entry.t)
+    }
+}
+
+/// 앞에서부터 한 줄씩(줄바꿈 제외) 넘긴다. `each`가 false를 돌려주면 멈춘다. 잘리거나 너무 긴 줄 수를 돌려준다.
+fn read_lines(reader: &mut dyn BufRead, each: &mut dyn FnMut(&[u8]) -> io::Result<bool>) -> io::Result<u64> {
+    let mut broken = 0;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match Read::take(&mut *reader, MAX_READ_LINE).read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            // 끝이 잘린 압축본은 읽은 데까지만 쓴다
+            Err(_) => {
+                broken += 1;
+                break;
             }
-            if line.last() != Some(&b'\n') {
-                damaged += 1;
-                if line.len() as u64 == MAX_READ_LINE {
-                    let mut rest = Vec::new();
-                    loop {
-                        rest.clear();
-                        let more_of_line = reader.by_ref().take(MAX_READ_LINE).read_until(b'\n', &mut rest)?;
-                        if more_of_line == 0 || rest.last() == Some(&b'\n') {
-                            break;
-                        }
+        }
+        if line.last() != Some(&b'\n') {
+            broken += 1;
+            if line.len() as u64 == MAX_READ_LINE {
+                let mut rest = Vec::new();
+                loop {
+                    rest.clear();
+                    let more_of_line = Read::take(&mut *reader, MAX_READ_LINE).read_until(b'\n', &mut rest)?;
+                    if more_of_line == 0 || rest.last() == Some(&b'\n') {
+                        break;
                     }
                 }
-                continue;
             }
-            match decode(&line[..line.len() - 1]) {
-                Some(entry) if entry.t < before && entry.t >= since && keep(&entry) => {
-                    if window.len() == want {
+            continue;
+        }
+        if !each(&line[..line.len() - 1])? {
+            break;
+        }
+    }
+    Ok(broken)
+}
+
+/// `target` 앞뒤의 줄 경계를 이분 탐색으로 찾는다. `lo` 앞의 줄은 모두 `target`보다 오래됐고,
+/// `hi`부터의 줄은 모두 `target` 이상이다. 시각은 파일 안에서 항상 증가한다.
+fn bounds_of(file: &mut File, len: u64, target: u64) -> io::Result<(u64, u64)> {
+    let (mut lo, mut hi) = (0u64, len);
+    let mut window = Vec::new();
+    while hi - lo > PROBE_SPAN {
+        let mid = lo + (hi - lo) / 2;
+        let read_to = hi.min(mid + SCAN_CHUNK);
+        window.resize((read_to - mid) as usize, 0);
+        file.seek(SeekFrom::Start(mid))?;
+        file.read_exact(&mut window)?;
+        // mid가 걸친 줄은 건너뛰고 다음 줄부터 체크섬이 맞는 첫 줄을 찾는다
+        let mut probe = None;
+        let mut at = window.iter().position(|b| *b == b'\n').map(|p| p + 1);
+        while let Some(start) = at {
+            let Some(len) = window[start..].iter().position(|b| *b == b'\n') else { break };
+            if let Some(entry) = decode(&window[start..start + len]) {
+                probe = Some((mid + start as u64, mid + (start + len + 1) as u64, entry.t));
+                break;
+            }
+            at = Some(start + len + 1);
+        }
+        match probe {
+            Some((_, end, t)) if t < target => lo = end,
+            Some((start, _, _)) => hi = start,
+            // 구간 끝까지 읽을 수 있는 줄이 없다
+            None if read_to == hi => hi = mid,
+            // 손상이 길게 이어진다. 남은 구간은 줄 단위로 훑는다.
+            None => break,
+        }
+    }
+    Ok((lo, hi))
+}
+
+/// 파일을 끝에서부터 한 줄씩 읽는다 (줄바꿈 제외)
+struct ReverseLines {
+    file: File,
+    /// 아직 읽지 않은 앞부분의 끝
+    pos: u64,
+    /// `buf[..stop]`이 아직 돌려주지 않은 부분. 비어 있지 않으면 항상 줄바꿈으로 끝난다.
+    buf: Vec<u8>,
+    stop: usize,
+    /// 디스크에서 읽은 바이트
+    read: u64,
+    /// 너무 길어 건너뛴 줄
+    oversized: u64,
+    /// 너무 긴 줄의 앞부분을 버리는 중
+    skipping: bool,
+}
+
+impl ReverseLines {
+    /// `end` 앞의 마지막 줄바꿈까지만 읽는다. 그 뒤는 쓰는 중인 조각이다.
+    fn new(file: File, end: u64) -> Self {
+        Self { file, pos: end, buf: Vec::new(), stop: 0, read: 0, oversized: 0, skipping: true }
+    }
+
+    fn read_chunk(&mut self) -> io::Result<Vec<u8>> {
+        let start = self.pos.saturating_sub(SCAN_CHUNK);
+        let mut chunk = vec![0; (self.pos - start) as usize];
+        self.file.seek(SeekFrom::Start(start))?;
+        self.file.read_exact(&mut chunk)?;
+        self.read += chunk.len() as u64;
+        self.pos = start;
+        Ok(chunk)
+    }
+
+    fn next_line(&mut self) -> io::Result<Option<&[u8]>> {
+        loop {
+            if self.stop > 0 {
+                let body_end = self.stop - 1;
+                if let Some(nl) = self.buf[..body_end].iter().rposition(|b| *b == b'\n') {
+                    self.stop = nl + 1;
+                    return Ok(Some(&self.buf[nl + 1..body_end]));
+                }
+                if self.pos == 0 {
+                    self.stop = 0;
+                    return Ok(Some(&self.buf[..body_end]));
+                }
+                if body_end as u64 > MAX_READ_LINE {
+                    self.oversized += 1;
+                    self.stop = 0;
+                    self.skipping = true;
+                }
+            }
+            if self.pos == 0 {
+                return Ok(None);
+            }
+            let mut chunk = self.read_chunk()?;
+            if self.skipping {
+                // 끝 조각(또는 너무 긴 줄의 앞부분)은 다음 줄바꿈까지 버린다
+                let Some(nl) = chunk.iter().rposition(|b| *b == b'\n') else { continue };
+                chunk.truncate(nl + 1);
+                self.skipping = false;
+            } else {
+                chunk.extend_from_slice(&self.buf[..self.stop]);
+            }
+            self.stop = chunk.len();
+            self.buf = chunk;
+        }
+    }
+}
+
+enum End {
+    /// 파일을 다 읽었다
+    Exhausted,
+    /// 필요한 만큼 모았다
+    Full,
+    /// 기간의 시작에 닿았다
+    Old,
+    /// 훑는 한도에 걸렸다. 이 시각보다 오래된 기록은 아직 보지 않았다.
+    Budget(u64),
+}
+
+struct Collect<'s, 'a> {
+    scan: &'s LogScan<'a>,
+    before: u64,
+    since: u64,
+    /// 다음 쪽이 있는지 알려고 하나 더 모은다
+    want: usize,
+    /// 최근 것이 앞
+    found: Vec<LogEntry>,
+    damaged: u64,
+    scanned: u64,
+}
+
+impl Collect<'_, '_> {
+    fn seen(&self, line: &[u8]) -> Seen {
+        examine(self.scan.keep, self.scan.needle, self.before, self.since, line)
+    }
+
+    /// 압축하지 않은 파일은 끝에서부터 읽어, 최근 기록은 파일 크기와 상관없이 빨리 읽는다
+    fn plain(&mut self, path: &Path) -> io::Result<End> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let end = if self.before == u64::MAX || len <= PROBE_SPAN { len } else { bounds_of(&mut file, len, self.before)?.1 };
+        let mut lines = ReverseLines::new(file, end);
+        let base = self.scanned;
+        let mut oldest = None;
+        let result = loop {
+            let Some(line) = lines.next_line()? else { break End::Exhausted };
+            match self.seen(line) {
+                Seen::TooNew => {}
+                Seen::TooOld => break End::Old,
+                Seen::Damaged => self.damaged += 1,
+                Seen::Skipped(t) => oldest = Some(t),
+                Seen::Hit(entry) => {
+                    oldest = Some(entry.t);
+                    self.found.push(entry);
+                    if self.found.len() >= self.want {
+                        break End::Full;
+                    }
+                }
+            }
+            if base + lines.read >= self.scan.budget
+                && let Some(t) = oldest
+            {
+                break End::Budget(t);
+            }
+        };
+        self.scanned = base + lines.read;
+        self.damaged += lines.oversized;
+        Ok(result)
+    }
+
+    /// 압축본은 처음부터 풀어 읽고 맞는 기록 중 최근 것만 남긴다
+    fn compressed(&mut self, segment: &Segment) -> io::Result<End> {
+        let need = self.want - self.found.len();
+        let mut window: VecDeque<LogEntry> = VecDeque::with_capacity(need.min(64));
+        let mut reader = segment_reader(segment)?;
+        let (mut bytes, mut damaged) = (0u64, 0u64);
+        let broken = read_lines(&mut *reader, &mut |line| {
+            bytes += line.len() as u64 + 1;
+            match self.seen(line) {
+                // 뒤는 모두 더 최근이다
+                Seen::TooNew => return Ok(false),
+                Seen::Damaged => damaged += 1,
+                Seen::Hit(entry) => {
+                    if window.len() == need {
                         window.pop_front();
                     }
                     window.push_back(entry);
                 }
-                Some(_) => {}
-                None => damaged += 1,
+                Seen::TooOld | Seen::Skipped(_) => {}
             }
-        }
-        for entry in window.into_iter().rev() {
-            collected.push_front(entry);
-        }
-        if collected.len() > limit {
-            more = true;
-            break;
+            Ok(true)
+        })?;
+        self.scanned += bytes;
+        self.damaged += damaged + broken;
+        self.found.extend(window.into_iter().rev());
+        Ok(if self.found.len() >= self.want { End::Full } else { End::Exhausted })
+    }
+}
+
+fn read_page(dir: &Path, kind: LogKind, scan: &LogScan) -> io::Result<LogPage> {
+    let limit = scan.limit.clamp(1, MAX_LOG_PAGE);
+    let mut collect = Collect {
+        scan,
+        before: scan.before.unwrap_or(u64::MAX),
+        since: scan.since.unwrap_or(0),
+        want: limit + 1,
+        found: Vec::new(),
+        damaged: 0,
+        scanned: 0,
+    };
+    let segments = list_segments(dir)?;
+    let older: Vec<&Segment> = segments.iter().rev().filter(|s| s.first_t < collect.before).collect();
+    let mut searched_to = None;
+    for (index, segment) in older.iter().enumerate() {
+        let end = if segment.compressed { collect.compressed(segment)? } else { collect.plain(&segment.path)? };
+        match end {
+            End::Full | End::Old => break,
+            End::Budget(t) => {
+                searched_to = Some(t);
+                break;
+            }
+            End::Exhausted => {}
         }
         // 이 파일이 기간의 시작보다 먼저 시작했으면 더 오래된 파일에는 맞는 기록이 없다
-        if segment.first_t <= since {
+        if segment.first_t <= collect.since {
+            break;
+        }
+        if collect.scanned >= scan.budget && index + 1 < older.len() {
+            searched_to = Some(segment.first_t);
             break;
         }
     }
-    if collected.len() > limit {
-        more = true;
-        let extra = collected.len() - limit;
-        collected.drain(..extra);
+    let mut entries = collect.found;
+    let more = entries.len() > limit;
+    entries.truncate(limit);
+    entries.reverse();
+    if more {
+        searched_to = None;
     }
-    let entries: Vec<LogEntry> = collected.into();
     Ok(LogPage {
-        next_before: if more { entries.first().map(|e| e.t) } else { None },
+        next_before: if more { entries.first().map(|e| e.t) } else { searched_to },
         entries,
-        damaged,
+        damaged: collect.damaged,
         untrusted: kind != LogKind::Admin,
+        searched_to,
     })
+}
+
+/// 내보내기 조건: `[since, until)` 기간에서 `keep`이 받아들이는 기록
+pub struct LogRange<'a> {
+    pub since: Option<u64>,
+    pub until: Option<u64>,
+    pub keep: &'a dyn Fn(&LogEntry) -> bool,
+    /// [`LogScan::needle`]과 같다
+    pub needle: Option<&'a [u8]>,
+}
+
+/// 내보내기 결과
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExportStats {
+    pub entries: u64,
+    pub damaged: u64,
+}
+
+/// 오래된 것부터 조건에 맞는 기록을 모두 넘긴다. `out`이 false를 돌려주면 멈춘다.
+fn export_dir(dir: &Path, range: &LogRange, out: &mut dyn FnMut(&LogEntry) -> io::Result<bool>) -> io::Result<ExportStats> {
+    let since = range.since.unwrap_or(0);
+    let until = range.until.unwrap_or(u64::MAX);
+    let segments = list_segments(dir)?;
+    let mut stats = ExportStats::default();
+    for (index, segment) in segments.iter().enumerate() {
+        // 다음 파일이 기간 시작 전에 시작하면 이 파일의 기록은 모두 기간 밖이다
+        if segments.get(index + 1).is_some_and(|next| next.first_t <= since) {
+            continue;
+        }
+        if segment.first_t >= until {
+            break;
+        }
+        let mut reader: Box<dyn BufRead> = if segment.compressed {
+            segment_reader(segment)?
+        } else {
+            let mut file = File::open(&segment.path)?;
+            let len = file.metadata()?.len();
+            let start = if since == 0 || len <= PROBE_SPAN { 0 } else { bounds_of(&mut file, len, since)?.0 };
+            file.seek(SeekFrom::Start(start))?;
+            Box::new(BufReader::new(file.take(len - start)))
+        };
+        let mut stop = false;
+        let broken = read_lines(&mut *reader, &mut |line| match examine(range.keep, range.needle, until, since, line) {
+            Seen::TooNew => {
+                stop = true;
+                Ok(false)
+            }
+            Seen::Damaged => {
+                stats.damaged += 1;
+                Ok(true)
+            }
+            Seen::Hit(entry) => {
+                stats.entries += 1;
+                if out(&entry)? {
+                    Ok(true)
+                } else {
+                    stop = true;
+                    Ok(false)
+                }
+            }
+            Seen::TooOld | Seen::Skipped(_) => Ok(true),
+        })?;
+        stats.damaged += broken;
+        if stop {
+            break;
+        }
+    }
+    Ok(stats)
 }
 
 #[cfg(test)]
@@ -919,6 +1294,10 @@ mod tests {
 
     fn fast() -> LogLimits {
         LogLimits { min_flush: Duration::from_millis(1), ..LogLimits::default() }
+    }
+
+    fn plain_scan(before: Option<u64>, limit: usize) -> LogScan<'static> {
+        LogScan { before, since: None, limit, keep: &|_| true, needle: None, budget: u64::MAX }
     }
 
     fn texts(page: &LogPage) -> Vec<&str> {
@@ -1022,7 +1401,7 @@ mod tests {
         let second = bytes.iter().position(|b| *b == b'\n').unwrap() + 20;
         bytes[second] ^= 1;
         fs::write(&path, bytes).unwrap();
-        let page = read_page(&root.join("server"), LogKind::Server, None, 10, None, &|_| true).unwrap();
+        let page = read_page(&root.join("server"), LogKind::Server, &plain_scan(None, 10)).unwrap();
         assert_eq!(texts(&page), ["line 0", "line 2"]);
         assert_eq!(page.damaged, 1);
     }
@@ -1192,6 +1571,227 @@ mod tests {
         );
     }
 
+    /// 쪽을 넘기며 모두 읽는다 (오래된 것부터)
+    fn read_all(scan: &dyn Fn(Option<u64>) -> LogPage) -> Vec<LogEntry> {
+        let mut all: Vec<LogEntry> = Vec::new();
+        let mut before = None;
+        loop {
+            let mut page = scan(before);
+            page.entries.append(&mut all);
+            all = page.entries;
+            before = page.next_before;
+            if before.is_none() {
+                return all;
+            }
+        }
+    }
+
+    #[test]
+    fn reading_backwards_matches_every_line_of_a_large_file() {
+        let (_tmp, store, sink, root) = fixture(fast());
+        // 줄 길이를 바꿔 덩어리 경계가 줄 중간에 걸리게 한다
+        for i in 0..6_000 {
+            sink.server_line(ConsoleStream::Stdout, &format!("line {i} {}", "가나다".repeat(i % 40)));
+        }
+        store.flush();
+        assert!(fs::metadata(active_file(&root)).unwrap().len() > 4 * SCAN_CHUNK);
+        let all = read_all(&|before| store.read_page(&root, LogKind::Server, before, 333).unwrap());
+        assert_eq!(all.len(), 6_000);
+        for (i, entry) in all.iter().enumerate() {
+            assert!(entry.m.as_deref().unwrap().starts_with(&format!("line {i} ")));
+        }
+        // 중간 시각에서 시작해도 이분 탐색이 정확한 위치를 찾는다
+        let middle = all[3_210].t;
+        let page = store.read_page(&root, LogKind::Server, Some(middle), 5).unwrap();
+        assert_eq!(page.entries.last().unwrap().t, all[3_209].t);
+        assert_eq!(page.entries.len(), 5);
+    }
+
+    #[test]
+    fn search_skips_non_matching_lines_and_stops_at_the_budget() {
+        let limits = LogLimits { segment_bytes: 64 * 1024, ..fast() };
+        let (_tmp, store, sink, root) = fixture(limits);
+        for i in 0..3_000 {
+            let text = if i % 500 == 7 { format!("Player connected: Alex_{i}") } else { format!("noise line {i}") };
+            sink.server_line(ConsoleStream::Stdout, &text);
+        }
+        store.flush();
+        wait_maintenance(&store);
+        let needle = b"alex".to_vec();
+        let keep = |e: &LogEntry| e.m.as_deref().is_some_and(|m| m.to_lowercase().contains("alex"));
+        let search = |before, budget| {
+            store
+                .scan(&root, LogKind::Server, &LogScan { before, since: None, limit: 50, keep: &keep, needle: Some(&needle), budget })
+                .unwrap()
+        };
+        let page = search(None, u64::MAX);
+        assert_eq!(texts(&page), ["Player connected: Alex_7", "Player connected: Alex_507", "Player connected: Alex_1007", "Player connected: Alex_1507", "Player connected: Alex_2007", "Player connected: Alex_2507"]);
+        assert_eq!(page.searched_to, None);
+        assert_eq!(page.next_before, None);
+
+        // 작은 한도로 찾으면 이어서 찾을 위치를 돌려주고, 이어 찾은 결과를 합치면 같다
+        let found = read_all(&|before| {
+            let page = search(before, 20 * 1024);
+            if page.next_before.is_some() {
+                assert!(page.searched_to.is_some());
+            }
+            page
+        });
+        assert_eq!(found.len(), 6);
+        assert!(found.windows(2).all(|w| w[0].t < w[1].t));
+    }
+
+    #[test]
+    fn export_streams_the_period_in_order() {
+        let limits = LogLimits { segment_bytes: 8 * 1024, ..fast() };
+        let (_tmp, store, sink, root) = fixture(limits);
+        for i in 0..1_000 {
+            sink.server_line(ConsoleStream::Stdout, &format!("export line {i}"));
+        }
+        store.flush();
+        wait_maintenance(&store);
+        let all = read_all(&|before| store.read_page(&root, LogKind::Server, before, 500).unwrap());
+        let (since, until) = (all[123].t, all[877].t);
+        let mut out = Vec::new();
+        let stats = store
+            .export(&root, LogKind::Server, &LogRange { since: Some(since), until: Some(until), keep: &|_| true, needle: None }, &mut |e| {
+                out.push(e.m.clone().unwrap());
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(stats.entries, 754);
+        assert_eq!(out.first().unwrap(), "export line 123");
+        assert_eq!(out.last().unwrap(), "export line 876");
+
+        // 받는 쪽이 멈추면 더 읽지 않는다
+        let mut taken = 0;
+        let stats = store
+            .export(&root, LogKind::Server, &LogRange { since: None, until: None, keep: &|_| true, needle: Some(b"line 9") }, &mut |_| {
+                taken += 1;
+                Ok(taken < 3)
+            })
+            .unwrap();
+        assert_eq!((taken, stats.entries), (3, 3));
+    }
+
+    #[test]
+    fn overly_long_and_torn_lines_are_skipped_backwards() {
+        let (_tmp, store, sink, root) = fixture(fast());
+        sink.server_line(ConsoleStream::Stdout, "before");
+        store.flush();
+        let path = active_file(&root);
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&vec![b'x'; (MAX_READ_LINE + 3 * SCAN_CHUNK) as usize]).unwrap();
+        file.write_all(b"\n").unwrap();
+        drop(file);
+        // 다음 줄은 정상 기록, 마지막 조각은 쓰는 중인 줄처럼 둔다
+        let good = encode(&LogEntry { t: u64::MAX / 2, s: "stdout".into(), by: None, m: Some("after".into()), d: None });
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&good).unwrap();
+        file.write_all(b"1234abcd {\"t\":").unwrap();
+        drop(file);
+        let page = read_page(&root.join("server"), LogKind::Server, &plain_scan(None, 10)).unwrap();
+        assert_eq!(texts(&page), ["before", "after"]);
+        assert_eq!(page.damaged, 1);
+    }
+
+    #[test]
+    fn peek_and_fold_helpers() {
+        let line = encode(&LogEntry { t: 1_234_567, s: "stdout".into(), by: None, m: Some("Hello 세계".into()), d: None });
+        let body = &line[..line.len() - 1];
+        assert_eq!(peek_t(body), Some(1_234_567));
+        assert_eq!(peek_t(b"00000000 {\"s\":1}"), None);
+        assert!(contains_folded(body, b"hello"));
+        assert!(contains_folded(body, "세계".as_bytes()));
+        assert!(!contains_folded(body, b"bye"));
+        assert!(contains_folded(b"", b""));
+    }
+
+    /// 큰 로그 실측용. `cargo test --release -p dse-core --lib large_log_reads -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement"]
+    fn large_log_reads() {
+        let (_tmp, store, sink, root) = fixture(LogLimits::default());
+        let text = "[2026-11-24 12:00:00:000 INFO] Player connected: Steve, xuid: 2535400000000000, a typical line";
+        let start = Instant::now();
+        for i in 0..800_000u32 {
+            if i == 123_456 {
+                sink.server_line(ConsoleStream::Stdout, "a rare needle line");
+            }
+            sink.server_line(ConsoleStream::Stdout, text);
+            if i % 10_000 == 0 {
+                store.flush();
+            }
+        }
+        store.flush();
+        wait_maintenance(&store);
+        let dir = root.join("server");
+        let segments = list_segments(&dir).unwrap();
+        let total: u64 = segments.iter().map(|s| fs::metadata(&s.path).unwrap().len()).sum();
+        let active = segments.last().unwrap();
+        println!(
+            "wrote in {:?}: {} files, {:.1} MB on disk, active {:.1} MB",
+            start.elapsed(),
+            segments.len(),
+            total as f64 / 1e6,
+            fs::metadata(&active.path).unwrap().len() as f64 / 1e6
+        );
+        let time = |label: &str, f: &dyn Fn() -> usize| {
+            let mut runs: Vec<Duration> = (0..5)
+                .map(|_| {
+                    let at = Instant::now();
+                    let n = f();
+                    assert!(n > 0, "{label} found nothing");
+                    at.elapsed()
+                })
+                .collect();
+            runs.sort();
+            println!("{label}: median {:?}", runs[2]);
+        };
+        time("latest 200 lines", &|| store.read_page(&root, LogKind::Server, None, 200).unwrap().entries.len());
+        let latest = store.read_page(&root, LogKind::Server, None, 200).unwrap();
+        let mid_active = (active.first_t + latest.entries[0].t) / 2;
+        time("200 lines from the middle of the active file", &|| {
+            store.read_page(&root, LogKind::Server, Some(mid_active), 200).unwrap().entries.len()
+        });
+        // 압축본의 끝부분: 파일 하나를 모두 풀어야 한다
+        let older = active.first_t;
+        time("200 lines from a compressed file", &|| {
+            store.read_page(&root, LogKind::Server, Some(older), 200).unwrap().entries.len()
+        });
+        time("whole active file forward (old way of reading the latest page)", &|| {
+            let mut n = 0;
+            let mut reader = segment_reader(active).unwrap();
+            read_lines(&mut *reader, &mut |line| {
+                n += usize::from(decode(line).is_some());
+                Ok(true)
+            })
+            .unwrap();
+            n
+        });
+        let needle = b"rare needle".to_vec();
+        let keep = |e: &LogEntry| e.m.as_deref().is_some_and(|m| m.contains("rare needle"));
+        time("search one budget (64 MB)", &|| {
+            let scan = LogScan { before: None, since: None, limit: 200, keep: &keep, needle: Some(&needle), budget: DEFAULT_SCAN_BUDGET };
+            let page = store.scan(&root, LogKind::Server, &scan).unwrap();
+            usize::from(page.searched_to.is_some()) + page.entries.len()
+        });
+        time("search everything", &|| {
+            let scan = LogScan { before: None, since: None, limit: 200, keep: &keep, needle: Some(&needle), budget: u64::MAX };
+            store.scan(&root, LogKind::Server, &scan).unwrap().entries.len()
+        });
+        time("export everything as JSON lines", &|| {
+            let mut bytes = 0;
+            let stats = store
+                .export(&root, LogKind::Server, &LogRange { since: None, until: None, keep: &|_| true, needle: None }, &mut |e| {
+                    bytes += serde_json::to_vec(e).unwrap().len();
+                    Ok(true)
+                })
+                .unwrap();
+            stats.entries as usize
+        });
+    }
+
     #[test]
     fn clock_going_backwards_keeps_order() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1203,7 +1803,7 @@ mod tests {
             file.append(LogEntry { t, s: "stdout".into(), by: None, m: None, d: None }, &limits).unwrap();
         }
         file.commit().unwrap();
-        let page = read_page(&root.join("server"), LogKind::Server, None, 10, None, &|_| true).unwrap();
+        let page = read_page(&root.join("server"), LogKind::Server, &plain_scan(None, 10)).unwrap();
         assert_eq!(page.entries.iter().map(|e| e.t).collect::<Vec<_>>(), [100, 101, 102, 200]);
     }
 }
