@@ -721,6 +721,9 @@ impl InstanceRuntime {
                     {
                         self.state.lock().expect("run state").running_since = Some(Instant::now());
                         self.set_status(InstanceStatus::Running);
+                        if let Some(log) = &self.log {
+                            log.activity("server.started", None, None);
+                        }
                         self.greet_collector();
                     }
                     if kind == ConsoleStream::Stdout {
@@ -774,6 +777,10 @@ impl InstanceRuntime {
         }
 
         let code_text = code.map_or("알 수 없음".into(), |c| c.to_string());
+        if let Some(log) = &self.log {
+            let kind = if requested || clean { "server.stopped" } else { "server.crashed" };
+            log.activity(kind, None, code.map(|c| serde_json::json!({ "n": c })));
+        }
         if requested {
             self.engine_line(format!("서버가 종료되었습니다 (종료 코드 {code_text})"));
             self.set_status(InstanceStatus::Stopped);
@@ -1022,7 +1029,8 @@ impl InstanceRuntime {
                     gone = true;
                     break;
                 }
-                let _ = this.ask(&command, is_kick_reply, false, KICK_REPLY_WAIT).await;
+                // 접속 직후에는 아직 대상이 없어 실패하는 시도가 많다. 시도마다 콘솔에 남기지 않고 결과만 남긴다.
+                let _ = this.ask(&command, is_kick_reply, true, KICK_REPLY_WAIT).await;
             }
             if !gone {
                 tokio::time::sleep(KICK_SETTLE).await;
@@ -1031,7 +1039,10 @@ impl InstanceRuntime {
             this.kicking.lock().expect("kicking").remove(&key);
             if !gone {
                 this.engine_line(format!("밴된 플레이어를 내보내지 못했습니다: {}", player.name));
-            } else if is_here(&this) {
+            } else {
+                this.engine_line(format!("밴된 플레이어를 내보냈습니다: {}", player.name));
+            }
+            if gone && is_here(&this) {
                 // 표시를 지우는 사이에 다시 들어온 경우
                 this.kick_until_gone(player, message);
             }

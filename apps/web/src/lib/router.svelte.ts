@@ -5,6 +5,7 @@ import type { PixelIconName } from './pixelArt';
 export type ServerSection =
   | 'overview'
   | 'console'
+  | 'events'
   | 'players'
   | 'tuning'
   | 'properties'
@@ -22,6 +23,7 @@ export type Route =
 export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixel: PixelIconName }[] = [
   { id: 'overview', label: '개요', icon: 'overview', pixel: 'compass' },
   { id: 'console', label: '콘솔', icon: 'console', pixel: 'book' },
+  { id: 'events', label: '이벤트', icon: 'bell', pixel: 'bell' },
   { id: 'players', label: '플레이어', icon: 'users', pixel: 'head' },
   { id: 'tuning', label: '조정', icon: 'tune', pixel: 'clock' },
   { id: 'properties', label: '서버 설정', icon: 'sliders', pixel: 'anvil' },
@@ -66,18 +68,32 @@ class Router {
   route = $state<Route>(parseRoute(location.hash));
   /** 설정에서 나갈 때 돌아갈 메인 화면 */
   settingsExit = $state<string>(href.dashboard);
-  #guard: (() => boolean) | null = null;
+  #guard: (() => boolean | Promise<boolean>) | null = null;
+  /** 확인 창에서 허락한 이동은 다시 묻지 않는다 */
+  #approved = false;
   // 첫 주소의 #token=... 이 되돌리기로 다시 나타나지 않도록 화면 경로만 기억한다
   #current = location.hash.startsWith('#/') ? location.hash : '';
 
   constructor() {
     this.#remember(this.route);
     window.addEventListener('hashchange', () => {
-      // 저장하지 않은 변경이 있어 사용자가 이동을 취소하면 주소를 되돌린다
-      if (this.#guard && !this.#guard()) {
-        history.replaceState(null, '', this.#current || location.pathname + location.search);
-        return;
+      const target = location.hash;
+      // 저장하지 않은 변경이 있으면 주소를 되돌려 두고, 사용자가 허락하면 다시 이동한다
+      if (this.#guard && !this.#approved) {
+        const verdict = this.#guard();
+        if (verdict !== true) {
+          history.replaceState(null, '', this.#current || location.pathname + location.search);
+          if (verdict !== false) {
+            verdict.then((ok) => {
+              if (!ok) return;
+              this.#approved = true;
+              location.hash = target;
+            });
+          }
+          return;
+        }
       }
+      this.#approved = false;
       this.#current = location.hash;
       this.route = parseRoute(location.hash);
       this.#remember(this.route);
@@ -85,7 +101,7 @@ class Router {
   }
 
   /** 화면을 떠나기 전 확인 함수를 등록한다. 돌려준 함수를 호출하면 해제된다. */
-  setGuard(guard: () => boolean): () => void {
+  setGuard(guard: () => boolean | Promise<boolean>): () => void {
     this.#guard = guard;
     return () => {
       if (this.#guard === guard) this.#guard = null;

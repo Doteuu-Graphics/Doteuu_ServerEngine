@@ -2,6 +2,7 @@ mod bans;
 mod collector;
 mod control;
 mod create;
+pub mod events;
 mod external;
 mod logs;
 mod manage;
@@ -26,6 +27,10 @@ use tokio::sync::broadcast;
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
+pub use events::{
+    EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,
+    UpdateEventSettings,
+};
 pub use logs::ReadLogs;
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
@@ -83,6 +88,8 @@ pub struct Engine {
     /// 외부 스킨 서비스에 한 번에 하나의 조회만 보낸다
     skin_lookup_lane: tokio::sync::Mutex<()>,
     events: broadcast::Sender<EngineEvent>,
+    /// 이벤트 화면을 연 구독자 수 (서버별). 0이면 실시간 이벤트를 만들지 않는다.
+    event_watchers: Arc<Mutex<HashMap<InstanceId, usize>>>,
     /// 자원 사용량 샘플링 (구독 중일 때만)
     stats: Arc<StatsHub>,
     /// 외부 공개 변경을 한 번에 하나씩 처리
@@ -187,6 +194,7 @@ impl Engine {
             stats: StatsHub::new(events.clone(), pid_of),
             external_ops: tokio::sync::Mutex::new(()),
             folder_opener: OnceLock::new(),
+            event_watchers: Arc::default(),
             events,
         })
     }

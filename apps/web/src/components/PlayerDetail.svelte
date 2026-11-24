@@ -12,7 +12,8 @@
     type PlayerSession,
     type SkinModel,
   } from '../lib/api';
-  import { PERMISSION_LABEL, friendlyError } from '../lib/labels';
+  import { askConfirm } from '../lib/confirm.svelte';
+  import { PERMISSION_HELP, PERMISSION_LABEL, friendlyError } from '../lib/labels';
   import {
     COMMON_ITEMS,
     EFFECTS,
@@ -63,9 +64,8 @@
     onClose: () => void;
   } = $props();
 
-  const LEVELS: PermissionLevel[] = ['visitor', 'member', 'operator'];
   const CREATIVE_WARNING =
-    '크리에이티브로 바꾸면 이 월드에서 업적을 더 이상 얻지 못할 수 있고 되돌릴 수 없어요. 계속할까요?';
+    '크리에이티브로 바꾸면 이 월드에서 업적을 더 이상 얻지 못할 수 있고 되돌릴 수 없어요.';
 
   type ViewerProps = { skin: LoadedSkin; model: SkinModel; label: string; onUnavailable: () => void };
 
@@ -172,7 +172,7 @@
   }
 
   async function setMode(mode: PlayerGameMode, label: string) {
-    if (!player.name || (mode === 'creative' && !confirm(CREATIVE_WARNING))) return;
+    if (!player.name || (mode === 'creative' && !(await askConfirm({ title: '크리에이티브로 바꿀까요?', message: CREATIVE_WARNING, confirmLabel: '크리에이티브로 바꾸기', danger: true })))) return;
     running = `mode:${mode}`;
     clearMessages();
     try {
@@ -230,7 +230,12 @@
   }
 
   async function removeSkin() {
-    if (!player.xuid || !confirm(`${name} 님에게 올린 스킨을 지울까요?`)) return;
+    if (
+      !player.xuid ||
+      !(await askConfirm({ title: `${name} 님에게 올린 스킨을 지울까요?`, confirmLabel: '지우기', danger: true }))
+    ) {
+      return;
+    }
     clearMessages();
     skinBusy = true;
     try {
@@ -297,11 +302,10 @@
     onUnban(player);
   }
 
-  async function changeLevel(event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
+  function setLevel(level: PermissionLevel) {
     error = null;
     notice = null;
-    if (!(await onPermission(player, select.value as PermissionLevel))) select.value = player.permission;
+    onPermission(player, level);
   }
 </script>
 
@@ -393,14 +397,15 @@
       <h3>권한</h3>
       <div class="row">
         {#if player.xuid}
-          <label class="field grow">
-            <span class="sr-only">권한</span>
-            <select value={player.permission} disabled={busy || changing} onchange={changeLevel}>
-              {#each LEVELS as level (level)}
-                <option value={level}>{PERMISSION_LABEL[level]}</option>
-              {/each}
-            </select>
-          </label>
+          <p class="grow level">
+            <strong>{PERMISSION_LABEL[player.permission]}</strong>{player.customPermission ? '' : ' (기본 권한)'}
+            <span class="muted tiny">{PERMISSION_HELP[player.permission]}</span>
+          </p>
+          {#if player.permission === 'operator'}
+            <button disabled={busy || changing} onclick={() => setLevel('member')}>운영자 해제</button>
+          {:else}
+            <button class="primary" disabled={busy || changing} onclick={() => setLevel('operator')}>운영자로 지정</button>
+          {/if}
         {:else}
           <p class="muted small grow">첫 접속 후 권한을 정할 수 있어요.</p>
         {/if}
@@ -410,6 +415,16 @@
           </button>
         {/if}
       </div>
+      {#if player.xuid && player.permission !== 'operator'}
+        <p class="muted tiny level-extra">
+          게임 안의 /op 명령과 같아요.
+          {#if player.permission === 'visitor'}
+            <button class="link" disabled={busy || changing} onclick={() => setLevel('member')}>방문자 제한 풀기</button>
+          {:else}
+            <button class="link" disabled={busy || changing} onclick={() => setLevel('visitor')}>방문자로 제한하기</button>
+          {/if}
+        </p>
+      {/if}
     </section>
 
     <section class:banned-card={!!player.ban}>
@@ -837,6 +852,32 @@
   .field.grow,
   .grow {
     flex: 2 1 120px;
+  }
+
+  .level {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    align-self: center;
+  }
+
+  .level-extra {
+    margin-top: 8px;
+  }
+
+  button.link {
+    min-height: 0;
+    padding: 0 2px;
+    background: none;
+    color: var(--accent);
+    font-weight: 600;
+    font-size: inherit;
+  }
+
+  button.link:hover:not(:disabled) {
+    background: none;
+    text-decoration: underline;
   }
 
   input,

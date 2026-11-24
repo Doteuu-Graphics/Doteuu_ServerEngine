@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, type InstanceSummary } from '../lib/api';
   import { friendlyError } from '../lib/labels';
   import { SERVER_MENU, href, router, type ServerSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import ConsoleTab from './ConsoleTab.svelte';
+  import EventsTab from './EventsTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
@@ -21,11 +23,12 @@
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
   let title = $derived(SERVER_MENU.find((m) => m.id === section)?.label ?? '');
 
-  // 보고 있는 것만 구독: 통계는 개요, 콘솔은 콘솔 화면일 때만
+  // 보고 있는 것만 구독: 통계는 개요, 콘솔은 콘솔 화면, 실시간 이벤트는 이벤트 화면일 때만
   $effect(() => {
     store.watch(
       section === 'overview' ? instance.id : null,
       section === 'console' ? instance.id : null,
+      section === 'events' ? instance.id : null,
     );
   });
 
@@ -41,7 +44,12 @@
   async function act(action: 'start' | 'stop' | 'restart' | 'kill') {
     if (
       action === 'kill' &&
-      !confirm('강제 종료하면 저장되지 않은 월드 변경이 사라질 수 있어요. 계속할까요?')
+      !(await askConfirm({
+        title: '서버를 강제 종료할까요?',
+        message: '저장되지 않은 월드 변경이 사라질 수 있어요.',
+        confirmLabel: '강제 종료',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -93,6 +101,8 @@
       />
     {:else if section === 'console'}
       <ConsoleTab {instance} />
+    {:else if section === 'events'}
+      <EventsTab {instance} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
     {:else if section === 'tuning'}

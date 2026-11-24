@@ -50,6 +50,13 @@ pub enum EngineEvent {
     },
     /// 호스트(엔진이 도는 기기) 자원 사용량 (구독 중일 때만)
     Host { stats: HostStats },
+    /// 이벤트 메뉴의 실시간 항목 (이벤트를 구독한 인스턴스만, 화면 표시를 켠 분류만).
+    /// 플레이어 이름 등은 **신뢰할 수 없는 데이터**다.
+    #[serde(rename_all = "camelCase")]
+    Activity {
+        instance_id: InstanceId,
+        event: crate::engine::events::EventItem,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

@@ -7,6 +7,7 @@ import {
   type ConsoleLine,
   type EngineEvent,
   type EngineInfo,
+  type EventItem,
   type HostStats,
   type InstanceSummary,
   type NetworkDiagnosis,
@@ -17,6 +18,8 @@ import { PERF_KEEP_MS, type PerfSample } from './perf';
 
 /** 화면에 보관하는 콘솔 최대 줄 수 (엔진과 같음) */
 const CONSOLE_KEEP = 5000;
+/** 이벤트 화면이 받아 두는 실시간 항목 수 */
+const ACTIVITY_KEEP = 1000;
 
 class EngineStore {
   info = $state<EngineInfo | null>(null);
@@ -38,12 +41,22 @@ class EngineStore {
   perfVersion = $state(0);
   /** 성능 그래프 표시 기간 (ms) */
   perfRange = $state(5 * 60_000);
+  /** 실시간 이벤트를 받을 때마다 올라간다 (항목은 일반 Map에 둔다) */
+  activityVersion = $state(0);
+  /** 연결이 밀려 이벤트를 놓쳤을 때 올라간다. 이벤트 화면은 목록을 다시 읽는다. */
+  resyncTick = $state(0);
+
+  #activity = new Map<string, EventItem[]>();
 
   #perf = new Map<string, PerfSample[]>();
   #perfBreak = new Set<string>();
 
   #consoles = new Map<string, ConsoleLine[]>();
-  #watch: { stats: string | null; console: string | null } = { stats: null, console: null };
+  #watch: { stats: string | null; console: string | null; events: string | null } = {
+    stats: null,
+    console: null,
+    events: null,
+  };
   #events = connectEvents(
     (events) => this.#onEvents(events),
     (connected) => {
@@ -106,14 +119,21 @@ class EngineStore {
     this.perfVersion++;
   }
 
-  /** 보고 있는 인스턴스의 통계·콘솔만 구독 (엔진은 구독 중일 때만 샘플링) */
-  watch(stats: string | null, console: string | null) {
-    this.#watch = { stats, console };
+  /** 보고 있는 인스턴스의 통계·콘솔·이벤트만 구독 (엔진은 구독 중일 때만 샘플링·전송) */
+  watch(stats: string | null, console: string | null, events: string | null = null) {
+    if (this.#watch.events && this.#watch.events !== events) this.#activity.delete(this.#watch.events);
+    this.#watch = { stats, console, events };
     this.#events.subscribe({
       stats: stats ? [stats] : [],
       console: console ? [console] : [],
+      events: events ? [events] : [],
       host: true,
     });
+  }
+
+  /** 구독을 시작한 뒤 받은 실시간 이벤트 (오래된 것부터) */
+  activity(id: string): EventItem[] {
+    return this.#activity.get(id) ?? [];
   }
 
   consoleLines(id: string): ConsoleLine[] {
@@ -140,6 +160,7 @@ class EngineStore {
 
   #onEvents(events: EngineEvent[]) {
     let consoleChanged = false;
+    let activityChanged = false;
     for (const ev of events) {
       switch (ev.type) {
         case 'status':
@@ -188,13 +209,23 @@ class EngineStore {
           this.tasks = { ...this.tasks, [ev.task.id]: ev.task };
           if (ev.task.state === 'succeeded' && ev.task.instanceId) this.#refresh(ev.task.instanceId);
           break;
+        case 'activity': {
+          const list = this.#activity.get(ev.instanceId) ?? [];
+          list.push(ev.event);
+          if (list.length > ACTIVITY_KEEP) list.splice(0, list.length - ACTIVITY_KEEP);
+          this.#activity.set(ev.instanceId, list);
+          activityChanged = true;
+          break;
+        }
         case 'resync':
           this.load();
           if (this.#watch.console) this.loadConsole(this.#watch.console);
+          this.resyncTick++;
           break;
       }
     }
     if (consoleChanged) this.consoleVersion++;
+    if (activityChanged) this.activityVersion++;
   }
 }
 

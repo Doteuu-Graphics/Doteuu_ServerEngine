@@ -8,6 +8,7 @@
     type PlayerListView,
     type PlayersView,
   } from '../lib/api';
+  import { askConfirm } from '../lib/confirm.svelte';
   import { PERMISSION_HELP, PERMISSION_LABEL, friendlyError } from '../lib/labels';
   import {
     PLAYER_FILTERS,
@@ -192,7 +193,11 @@
     if (!xuid) return false;
     if (
       level === 'operator' &&
-      !confirm(`${displayName(p)} 님을 운영자로 바꿀까요? 운영자는 게임 안에서 명령어를 쓰고 다른 플레이어를 관리할 수 있어요.`)
+      !(await askConfirm({
+        title: `${displayName(p)} 님을 운영자로 지정할까요?`,
+        message: '운영자는 게임 안에서 명령어를 쓰고 다른 플레이어를 관리할 수 있어요. 게임 안의 /op 명령과 같아요.',
+        confirmLabel: '운영자로 지정',
+      }))
     ) {
       return false;
     }
@@ -207,9 +212,8 @@
     return ok;
   }
 
-  async function changeLevel(p: PlayerEntry, event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
-    if (!(await setLevel(p, select.value as PermissionLevel))) select.value = p.permission;
+  function toggleOperator(p: PlayerEntry) {
+    setLevel(p, p.permission === 'operator' ? 'member' : 'operator');
   }
 
   async function banTarget(
@@ -274,22 +278,20 @@
       <span class="who-text">
         <span class="name" title={p.name ?? undefined}>{displayName(p)}</span>
         <span class="muted tags">
-          {statusLine(p)}{p.allowlisted ? ' · 허용 목록' : ''}{p.customPermission ? '' : ' · 기본 권한'}
+          {statusLine(p)} · {PERMISSION_LABEL[p.permission]}{p.allowlisted ? ' · 허용 목록' : ''}
         </span>
       </span>
     </button>
     <div class="controls">
       {#if p.xuid}
-        <select
-          aria-label="{displayName(p)} 권한"
-          value={p.permission}
+        <button
+          class:op-on={p.permission === 'operator'}
           disabled={busy !== null || changing}
-          onchange={(e) => changeLevel(p, e)}
+          onclick={() => toggleOperator(p)}
+          title={p.permission === 'operator' ? '게임 안의 /deop 명령과 같아요' : '게임 안의 /op 명령과 같아요'}
         >
-          {#each LEVELS as level (level)}
-            <option value={level}>{PERMISSION_LABEL[level]}</option>
-          {/each}
-        </select>
+          {p.permission === 'operator' ? '운영자 해제' : '운영자 지정'}
+        </button>
       {:else}
         <span class="muted small waiting">첫 접속 후 권한 설정</span>
       {/if}
@@ -551,8 +553,7 @@
     gap: 8px;
   }
 
-  input,
-  select {
+  input {
     font: inherit;
     border-radius: var(--radius-sm);
     border: 1px solid var(--field-border);
@@ -926,7 +927,6 @@
       width: 100%;
     }
 
-    .controls select,
     .controls button,
     .waiting {
       flex: 1;

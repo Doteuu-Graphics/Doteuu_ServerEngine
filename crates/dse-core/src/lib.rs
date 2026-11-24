@@ -25,7 +25,9 @@ pub mod util;
 
 pub use engine::{
     BanInfo, BanPlayer, BedrockDefaults, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
-    DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, ExternalAccess,
+    DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, EventCategoryState,
+    EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ExternalAccess, ReadEvents,
+    UpdateEventSettings,
     ExternalStatus, GameMode, ImportedArchive, InstanceStatus, InstanceSummary, NetworkSettings,
     OpenFolder, PlayerAction, PlayerActionRequest, PlayerActionResult, PlayerEntry, PlayerGameMode,
     PlayerRef, PlayerSkin, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,

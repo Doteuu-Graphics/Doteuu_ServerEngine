@@ -32,6 +32,35 @@ function dim(dimension) {
 const actor = (entity) => ({ p: nameOf(entity), w: dim(entity?.dimension), at: pos(entity?.location) });
 const blockAt = (block) => ({ w: dim(block?.dimension), at: pos(block?.location) });
 
+/** 떨어진 아이템 개체(minecraft:item)면 안에 든 아이템 종류를 읽는다 */
+function itemType(value) {
+  if (value?.typeId !== "minecraft:item") return text(value?.typeId);
+  return text(read(() => value.getComponent("minecraft:item")?.itemStack?.typeId)) ?? text(value.typeId);
+}
+
+// 보관함 열림·닫힘 이벤트에는 플레이어가 없어서, 같은 블록을 방금 만진 플레이어로 채운다
+const blockKey = (block) => {
+  const at = pos(block?.location);
+  return at ? `${dim(block?.dimension)}:${at.join(",")}` : undefined;
+};
+const touched = new Map();
+const openedBy = new Map();
+const TOUCH_TICKS = 4;
+const MAX_TRACKED = 256;
+
+function remember(map, key, value) {
+  if (!key) return;
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_TRACKED) map.delete(map.keys().next().value);
+}
+
+function toucher(block) {
+  const key = blockKey(block);
+  const hit = key ? touched.get(key) : undefined;
+  return hit && system.currentTick - hit.tick <= TOUCH_TICKS ? hit.name : undefined;
+}
+
 function flush() {
   flushing = false;
   if (!session) {
@@ -98,7 +127,11 @@ const EVENTS = {
   },
   playerGameModeChange: {
     on: ["player"],
-    run: (e) => emit("player.gamemode", { ...actor(e.player), id: text(e.fromGameMode), o: text(e.toGameMode) }),
+    run: (e) => {
+      // 접속할 때 같은 모드로 바뀌었다는 이벤트가 오므로 실제로 바뀐 것만 남긴다
+      if (e.fromGameMode === e.toGameMode) return;
+      emit("player.gamemode", { ...actor(e.player), id: text(e.fromGameMode), o: text(e.toGameMode) });
+    },
   },
   playerEmote: { on: ["player"], run: (e) => emit("player.emote", { ...actor(e.player), id: text(e.personaPieceId) }) },
   playerDimensionChange: {
@@ -129,6 +162,7 @@ const EVENTS = {
   playerInteractWithBlock: {
     on: ["interaction"],
     run: (e) => {
+      remember(touched, blockKey(e.block), { name: nameOf(e.player), tick: system.currentTick });
       if (e.isFirstEvent === false) return;
       emit("interact.block", { p: nameOf(e.player), ...blockAt(e.block), id: text(e.block?.typeId), o: text(e.itemStack?.typeId) });
     },
@@ -139,11 +173,20 @@ const EVENTS = {
   },
   blockContainerOpened: {
     on: ["interaction"],
-    run: (e) => emit("container.open", { p: nameOf(e.player ?? e.source ?? e.entity), ...blockAt(e.block), id: text(e.block?.typeId) }),
+    run: (e) => {
+      const p = nameOf(e.player ?? e.source ?? e.entity) ?? toucher(e.block);
+      remember(openedBy, blockKey(e.block), p);
+      emit("container.open", { p, ...blockAt(e.block), id: text(e.block?.typeId) });
+    },
   },
   blockContainerClosed: {
     on: ["interaction"],
-    run: (e) => emit("container.close", { p: nameOf(e.player ?? e.source ?? e.entity), ...blockAt(e.block), id: text(e.block?.typeId) }),
+    run: (e) => {
+      const key = blockKey(e.block);
+      const p = nameOf(e.player ?? e.source ?? e.entity) ?? (key ? openedBy.get(key) : undefined);
+      if (key) openedBy.delete(key);
+      emit("container.close", { p, ...blockAt(e.block), id: text(e.block?.typeId) });
+    },
   },
   itemUse: {
     on: ["item"],
@@ -155,14 +198,14 @@ const EVENTS = {
     on: ["item"],
     run: (e) => {
       const who = e.entity ?? e.source;
-      if (isPlayer(who)) emit("item.pickup", { ...actor(who), id: text((e.itemStack ?? e.items?.[0])?.typeId) });
+      if (isPlayer(who)) emit("item.pickup", { ...actor(who), id: itemType(e.itemStack ?? e.items?.[0] ?? e.itemEntity) });
     },
   },
   entityItemDrop: {
     on: ["item"],
     run: (e) => {
       const who = e.entity ?? e.source;
-      if (isPlayer(who)) emit("item.drop", { ...actor(who), id: text((e.itemStack ?? e.items?.[0])?.typeId) });
+      if (isPlayer(who)) emit("item.drop", { ...actor(who), id: itemType(e.itemStack ?? e.items?.[0] ?? e.itemEntity) });
     },
   },
   playerInventoryItemChange: {
@@ -181,19 +224,21 @@ const EVENTS = {
     on: ["spawn"],
     run: (e) => emit("mob.spawn", { w: dim(e.entity?.dimension), at: pos(e.entity?.location), id: text(e.entity?.typeId), o: text(e.cause) }),
   },
+  // 피해 한 번을 한 줄로 남긴다: 맞은 개체(id), 피해 유형(o), 피해량(n), 공격한 개체(src)
   entityHurt: {
     on: ["combat"],
     run: (e) => {
       const source = e.damageSource?.damagingEntity;
-      const who = anyPlayer(source, e.hurtEntity);
-      if (who) emit("combat.hurt", { ...actor(who), id: text(e.hurtEntity?.typeId), o: text(e.damageSource?.cause), n: e.damage });
-    },
-  },
-  entityHitEntity: {
-    on: ["combat"],
-    run: (e) => {
-      const who = anyPlayer(e.damagingEntity, e.hitEntity);
-      if (who) emit("combat.hit", { ...actor(who), id: text(e.hitEntity?.typeId), o: text(e.damagingEntity?.typeId) });
+      const who = anyPlayer(e.hurtEntity, source);
+      if (who) {
+        emit("combat.hurt", {
+          ...actor(who),
+          id: text(e.hurtEntity?.typeId),
+          o: text(e.damageSource?.cause),
+          n: e.damage,
+          src: read(() => text(source?.typeId)),
+        });
+      }
     },
   },
   projectileHitEntity: {

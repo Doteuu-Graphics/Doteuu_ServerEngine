@@ -24,7 +24,7 @@ use crate::{
 
 const PACK_FOLDER: &str = "dse_collector";
 const PACK_UUID: &str = "b6f1e2c4-7a3d-4c58-9e10-3d5f8a7c2b91";
-const PACK_VERSION: [u32; 3] = [1, 0, 0];
+const PACK_VERSION: [u32; 3] = [1, 0, 1];
 const PACK_MANIFEST: &str = include_str!("../../assets/collector/manifest.json");
 const PACK_SCRIPT: &str = include_str!("../../assets/collector/scripts/main.js");
 const WORLD_PACKS_FILE: &str = "world_behavior_packs.json";
@@ -78,14 +78,6 @@ pub struct UpdateCollector {
     /// 켤 때 업적 영향 안내를 확인했다는 표시
     #[serde(default)]
     pub accept_risk: bool,
-}
-
-fn default_categories() -> Vec<String> {
-    CATEGORIES
-        .iter()
-        .filter(|(_, on)| *on)
-        .map(|(id, _)| (*id).to_owned())
-        .collect()
 }
 
 /// 알려진 분류만 받아 정해진 순서로 돌려준다
@@ -260,18 +252,15 @@ impl Engine {
             .read()
             .expect("instances lock")
             .get(id)
-            .map(|r| r.manifest.collector.clone())
+            .map(|r| (r.manifest.collector.clone(), super::events::collected_categories(&r.manifest)))
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
+        let (config, collected) = config;
         let runtime = self.runtime(id);
         let live = runtime.collector_snapshot();
         let running = runtime.is_active();
         let collecting_now = live.as_ref().is_some_and(|l| !l.ended);
         Ok(CollectorStatus {
-            categories: if config.categories.is_empty() && !config.enabled {
-                default_categories()
-            } else {
-                config.categories
-            },
+            categories: collected,
             enabled: config.enabled,
             catalog: CATEGORIES
                 .iter()
@@ -306,28 +295,41 @@ impl Engine {
         if matches!(status, InstanceStatus::Starting | InstanceStatus::Stopping) {
             return Err(CoreError::Conflict("server is starting or stopping; try again shortly".into()));
         }
-        let was_enabled = self
+        let (was_enabled, derived) = self
             .instances
             .read()
             .expect("instances lock")
             .get(id)
-            .is_some_and(|r| r.manifest.collector.enabled);
+            .map(|r| {
+                // 분류를 직접 고른 예전 요청은 이벤트 설정으로 옮겨 한 곳에서 관리한다
+                let derived = categories
+                    .as_ref()
+                    .map(|list| super::events::settings_with_collected(&r.manifest, list));
+                (r.manifest.collector.enabled, derived)
+            })
+            .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
         if req.enabled && !was_enabled && (!req.accept_risk || !who.is_human()) {
             return Err(CoreError::PermissionDenied);
         }
 
         let manifest_path = self.instance_dir(id).join(INSTANCE_FILE);
+        if let Some(settings) = derived {
+            super::events::store_settings(&self.instances, id, &manifest_path, settings)?;
+        }
         let config = save_collector(&self.instances, id, &manifest_path, |c| {
             if req.enabled && !was_enabled {
                 c.risk_accepted_at = Some(now_rfc3339());
             }
             c.enabled = req.enabled;
-            if let Some(list) = categories {
-                c.categories = list;
-            } else if req.enabled && c.categories.is_empty() {
-                c.categories = default_categories();
-            }
         })?;
+        let config = if req.enabled && config.categories.is_empty() && categories.is_none() {
+            // 처음 켜면 이벤트 설정(또는 기본값)에서 수집 분류를 정한다
+            let current = self.event_settings_snapshot(id)?;
+            super::events::store_settings(&self.instances, id, &manifest_path, current)?;
+            self.instances.read().expect("instances lock").get(id).map(|r| r.manifest.collector.clone()).unwrap_or(config)
+        } else {
+            config
+        };
         if status == InstanceStatus::Running {
             // 이미 수집 중이면 분류는 바로 바꾼다. 켜고 끄기는 다음 시작부터 적용된다.
             if config.enabled {
@@ -421,9 +423,5 @@ mod tests {
         let list = vec!["world".to_owned(), "block".to_owned()];
         assert_eq!(validate_categories(&list).unwrap(), ["block", "world"]);
         assert!(validate_categories(&["nope".to_owned()]).is_err());
-        let defaults = default_categories();
-        assert!(defaults.contains(&"block".to_owned()));
-        assert!(!defaults.contains(&"combat".to_owned()));
-        assert!(!defaults.contains(&"spawn".to_owned()));
     }
 }

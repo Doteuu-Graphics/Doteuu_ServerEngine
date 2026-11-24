@@ -237,6 +237,46 @@ export interface CollectorStatus {
   dropped: number;
 }
 
+/** 이벤트 메뉴 항목. 플레이어 이름과 세부 값은 게임에서 온 신뢰할 수 없는 데이터다. */
+export interface EventItem {
+  /** 유닉스 마이크로초 */
+  t: number;
+  category: string;
+  kind: string;
+  by?: string;
+  detail?: Record<string, unknown>;
+  admin: boolean;
+}
+
+export interface EventPage {
+  events: EventItem[];
+  nextBefore: number | null;
+  damaged: number;
+}
+
+export interface EventCategoryState {
+  id: string;
+  source: 'engine' | 'collector';
+  record: boolean;
+  show: boolean;
+  recordLocked: boolean;
+  defaultRecord: boolean;
+  defaultShow: boolean;
+}
+
+export interface EventSettingsView {
+  categories: EventCategoryState[];
+  collectorEnabled: boolean;
+}
+
+export interface EventQuery {
+  before?: number | null;
+  since?: number | null;
+  limit?: number;
+  categories?: string[];
+  player?: string;
+}
+
 export type SkinProvider = 'none' | 'geyser' | 'mcApi';
 
 export interface SkinSettings {
@@ -461,7 +501,8 @@ export type EngineEvent =
   | { type: 'recovery'; instanceId: string; recovery: RecoveryStatus | null }
   | { type: 'task'; task: TaskInfo }
   | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
-  | { type: 'host'; stats: HostStats };
+  | { type: 'host'; stats: HostStats }
+  | { type: 'activity'; instanceId: string; event: EventItem };
 
 const id = (v: string) => encodeURIComponent(v);
 
@@ -507,6 +548,18 @@ export const api = {
   applyPlayerAction: (i: string, body: PlayerActionRequest) =>
     post<{ confirmed: boolean }>(`/instances/${id(i)}/players/action`, body),
   collector: (i: string) => request<CollectorStatus>(`/instances/${id(i)}/collector`),
+  events: (i: string, q: EventQuery = {}) => {
+    const query = new URLSearchParams();
+    if (q.before) query.set('before', String(q.before));
+    if (q.since) query.set('since', String(q.since));
+    if (q.limit) query.set('limit', String(q.limit));
+    if (q.categories?.length) query.set('categories', q.categories.join(','));
+    if (q.player) query.set('player', q.player);
+    return request<EventPage>(`/instances/${id(i)}/events?${query}`);
+  },
+  eventSettings: (i: string) => request<EventSettingsView>(`/instances/${id(i)}/events/settings`),
+  updateEventSettings: (i: string, body: { record: string[]; show: string[] }) =>
+    put<EventSettingsView>(`/instances/${id(i)}/events/settings`, body),
   updateCollector: (i: string, body: { enabled: boolean; categories?: string[]; acceptRisk?: boolean }) =>
     put<CollectorStatus>(`/instances/${id(i)}/collector`, body),
   banPlayer: (i: string, body: BanRequest) => post<PlayersView>(`/instances/${id(i)}/players/ban`, body),
@@ -578,6 +631,8 @@ export function uploadBedrockArchive(
 export interface Subscription {
   console?: string[];
   stats?: string[];
+  /** 이벤트 메뉴 실시간 항목 */
+  events?: string[];
   host?: boolean;
 }
 

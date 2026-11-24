@@ -174,6 +174,7 @@ impl Engine {
             let owner = id.clone();
             let history = self.histories.of(id, &self.instance_dir(id));
             let log = self.instance_log(id);
+            let events_log = log.clone();
             InstanceRuntime::with_hooks(
                 id.clone(),
                 self.events.clone(),
@@ -182,13 +183,21 @@ impl Engine {
                         super::players::remember_player(&instances, &owner, &manifest, player);
                         let kick = super::bans::gate(&instances, &owner, &manifest, player);
                         // 밴된 사람의 접속 시도는 접속 기록에 넣지 않는다
+                        let xuid = player.xuid.as_ref().map(|x| serde_json::json!({ "xuid": x }));
                         if kick.is_none() {
                             history.joined(player);
+                            events_log.activity("player.join", Some(player.name.clone()), xuid);
+                        } else {
+                            events_log.activity("ban.blocked", Some(player.name.clone()), xuid);
                         }
                         kick
                     }
                     PlayerActivity::Left(player) => {
-                        history.left(player);
+                        // 밴으로 막힌 접속은 입장 기록이 없으므로 퇴장도 남기지 않는다
+                        if history.left(player) {
+                            let xuid = player.xuid.as_ref().map(|x| serde_json::json!({ "xuid": x }));
+                            events_log.activity("player.leave", Some(player.name.clone()), xuid);
+                        }
                         None
                     }
                     PlayerActivity::ServerStopped => {

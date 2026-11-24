@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, type SkinProvider } from '../lib/api';
   import { friendlyError } from '../lib/labels';
 
@@ -40,7 +41,11 @@
     const target = PROVIDERS.find((p) => p.id === next);
     if (
       target?.destination &&
-      !confirm(`플레이어 화면을 열 때 이 서버에 접속했던 플레이어의 XUID가 ${target.destination}로 전송돼요. 계속할까요?`)
+      !(await askConfirm({
+        title: `${target.destination}에서 스킨을 조회할까요?`,
+        message: `플레이어 화면을 열 때 이 서버에 접속했던 플레이어의 XUID가 ${target.destination}로 전송돼요.`,
+        confirmLabel: '조회 켜기',
+      }))
     ) {
       // 값이 그대로라 화면이 다시 그려지지 않으므로 브라우저가 옮긴 선택을 되돌린다
       const group = (event.currentTarget as HTMLInputElement).closest('[role="radiogroup"]');

@@ -25,7 +25,8 @@ use axum::{
 };
 use dse_core::{
     BanPlayer, BedrockDefaults, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
-    DeleteInstance, DeletedInstance, Engine, EngineInfo, ExternalStatus, ImportedArchive,
+    DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExternalStatus,
+    ImportedArchive, ReadEvents, UpdateEventSettings,
     InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
     PlayerRef, PlayerSkin, PlayersView, Principal, ReadLogs, RenameInstance,
     RenamedInstance, RunSettings, ServerProperties, SetAllowlisted, SetPlayerPermission,
@@ -93,6 +94,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/console", get(console))
         .route("/instances/{id}/logs", get(read_logs))
         .route("/instances/{id}/collector", get(collector_status).put(update_collector))
+        .route("/instances/{id}/events", get(read_events))
+        .route("/instances/{id}/events/settings", get(event_settings).put(update_event_settings))
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
@@ -479,6 +482,35 @@ async fn update_collector(
 ) -> ApiResult<Json<CollectorStatus>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_collector(&who, &id, body).await?))
+}
+
+async fn read_events(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(query): Query<ReadEvents>,
+) -> ApiResult<Json<EventPage>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.read_events(&who, &id, query).await?))
+}
+
+async fn event_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<EventSettingsView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.event_settings(&who, &id)?))
+}
+
+async fn update_event_settings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateEventSettings>,
+) -> ApiResult<Json<EventSettingsView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_event_settings(&who, &id, body).await?))
 }
 
 async fn read_logs(

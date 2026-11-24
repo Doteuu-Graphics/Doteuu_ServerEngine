@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from '../lib/confirm.svelte';
   import {
     api,
     ApiError,
@@ -29,7 +30,7 @@
   const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const;
   const DEFAULT_MODES = ['survival', 'creative', 'adventure'] as const;
   const CREATIVE_WARNING =
-    '크리에이티브로 바꾸면 이 월드에서 업적을 더 이상 얻지 못할 수 있고 되돌릴 수 없어요. 계속할까요?';
+    '크리에이티브로 바꾸면 이 월드에서 업적을 더 이상 얻지 못할 수 있고 되돌릴 수 없어요.';
 
   let tuning = $state<TuningState | null>(null);
   let loading = $state(false);
@@ -151,8 +152,8 @@
     run('time:custom', { action: 'time', ticks }, `시간을 바꿨어요: ${formatGameTime(ticks)}`);
   }
 
-  function setGameMode(mode: PlayerGameMode, label: string) {
-    if (mode === 'creative' && !confirm(CREATIVE_WARNING)) return;
+  async function setGameMode(mode: PlayerGameMode, label: string) {
+    if (mode === 'creative' && !(await askConfirm({ title: '크리에이티브로 바꿀까요?', message: CREATIVE_WARNING, confirmLabel: '크리에이티브로 바꾸기', danger: true }))) return;
     const who = modeTarget || '접속자 전체';
     run(
       `mode:${mode}`,
@@ -161,10 +162,10 @@
     );
   }
 
-  function setDefaultMode(event: Event) {
+  async function setDefaultMode(event: Event) {
     const select = event.currentTarget as HTMLSelectElement;
     const mode = select.value as (typeof DEFAULT_MODES)[number];
-    if (mode === 'creative' && !confirm(CREATIVE_WARNING)) {
+    if (mode === 'creative' && !(await askConfirm({ title: '크리에이티브로 바꿀까요?', message: CREATIVE_WARNING, confirmLabel: '크리에이티브로 바꾸기', danger: true }))) {
       select.value = tuning?.defaultGameMode ?? 'survival';
       return;
     }

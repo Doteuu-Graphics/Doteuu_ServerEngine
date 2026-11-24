@@ -461,15 +461,34 @@ impl LogStore {
     /// 새 기록부터 오래된 순서로 한 쪽을 읽는다. 디스크를 읽으므로 블로킹 스레드에서 호출한다.
     pub fn read_page(&self, root: &Path, kind: LogKind, before: Option<u64>, limit: usize) -> io::Result<LogPage> {
         self.flush();
-        read_page(&root.join(kind.folder()), kind, before, limit)
+        read_page(&root.join(kind.folder()), kind, before, limit, None, &|_| true)
+    }
+
+    /// 조건에 맞는 기록만 모아 한 쪽을 읽는다. `since`(마이크로초)보다 오래된 파일은 열지 않는다.
+    pub fn read_filtered(
+        &self,
+        root: &Path,
+        kind: LogKind,
+        before: Option<u64>,
+        limit: usize,
+        since: Option<u64>,
+        keep: &dyn Fn(&LogEntry) -> bool,
+    ) -> io::Result<LogPage> {
+        self.flush();
+        read_page(&root.join(kind.folder()), kind, before, limit, since, keep)
     }
 }
+
+/// 활동·관리 기록을 저장하기 전에 보는 함수. `false`를 돌려주면 저장하지 않는다.
+/// 이벤트 메뉴의 "기록"·"화면 표시" 설정과 실시간 전송이 여기에 걸린다.
+pub type LogTap = Arc<dyn Fn(LogKind, &LogEntry) -> bool + Send + Sync>;
 
 /// 서버 하나(또는 엔진 전체)의 로그에 쓰는 손잡이
 #[derive(Clone)]
 pub struct LogSink {
     store: Arc<LogStore>,
     root: Arc<Path>,
+    tap: Option<LogTap>,
 }
 
 impl std::fmt::Debug for LogSink {
@@ -480,7 +499,18 @@ impl std::fmt::Debug for LogSink {
 
 impl LogSink {
     pub fn new(store: Arc<LogStore>, root: PathBuf) -> Self {
-        Self { store, root: Arc::from(root) }
+        Self { store, root: Arc::from(root), tap: None }
+    }
+
+    pub fn with_tap(mut self, tap: LogTap) -> Self {
+        self.tap = Some(tap);
+        self
+    }
+
+    fn push_event(&self, kind: LogKind, entry: LogEntry) {
+        if self.tap.as_ref().is_none_or(|tap| tap(kind, &entry)) {
+            self.store.push(&self.root, kind, entry);
+        }
     }
 
     pub fn server_line(&self, stream: ConsoleStream, text: &str) {
@@ -497,18 +527,16 @@ impl LogSink {
         );
     }
 
-    /// 수집 애드온의 활동. 값은 호출하는 쪽에서 검증했다.
+    /// 플레이어·서버 활동 (수집 애드온과 엔진). 값은 호출하는 쪽에서 검증했다.
     pub fn activity(&self, kind: &str, player: Option<String>, detail: Option<serde_json::Value>) {
-        self.store.push(
-            &self.root,
+        self.push_event(
             LogKind::Activity,
             LogEntry { t: unix_micros(), s: kind.to_owned(), by: player, m: None, d: detail },
         );
     }
 
     pub fn admin(&self, action: &str, by: &str, detail: Option<serde_json::Value>) {
-        self.store.push(
-            &self.root,
+        self.push_event(
             LogKind::Admin,
             LogEntry { t: unix_micros(), s: action.to_owned(), by: Some(by.to_owned()), m: None, d: detail },
         );
@@ -792,9 +820,17 @@ fn segment_reader(segment: &Segment) -> io::Result<Box<dyn BufRead>> {
     })
 }
 
-fn read_page(dir: &Path, kind: LogKind, before: Option<u64>, limit: usize) -> io::Result<LogPage> {
+fn read_page(
+    dir: &Path,
+    kind: LogKind,
+    before: Option<u64>,
+    limit: usize,
+    since: Option<u64>,
+    keep: &dyn Fn(&LogEntry) -> bool,
+) -> io::Result<LogPage> {
     let limit = limit.clamp(1, MAX_LOG_PAGE);
     let before = before.unwrap_or(u64::MAX);
+    let since = since.unwrap_or(0);
     let segments = list_segments(dir)?;
     let mut collected: VecDeque<LogEntry> = VecDeque::new();
     let mut damaged = 0;
@@ -831,7 +867,7 @@ fn read_page(dir: &Path, kind: LogKind, before: Option<u64>, limit: usize) -> io
                 continue;
             }
             match decode(&line[..line.len() - 1]) {
-                Some(entry) if entry.t < before => {
+                Some(entry) if entry.t < before && entry.t >= since && keep(&entry) => {
                     if window.len() == want {
                         window.pop_front();
                     }
@@ -846,6 +882,10 @@ fn read_page(dir: &Path, kind: LogKind, before: Option<u64>, limit: usize) -> io
         }
         if collected.len() > limit {
             more = true;
+            break;
+        }
+        // 이 파일이 기간의 시작보다 먼저 시작했으면 더 오래된 파일에는 맞는 기록이 없다
+        if segment.first_t <= since {
             break;
         }
     }
@@ -982,7 +1022,7 @@ mod tests {
         let second = bytes.iter().position(|b| *b == b'\n').unwrap() + 20;
         bytes[second] ^= 1;
         fs::write(&path, bytes).unwrap();
-        let page = read_page(&root.join("server"), LogKind::Server, None, 10).unwrap();
+        let page = read_page(&root.join("server"), LogKind::Server, None, 10, None, &|_| true).unwrap();
         assert_eq!(texts(&page), ["line 0", "line 2"]);
         assert_eq!(page.damaged, 1);
     }
@@ -1163,7 +1203,7 @@ mod tests {
             file.append(LogEntry { t, s: "stdout".into(), by: None, m: None, d: None }, &limits).unwrap();
         }
         file.commit().unwrap();
-        let page = read_page(&root.join("server"), LogKind::Server, None, 10).unwrap();
+        let page = read_page(&root.join("server"), LogKind::Server, None, 10, None, &|_| true).unwrap();
         assert_eq!(page.entries.iter().map(|e| e.t).collect::<Vec<_>>(), [100, 101, 102, 200]);
     }
 }

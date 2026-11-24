@@ -67,6 +67,9 @@ struct RawEvent {
     o: Option<String>,
     #[serde(default)]
     n: Option<f64>,
+    /// 원인이 된 개체 종류 (공격한 몹 등)
+    #[serde(default)]
+    src: Option<String>,
 }
 
 /// 검증을 통과한 활동 하나
@@ -112,7 +115,7 @@ fn clean(raw: RawEvent) -> Option<ActivityEvent> {
         }
         detail.insert("at".into(), json!([x, y, z]));
     }
-    for (key, value) in [("id", raw.id), ("o", raw.o)] {
+    for (key, value) in [("id", raw.id), ("o", raw.o), ("src", raw.src)] {
         if let Some(text) = value {
             if !is_token(&text) {
                 return None;
@@ -195,6 +198,21 @@ mod tests {
         assert_eq!(batch.events[0].kind, "block.break");
         assert_eq!(batch.events[0].player.as_deref(), Some("도트 친구"));
         assert_eq!(batch.events[0].detail.as_ref().unwrap()["at"], json!([1, 64, -2]));
+    }
+
+    #[test]
+    fn hurt_keeps_cause_damage_and_attacker() {
+        let text = line(
+            SESSION,
+            r#"[{"k":"combat.hurt","p":"Steve","id":"minecraft:player","o":"projectile","n":4,"src":"minecraft:pillager"},{"k":"combat.hurt","src":"bad attacker"}]"#,
+        );
+        let batch = parse_line(&text, SESSION).unwrap();
+        assert_eq!(batch.events.len(), 1);
+        assert_eq!(batch.rejected, 1);
+        let detail = batch.events[0].detail.as_ref().unwrap();
+        assert_eq!(detail["o"], json!("projectile"));
+        assert_eq!(detail["n"], json!(4.0));
+        assert_eq!(detail["src"], json!("minecraft:pillager"));
     }
 
     #[test]

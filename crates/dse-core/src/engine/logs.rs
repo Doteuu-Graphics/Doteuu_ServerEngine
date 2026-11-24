@@ -44,7 +44,7 @@ fn detail_of(detail: Value) -> Option<Value> {
 
 impl Engine {
     pub(super) fn instance_log(&self, id: &InstanceId) -> LogSink {
-        LogSink::new(Arc::clone(&self.logs), self.instance_dir(id).join("logs"))
+        LogSink::new(Arc::clone(&self.logs), self.instance_dir(id).join("logs")).with_tap(self.event_tap(id))
     }
 
     /// 서버 하나에 대한 작업을 남긴다. 디스크를 기다리지 않는다.

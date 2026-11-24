@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from '../lib/confirm.svelte';
   import { onDestroy, untrack } from 'svelte';
   import { api, ApiError, type InstanceSummary, type ServerProperties, type SettingEntry } from '../lib/api';
   import { friendlyError } from '../lib/labels';
@@ -97,8 +98,11 @@
     });
   });
 
-  function confirmLeave(): boolean {
-    return !dirty || confirm('저장하지 않은 변경이 있어요. 나갈까요?');
+  function confirmLeave(): boolean | Promise<boolean> {
+    return (
+      !dirty ||
+      askConfirm({ title: '저장하지 않은 변경이 있어요', message: '이 화면을 나가면 변경이 사라져요.', confirmLabel: '나가기', danger: true })
+    );
   }
 
   function onBeforeUnload(e: BeforeUnloadEvent) {
@@ -118,9 +122,14 @@
     conflict = false;
   }
 
-  function switchMode(next: 'form' | 'raw') {
+  async function switchMode(next: 'form' | 'raw') {
     if (next === mode) return;
-    if (dirty && !confirm('저장하지 않은 변경을 버리고 전환할까요?')) return;
+    if (
+      dirty &&
+      !(await askConfirm({ title: '저장하지 않은 변경을 버리고 전환할까요?', confirmLabel: '버리고 전환', danger: true }))
+    ) {
+      return;
+    }
     discard();
     mode = next;
   }

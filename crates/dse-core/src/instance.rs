@@ -183,6 +183,17 @@ impl CollectorConfig {
     }
 }
 
+/// 이벤트 분류별 저장·화면 표시 (M2.6-3). 없으면 기본값을 쓴다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventSettings {
+    /// 내구 로그에 저장하는 분류
+    #[serde(default)]
+    pub record: Vec<String>,
+    /// 이벤트 메뉴에 보여 주는 분류
+    #[serde(default)]
+    pub show: Vec<String>,
+}
+
 /// `instance.toml` 내용
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceManifest {
@@ -203,6 +214,8 @@ pub struct InstanceManifest {
     pub known_players: Vec<KnownPlayer>,
     #[serde(default, skip_serializing_if = "CollectorConfig::is_unset")]
     pub collector: CollectorConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<EventSettings>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bans: Vec<BanEntry>,
 }
@@ -222,6 +235,7 @@ impl InstanceManifest {
             backup: BackupPolicy::default(),
             known_players: Vec::new(),
             collector: CollectorConfig::default(),
+            events: None,
             bans: Vec::new(),
         })
     }

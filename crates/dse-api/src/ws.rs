@@ -3,8 +3,8 @@
 //! - **인증**: 브라우저 WebSocket은 헤더를 못 붙이므로 하위 프로토콜로 토큰을 보낸다.
 //!   `new WebSocket(url, ["dse.v1", "auth.<토큰>"])` → 서버는 `dse.v1`로 응답. (URL에 토큰을 넣지 않아 로그에 안 남음)
 //! - **전송**: 서버 → 클라이언트 메시지는 항상 이벤트 **배열**(JSON). 이벤트가 생기면 최대 50ms 모아서 보낸다.
-//!   상태·작업 이벤트는 항상, 콘솔·자원 통계는 구독한 인스턴스만 보낸다.
-//! - **구독**: 클라이언트 → 서버 `{"type":"subscribe","console":[id...],"stats":[id...],"host":true}`
+//!   상태·작업 이벤트는 항상, 콘솔·자원 통계·이벤트 메뉴 항목은 구독한 인스턴스만 보낸다.
+//! - **구독**: 클라이언트 → 서버 `{"type":"subscribe","console":[id...],"stats":[id...],"events":[id...],"host":true}`
 //!   (보낼 때마다 구독 전체를 교체). 자원 통계는 구독자가 있을 때만 샘플링된다.
 //! - 느려서 이벤트를 놓치면 `{"type":"resync"}`를 보낸다 → 클라이언트는 REST로 다시 조회.
 
@@ -22,7 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use dse_core::{
-    ENGINE_VERSION, InstanceId, Principal, events::EngineEvent, monitor::StatsGuard,
+    ENGINE_VERSION, EventsGuard, InstanceId, Principal, events::EngineEvent, monitor::StatsGuard,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -63,6 +63,9 @@ enum ClientMessage {
         console: Vec<String>,
         #[serde(default)]
         stats: Vec<String>,
+        /// 이벤트 메뉴 실시간 항목
+        #[serde(default)]
+        events: Vec<String>,
         #[serde(default)]
         host: bool,
     },
@@ -72,6 +75,7 @@ enum ClientMessage {
 struct Subscriptions {
     console: HashSet<InstanceId>,
     stats: HashMap<InstanceId, StatsGuard>,
+    events: HashMap<InstanceId, EventsGuard>,
     host: Option<StatsGuard>,
 }
 
@@ -86,6 +90,7 @@ impl Subscriptions {
             EngineEvent::Console { instance_id, .. } => self.console.contains(instance_id),
             EngineEvent::Stats { instance_id, .. } => self.stats.contains_key(instance_id),
             EngineEvent::Host { .. } => self.host.is_some(),
+            EngineEvent::Activity { instance_id, .. } => self.events.contains_key(instance_id),
         }
     }
 }
@@ -152,6 +157,7 @@ fn handle_client(
         ClientMessage::Subscribe {
             console,
             stats,
+            events,
             host,
         } => {
             let parse = |ids: Vec<String>| -> Result<Vec<InstanceId>, String> {
@@ -164,6 +170,10 @@ fn handle_client(
                 Err(e) => return Some(e),
             };
             let stats_ids = match parse(stats) {
+                Ok(v) => v,
+                Err(e) => return Some(e),
+            };
+            let event_ids = match parse(events) {
                 Ok(v) => v,
                 Err(e) => return Some(e),
             };
@@ -186,8 +196,21 @@ fn handle_client(
                 };
                 next_stats.insert(id, guard);
             }
+            // 이벤트: 통계와 같이 가드로 구독 수를 센다
+            let mut next_events = HashMap::new();
+            for id in event_ids {
+                let guard = match subs.events.remove(&id) {
+                    Some(g) => g,
+                    None => match state.engine.watch_instance_events(who, &id) {
+                        Ok(g) => g,
+                        Err(e) => return Some(e.to_string()),
+                    },
+                };
+                next_events.insert(id, guard);
+            }
             subs.console = console.into_iter().collect();
             subs.stats = next_stats;
+            subs.events = next_events;
             subs.host = match (host, subs.host.take()) {
                 (true, Some(g)) => Some(g),
                 (true, None) => state.engine.watch_host_stats(who).ok(),

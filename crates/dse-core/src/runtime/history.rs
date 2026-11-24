@@ -360,8 +360,9 @@ impl PlayerHistory {
         self.joined_at(player, unix_now());
     }
 
-    pub fn left(&self, player: &OnlinePlayer) {
-        self.left_at(player, unix_now());
+    /// 열린 접속이 있어 퇴장을 기록했으면 true
+    pub fn left(&self, player: &OnlinePlayer) -> bool {
+        self.left_at(player, unix_now())
     }
 
     /// 서버 프로세스가 끝났을 때. 접속 중인 사람이 없으면 아무것도 쓰지 않는다.
@@ -379,13 +380,14 @@ impl PlayerHistory {
         self.record(&mut state, Line::Join { t, n: player.name.clone(), x: player.xuid.clone() });
     }
 
-    fn left_at(&self, player: &OnlinePlayer, t: u64) {
+    fn left_at(&self, player: &OnlinePlayer, t: u64) -> bool {
         let mut state = self.state.lock().expect("history");
         let key = key_of(&player.name, player.xuid.as_deref());
         if state.players.get(&key).is_none_or(|s| s.open_since.is_none()) {
-            return;
+            return false;
         }
         self.record(&mut state, Line::Leave { t, n: player.name.clone(), x: player.xuid.clone() });
+        true
     }
 
     fn stopped_at(&self, t: u64) {
