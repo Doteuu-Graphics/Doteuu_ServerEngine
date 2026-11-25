@@ -5,6 +5,7 @@ mod collector;
 mod control;
 mod create;
 mod discord;
+mod encryption;
 pub mod events;
 mod external;
 mod logs;
@@ -31,6 +32,7 @@ use tokio::sync::broadcast;
 
 pub use backup::{BackupEntry, BackupList, CreateBackup};
 pub use backup_schedule::{BackupScheduleView, UpdateBackupSchedule};
+pub use encryption::{BackupEncryptionStatus, SetBackupPassword};
 pub use restore::{RestoreBackup, RestoreTarget};
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};

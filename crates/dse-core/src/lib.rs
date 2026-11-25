@@ -8,6 +8,7 @@
 pub mod authz;
 pub mod backup;
 pub mod config;
+pub mod crypto;
 mod engine;
 mod error;
 pub mod events;
@@ -28,7 +29,7 @@ pub mod util;
 pub mod world;
 
 pub use engine::{
-    AddDiscordWebhook, BackupEntry, BackupList, BackupScheduleView, UpdateBackupSchedule, CreateBackup, RestoreBackup, RestoreTarget, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, BackupEncryptionStatus, SetBackupPassword, BackupEntry, BackupList, BackupScheduleView, UpdateBackupSchedule, CreateBackup, RestoreBackup, RestoreTarget, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, EventCategoryState,
     EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ExternalAccess, ReadEvents,

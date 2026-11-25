@@ -513,6 +513,12 @@ export interface BackupEntry {
   pausedMs: number | null;
 }
 
+export interface BackupEncryptionStatus {
+  configured: boolean;
+  setAt: string | null;
+  minPasswordChars: number;
+}
+
 export interface BackupSchedule {
   schedule: 'off' | 'hourly' | 'daily' | 'weekly';
   everyHours: number;
@@ -721,6 +727,10 @@ export const api = {
   deleteBackup: (i: string, name: string) =>
     request<void>(`/instances/${id(i)}/backups/${id(name)}`, { method: 'DELETE' }),
   openBackupFolder: (i: string) => post<void>(`/instances/${id(i)}/backups/open-folder`),
+  backupEncryption: () => request<BackupEncryptionStatus>('/backup/encryption'),
+  setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
+  verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),
+  clearBackupPassword: () => request<BackupEncryptionStatus>('/backup/encryption', { method: 'DELETE' }),
   updateBackupSchedule: (i: string, body: BackupSchedule) =>
     put<BackupScheduleView>(`/instances/${id(i)}/backups/schedule`, body),
   restoreBackup: (

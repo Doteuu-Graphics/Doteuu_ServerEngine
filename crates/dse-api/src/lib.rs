@@ -24,7 +24,7 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    AddDiscordWebhook, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -146,6 +146,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/external", get(external_status).put(configure_external))
         .route("/ui/preferences", get(ui_preferences).put(update_ui_preferences))
         .route("/tasks/{id}", get(get_task))
+        .route("/backup/encryption", get(backup_encryption).put(set_backup_password).delete(clear_backup_password))
+        .route("/backup/encryption/verify", post(verify_backup_password))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
         // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
@@ -472,6 +474,37 @@ async fn restore_backup(
 ) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
     let id = InstanceId::parse(&id)?;
     Ok((StatusCode::ACCEPTED, Json(state.engine.restore_backup(&who, &id, &name, body)?)))
+}
+
+async fn backup_encryption(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<BackupEncryptionStatus>> {
+    Ok(Json(state.engine.backup_encryption(&who)?))
+}
+
+async fn set_backup_password(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<SetBackupPassword>,
+) -> ApiResult<Json<BackupEncryptionStatus>> {
+    Ok(Json(state.engine.set_backup_password(&who, body).await?))
+}
+
+async fn verify_backup_password(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<SetBackupPassword>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let ok = state.engine.verify_backup_password(&who, body).await?;
+    Ok(Json(json!({ "ok": ok })))
+}
+
+async fn clear_backup_password(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<BackupEncryptionStatus>> {
+    Ok(Json(state.engine.clear_backup_password(&who)?))
 }
 
 async fn backup_schedule(

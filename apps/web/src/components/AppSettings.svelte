@@ -5,6 +5,7 @@
   import { SETTINGS_MENU, type SettingsSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import ExternalServices from './ExternalServices.svelte';
+  import BackupEncryptionPanel from './BackupEncryptionPanel.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
 
   let { section }: { section: SettingsSection } = $props();
@@ -60,6 +61,7 @@
     <NetworkSettings />
   {:else if section === 'services'}
     <ExternalServices />
+    <BackupEncryptionPanel />
   {:else if store.info}
     <section class="panel">
       <h2>이 엔진</h2>
