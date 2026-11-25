@@ -20,6 +20,7 @@ pub mod paths;
 mod principal;
 pub mod provision;
 pub mod runtime;
+pub mod schedule;
 pub mod secrets;
 pub mod skin;
 pub mod task;
@@ -27,7 +28,7 @@ pub mod util;
 pub mod world;
 
 pub use engine::{
-    AddDiscordWebhook, BackupEntry, BackupList, CreateBackup, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, BackupEntry, BackupList, BackupScheduleView, UpdateBackupSchedule, CreateBackup, RestoreBackup, RestoreTarget, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, EventCategoryState,
     EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ExternalAccess, ReadEvents,

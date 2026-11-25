@@ -1,0 +1,252 @@
+//! 자동 백업 예약 시각 계산과 보관 정책 (M3-3, D-053). 시각은 모두 유닉스 초다.
+//!
+//! 매일·매주 예약은 예약을 저장한 화면의 시간대(`utc_offset_minutes`)로 계산한다.
+//! 기준 시각(마지막 실행, 없으면 예약을 켠 시각) 다음의 첫 예약 시각이 다음 실행이다.
+//! 그 시각이 이미 지났으면(엔진이 꺼져 있었음) `catch_up`일 때 바로 한 번 실행하고, 아니면 다음 예약으로 넘긴다.
+
+use std::collections::HashSet;
+
+use crate::{CoreError, CoreResult, instance::BackupPolicy};
+
+pub const SCHEDULES: [&str; 4] = ["off", "hourly", "daily", "weekly"];
+pub const EVERY_HOURS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
+/// 이만큼 늦은 실행은 놓친 것으로 보지 않는다 (절전 해제·바쁜 서버)
+pub const LATE_GRACE_SECS: u64 = 5 * 60;
+const DAY: i64 = 86_400;
+
+/// 정책 값이 올바른지
+pub fn validate(p: &BackupPolicy) -> CoreResult<()> {
+    let bad = |m: &str| Err(CoreError::InvalidInput(m.into()));
+    if !SCHEDULES.contains(&p.schedule.as_str()) {
+        return bad("schedule must be off, hourly, daily or weekly");
+    }
+    if !EVERY_HOURS.contains(&p.every_hours) {
+        return bad("every_hours must be 1, 2, 3, 4, 6, 8, 12 or 24");
+    }
+    if p.at_minutes >= 24 * 60 {
+        return bad("time of day is out of range");
+    }
+    if p.weekday > 6 {
+        return bad("weekday must be 0 (Monday) to 6 (Sunday)");
+    }
+    if !(-14 * 60..=14 * 60).contains(&p.utc_offset_minutes) {
+        return bad("time zone offset is out of range");
+    }
+    if !(1..=100).contains(&p.keep_last) {
+        return bad("keep at least 1 and at most 100 recent backups");
+    }
+    if p.keep_daily > 60 || p.keep_weekly > 52 {
+        return bad("keep at most 60 daily and 52 weekly backups");
+    }
+    Ok(())
+}
+
+/// 다음 예약 실행 시각. 예약이 꺼져 있으면 `None`. 이미 지난 시각이면 지금 실행해야 한다.
+pub fn next_run(p: &BackupPolicy, now: u64) -> Option<u64> {
+    if p.schedule == "off" {
+        return None;
+    }
+    let anchor = match (p.last_run, p.since) {
+        (Some(a), Some(b)) => a.max(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => now,
+    };
+    let next = occurrence_after(p, anchor)?;
+    if next + LATE_GRACE_SECS < now && !p.catch_up {
+        return occurrence_after(p, now);
+    }
+    Some(next)
+}
+
+/// `t` 다음(같은 시각 제외)의 첫 예약 시각
+fn occurrence_after(p: &BackupPolicy, t: u64) -> Option<u64> {
+    let offset = i64::from(p.utc_offset_minutes) * 60;
+    let local = t as i64 + offset;
+    let day = local.div_euclid(DAY);
+    let at = i64::from(p.at_minutes) * 60;
+    let candidate = match p.schedule.as_str() {
+        "hourly" => return Some(t + u64::from(p.every_hours.max(1)) * 3600),
+        "daily" => {
+            let c = day * DAY + at;
+            if c <= local { c + DAY } else { c }
+        }
+        "weekly" => {
+            let ahead = (i64::from(p.weekday) - weekday_of(day)).rem_euclid(7);
+            let c = (day + ahead) * DAY + at;
+            if c <= local { c + 7 * DAY } else { c }
+        }
+        _ => return None,
+    };
+    u64::try_from(candidate - offset).ok()
+}
+
+/// 1970-01-01(목요일)부터의 날 수 → 0=월요일 … 6=일요일
+fn weekday_of(day: i64) -> i64 {
+    (day + 3).rem_euclid(7)
+}
+
+/// 예약 백업 목록(이름, 만든 시각)에서 보관 정책으로 지울 이름. 가장 최근 것은 항상 남는다.
+pub fn to_delete(backups: &[(String, u64)], p: &BackupPolicy) -> Vec<String> {
+    let mut sorted: Vec<&(String, u64)> = backups.iter().collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    let offset = i64::from(p.utc_offset_minutes) * 60;
+    let day_of = |t: u64| (t as i64 + offset).div_euclid(DAY);
+    let mut keep: HashSet<&str> = sorted.iter().take(p.keep_last.max(1) as usize).map(|b| b.0.as_str()).collect();
+    let mut days = HashSet::new();
+    let mut weeks = HashSet::new();
+    for (name, at) in &sorted {
+        let day = day_of(*at);
+        // 날·주마다 가장 최근 것 하나만 센다
+        if days.len() < p.keep_daily as usize && days.insert(day) {
+            keep.insert(name.as_str());
+        }
+        let week = (day + 3).div_euclid(7);
+        if weeks.len() < p.keep_weekly as usize && weeks.insert(week) {
+            keep.insert(name.as_str());
+        }
+    }
+    sorted
+        .iter()
+        .filter(|b| !keep.contains(b.0.as_str()))
+        .map(|b| b.0.clone())
+        .collect()
+}
+
+/// RFC 3339 UTC(`2026-11-25T07-27-07Z` 형식이 아닌 `2026-11-25T07:27:07Z`) → 유닉스 초
+pub fn parse_utc(text: &str) -> Option<u64> {
+    let b = text.as_bytes();
+    if b.len() != 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'Z' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| text.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    // 날짜 → 일 수 (Howard Hinnant의 days_from_civil)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * DAY + hh * 3600 + mm * 60 + ss).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(schedule: &str) -> BackupPolicy {
+        BackupPolicy {
+            schedule: schedule.into(),
+            ..BackupPolicy::default()
+        }
+    }
+
+    /// 2026-11-25(수) 00:00:00 UTC
+    const WED: u64 = 1_795_564_800;
+
+    #[test]
+    fn parses_utc_times() {
+        assert_eq!(parse_utc("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_utc("2026-11-25T00:00:00Z"), Some(WED));
+        assert_eq!(parse_utc("2000-02-29T12:30:05Z"), Some(951_827_405));
+        assert_eq!(parse_utc("2026-11-25T07-27-07Z"), None);
+        assert_eq!(parse_utc("garbage"), None);
+        assert_eq!(weekday_of((WED / 86_400) as i64), 2);
+    }
+
+    #[test]
+    fn hourly_runs_after_the_last_run() {
+        let mut p = policy("hourly");
+        p.every_hours = 6;
+        p.since = Some(WED);
+        assert_eq!(next_run(&p, WED + 10), Some(WED + 6 * 3600));
+        p.last_run = Some(WED + 7 * 3600);
+        assert_eq!(next_run(&p, WED + 8 * 3600), Some(WED + 13 * 3600));
+        assert_eq!(next_run(&policy("off"), WED), None);
+    }
+
+    #[test]
+    fn daily_uses_the_saved_time_zone() {
+        // 한국 시각 04:00 = UTC 19:00 전날
+        let mut p = policy("daily");
+        p.utc_offset_minutes = 9 * 60;
+        p.at_minutes = 4 * 60;
+        p.since = Some(WED); // 한국 시각 09:00
+        assert_eq!(next_run(&p, WED + 60), Some(WED + 19 * 3600));
+        // 정확히 그 시각에 실행했다면 다음은 하루 뒤
+        p.last_run = Some(WED + 19 * 3600);
+        assert_eq!(next_run(&p, WED + 19 * 3600 + 5), Some(WED + 43 * 3600));
+    }
+
+    #[test]
+    fn weekly_picks_the_weekday() {
+        let mut p = policy("weekly");
+        p.weekday = 0; // 월요일
+        p.at_minutes = 3 * 60 + 30;
+        p.since = Some(WED);
+        // 다음 월요일 = 12월 1일(+5일) 03:30 UTC
+        assert_eq!(next_run(&p, WED + 1), Some(WED + 5 * 86_400 + 3 * 3600 + 1800));
+        p.weekday = 2; // 같은 수요일, 아직 시각 전
+        assert_eq!(next_run(&p, WED + 1), Some(WED + 3 * 3600 + 1800));
+    }
+
+    #[test]
+    fn missed_runs_catch_up_once_or_skip() {
+        let mut p = policy("daily");
+        p.at_minutes = 60;
+        p.last_run = Some(WED + 3600);
+        // 사흘 꺼져 있다가 켜짐
+        let now = WED + 3 * 86_400 + 7200;
+        assert_eq!(next_run(&p, now), Some(WED + 86_400 + 3600));
+        p.catch_up = false;
+        assert_eq!(next_run(&p, now), Some(WED + 4 * 86_400 + 3600));
+        // 조금 늦은 것은 놓친 것이 아니다
+        let late = WED + 86_400 + 3600 + 60;
+        assert_eq!(next_run(&p, late), Some(WED + 86_400 + 3600));
+    }
+
+    #[test]
+    fn validation() {
+        assert!(validate(&BackupPolicy::default()).is_ok());
+        let mut p = policy("monthly");
+        assert!(validate(&p).is_err());
+        p = policy("hourly");
+        p.every_hours = 5;
+        assert!(validate(&p).is_err());
+        p = policy("daily");
+        p.keep_last = 0;
+        assert!(validate(&p).is_err());
+        p = policy("weekly");
+        p.weekday = 7;
+        assert!(validate(&p).is_err());
+    }
+
+    #[test]
+    fn retention_keeps_recent_daily_and_weekly() {
+        // 6시간마다 20일 동안 = 80개
+        let backups: Vec<(String, u64)> =
+            (0..80).map(|i| (format!("b{i:02}"), WED + i * 6 * 3600)).collect();
+        let mut p = policy("hourly");
+        p.keep_last = 4;
+        let gone = to_delete(&backups, &p);
+        assert_eq!(gone.len(), 76);
+        assert!(!gone.contains(&"b79".to_owned()));
+
+        p.keep_daily = 7;
+        p.keep_weekly = 4;
+        let gone: HashSet<String> = to_delete(&backups, &p).into_iter().collect();
+        let kept: Vec<&String> = backups.iter().map(|b| &b.0).filter(|n| !gone.contains(*n)).collect();
+        // 최근 4개 + 그 앞 6일의 날마다 마지막 하나 + 그 앞 주마다 마지막 하나
+        assert!(kept.contains(&&"b79".to_owned()));
+        assert!(kept.contains(&&"b71".to_owned())); // 하루 전 마지막
+        assert!(!kept.contains(&&"b70".to_owned()));
+        assert!(kept.len() >= 4 + 6 && kept.len() <= 4 + 6 + 3, "{kept:?}");
+        // 빈 목록
+        assert!(to_delete(&[], &p).is_empty());
+    }
+}

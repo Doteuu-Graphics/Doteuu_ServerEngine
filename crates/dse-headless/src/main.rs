@@ -100,6 +100,8 @@ fn main() -> ExitCode {
         let token = dse_api::generate_token();
         let data_dir = engine.data_root().path().display().to_string();
         let state = ApiState::new(Arc::clone(&engine), token.clone());
+        // 자동 백업 예약 (예약이 없으면 깨울 때까지 잠들어 있다)
+        tokio::spawn(Arc::clone(&engine).run_backup_scheduler());
 
         println!("{ENGINE_NAME} {ENGINE_VERSION} (headless)");
         println!("Data: {data_dir}");

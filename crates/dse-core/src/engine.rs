@@ -1,4 +1,5 @@
 mod backup;
+mod backup_schedule;
 mod bans;
 mod collector;
 mod control;
@@ -13,6 +14,7 @@ mod players;
 mod preferences;
 mod properties;
 mod recovery;
+mod restore;
 mod skins;
 mod tuning;
 mod world;
@@ -28,6 +30,8 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 pub use backup::{BackupEntry, BackupList, CreateBackup};
+pub use backup_schedule::{BackupScheduleView, UpdateBackupSchedule};
+pub use restore::{RestoreBackup, RestoreTarget};
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
@@ -122,6 +126,10 @@ pub struct Engine {
     backups_running: Mutex<HashMap<InstanceId, String>>,
     /// 공식 파일 비교용 CRC 캐시
     crc_cache: backup::CrcCache,
+    /// 예약 백업 실행기를 깨운다 (예약 변경·서버 추가)
+    backup_wake: Arc<tokio::sync::Notify>,
+    /// 서버가 바빠 미룬 예약 백업 → 다시 시도할 시각
+    backup_retry: Mutex<HashMap<InstanceId, u64>>,
 }
 
 #[derive(Debug, Clone)]
@@ -229,6 +237,8 @@ impl Engine {
             folder_opener: OnceLock::new(),
             backups_running: Mutex::default(),
             crc_cache: Arc::default(),
+            backup_wake: Arc::default(),
+            backup_retry: Mutex::default(),
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),
             log_exports: Mutex::default(),
@@ -338,9 +348,23 @@ fn cleanup_leftovers(root: &DataRoot) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(create::STAGING_PREFIX) || name.starts_with(manage::DELETING_PREFIX) {
+            if name.starts_with(create::STAGING_PREFIX)
+                || name.starts_with(manage::DELETING_PREFIX)
+                || name.starts_with(restore::RESTORING_PREFIX)
+            {
                 tracing::info!("removing leftover {}", entry.path().display());
                 let _ = std::fs::remove_dir_all(entry.path());
+            } else if let Some(id) = name.strip_prefix(restore::REPLACED_PREFIX)
+                && InstanceId::parse(id).is_ok()
+            {
+                // 덮어쓰기 복원 중 비켜 둔 원래 폴더: 새 폴더를 넣지 못했으면 되돌리고, 넣었으면 지운다
+                let original = root.instances_dir().join(id);
+                if original.exists() {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                } else {
+                    tracing::warn!("restoring interrupted server folder {id}");
+                    let _ = std::fs::rename(entry.path(), &original);
+                }
             }
         }
     }

@@ -89,6 +89,8 @@ pub fn run() {
                 ui_url,
                 status_item,
             });
+            // 자동 백업 예약 (예약이 없으면 깨울 때까지 잠들어 있다)
+            tauri::async_runtime::spawn(Arc::clone(&engine).run_backup_scheduler());
             watch_server_status(app.handle().clone(), engine);
             open_main_window(app.handle());
             Ok(())

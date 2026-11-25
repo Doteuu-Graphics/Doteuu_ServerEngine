@@ -19,6 +19,7 @@ const KEEP_FINISHED: usize = 50;
 pub enum TaskKind {
     CreateInstance,
     Backup,
+    Restore,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,6 +44,8 @@ pub enum TaskStep {
     Snapshot,
     /// 백업 파일로 묶는다
     Archive,
+    /// 복원 전에 현재 상태를 백업한다
+    SafetyBackup,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

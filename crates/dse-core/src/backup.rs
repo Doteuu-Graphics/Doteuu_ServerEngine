@@ -50,6 +50,19 @@ pub enum ServerSoftware {
     Excluded,
 }
 
+/// 백업을 만든 이유
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackupReason {
+    /// 사용자가 만들었다
+    #[default]
+    Manual,
+    /// 덮어쓰기 복원 직전의 현재 상태
+    BeforeRestore,
+    /// 예약 백업 (보관 정책이 지우는 대상)
+    Scheduled,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupInstance {
@@ -75,6 +88,9 @@ pub struct BackupManifest {
     pub created_at: String,
     pub instance: BackupInstance,
     pub mode: BackupMode,
+    /// 형식 1에 나중에 더한 값이라 없으면 `Manual`
+    #[serde(default)]
+    pub reason: BackupReason,
     pub server_software: ServerSoftware,
     /// 빼낸 공식 파일의 출처 zip 이름
     pub official_archive: Option<String>,
@@ -393,6 +409,104 @@ pub fn verify_archive(path: &Path, progress: &mut dyn FnMut(u64)) -> CoreResult<
     Ok(manifest)
 }
 
+/// 백업을 `dest` 폴더에 풀면서 매니페스트의 크기·해시와 대조한다.
+/// 경로는 [`verify_archive`]와 같은 규칙으로 검사하고, 하나라도 어긋나면 오류다(호출 측이 `dest`를 지운다).
+pub fn extract_archive(path: &Path, dest: &Path, progress: &mut dyn FnMut(u64)) -> CoreResult<BackupManifest> {
+    let file = fs::File::open(path).map_err(|e| CoreError::io(path, e))?;
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(file)).map_err(|e| invalid(path, e))?;
+    let manifest = manifest_from(&mut archive, path)?;
+    let mut expected: HashMap<&str, &BackupFile> = manifest.files.iter().map(|f| (f.path.as_str(), f)).collect();
+    if expected.len() != manifest.files.len() {
+        return Err(invalid(path, "duplicate file in manifest"));
+    }
+    fs::create_dir_all(dest).map_err(|e| CoreError::io(dest, e))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut done = 0u64;
+    let mut reported = 0u64;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| invalid(path, e))?;
+        let name = entry.name().map_err(|e| invalid(path, e))?.into_owned();
+        if name == MANIFEST_NAME {
+            continue;
+        }
+        if entry.is_dir() || entry.is_symlink() || entry.enclosed_name().is_none() || !is_safe_relative(&name) {
+            return Err(invalid(path, format!("unsafe entry {name}")));
+        }
+        let Some(want) = expected.remove(name.as_str()) else {
+            return Err(invalid(path, format!("entry {name} is not in the manifest")));
+        };
+        let target = dest.join(&name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| CoreError::io(parent, e))?;
+        }
+        let mut out = io::BufWriter::with_capacity(256 * 1024, fs::File::create(&target).map_err(|e| CoreError::io(&target, e))?);
+        let mut hash = digest::Context::new(&digest::SHA256);
+        let mut size = 0u64;
+        loop {
+            let n = entry.read(&mut buf).map_err(|e| invalid(path, format!("{name}: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            size += n as u64;
+            if size > want.size {
+                return Err(invalid(path, format!("{name} is larger than recorded")));
+            }
+            hash.update(&buf[..n]);
+            out.write_all(&buf[..n]).map_err(|e| CoreError::io(&target, e))?;
+            done += n as u64;
+            if done - reported >= PROGRESS_STEP {
+                reported = done;
+                progress(done);
+            }
+        }
+        out.flush().map_err(|e| CoreError::io(&target, e))?;
+        if size != want.size || hex(hash.finish().as_ref()) != want.sha256 {
+            return Err(invalid(path, format!("{name} does not match its checksum")));
+        }
+    }
+    if let Some(missing) = expected.keys().next() {
+        return Err(invalid(path, format!("{missing} is missing")));
+    }
+    progress(done);
+    Ok(manifest)
+}
+
+/// 공식 서버 zip을 `dest`에 풀되 이미 있는 파일(백업에서 온 것)은 덮어쓰지 않는다. 반환: 새로 푼 파일 수
+pub fn extract_missing(zip_path: &Path, dest: &Path) -> CoreResult<usize> {
+    let file = fs::File::open(zip_path).map_err(|e| CoreError::io(zip_path, e))?;
+    let mut archive = zip::ZipArchive::new(io::BufReader::new(file)).map_err(|e| invalid(zip_path, e))?;
+    let mut count = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| invalid(zip_path, e))?;
+        let Some(relative) = entry.enclosed_name() else {
+            return Err(invalid(zip_path, format!("unsafe path {:?}", entry.name())));
+        };
+        let target = dest.join(relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| CoreError::io(&target, e))?;
+            continue;
+        }
+        if entry.is_symlink() {
+            return Err(invalid(zip_path, "archive contains a link"));
+        }
+        if target.exists() {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| CoreError::io(parent, e))?;
+        }
+        let mut out = fs::File::create(&target).map_err(|e| CoreError::io(&target, e))?;
+        io::copy(&mut entry, &mut out).map_err(|e| CoreError::io(&target, e))?;
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&target, fs::Permissions::from_mode(mode));
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// 매니페스트만 읽는다 (목록 화면용, 파일 내용은 읽지 않음)
 pub fn read_manifest(path: &Path) -> CoreResult<BackupManifest> {
     let file = fs::File::open(path).map_err(|e| CoreError::io(path, e))?;
@@ -452,6 +566,7 @@ mod tests {
                 version: Some("1.26.66.1".into()),
             },
             mode: BackupMode::Stopped,
+            reason: BackupReason::Manual,
             server_software: ServerSoftware::Included,
             official_archive: None,
             excluded_files: 0,

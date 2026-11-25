@@ -278,7 +278,7 @@ async fn run_blocking<T: Send + 'static>(
         .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))?
 }
 
-async fn move_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) async fn move_with_retry(from: &Path, to: &Path) -> io::Result<()> {
     let mut attempt = 1;
     loop {
         match tokio::fs::rename(from, to).await {

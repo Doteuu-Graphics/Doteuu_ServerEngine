@@ -481,11 +481,12 @@ export type TaskStep =
   | 'configure'
   | 'register'
   | 'snapshot'
-  | 'archive';
+  | 'archive'
+  | 'safetyBackup';
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup';
+  kind: 'createInstance' | 'backup' | 'restore';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -502,6 +503,7 @@ export interface BackupEntry {
   bytes: number;
   createdAt: string;
   mode: 'live' | 'stopped';
+  reason: 'manual' | 'beforeRestore' | 'scheduled';
   serverSoftware: 'included' | 'excluded';
   world: string | null;
   version: string | null;
@@ -511,7 +513,30 @@ export interface BackupEntry {
   pausedMs: number | null;
 }
 
+export interface BackupSchedule {
+  schedule: 'off' | 'hourly' | 'daily' | 'weekly';
+  everyHours: number;
+  /** 자정부터 분 (저장한 화면의 시간대) */
+  atMinutes: number;
+  /** 0=월요일 … 6=일요일 */
+  weekday: number;
+  utcOffsetMinutes: number;
+  keepLast: number;
+  keepDaily: number;
+  keepWeekly: number;
+  skipUnchanged: boolean;
+  catchUp: boolean;
+  includeServerSoftware: boolean;
+}
+
+export interface BackupScheduleView extends BackupSchedule {
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastResult: 'ok' | 'skipped' | 'failed' | null;
+}
+
 export interface BackupList {
+  schedule: BackupScheduleView;
   backups: BackupEntry[];
   unreadable: string[];
   runningTask: string | null;
@@ -696,6 +721,13 @@ export const api = {
   deleteBackup: (i: string, name: string) =>
     request<void>(`/instances/${id(i)}/backups/${id(name)}`, { method: 'DELETE' }),
   openBackupFolder: (i: string) => post<void>(`/instances/${id(i)}/backups/open-folder`),
+  updateBackupSchedule: (i: string, body: BackupSchedule) =>
+    put<BackupScheduleView>(`/instances/${id(i)}/backups/schedule`, body),
+  restoreBackup: (
+    i: string,
+    name: string,
+    body: { target: 'newServer' | 'overwrite'; name?: string; acceptEula: boolean },
+  ) => post<TaskInfo>(`/instances/${id(i)}/backups/${id(name)}/restore`, body),
   players: (i: string) => request<PlayersView>(`/instances/${id(i)}/players`),
   setAllowlisted: (i: string, body: { name: string; allowed: boolean }) =>
     put<PlayersView>(`/instances/${id(i)}/players/allowlist`, body),

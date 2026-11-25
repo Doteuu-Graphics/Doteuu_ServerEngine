@@ -17,13 +17,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::Engine;
+use super::{Engine, logs::actor};
 use crate::{
     CoreError, CoreResult, ENGINE_VERSION, InstanceId, Principal,
     authz::{Access, authorize},
     backup::{
-        self, BACKUP_EXT, BackupInstance, BackupManifest, BackupMode, FORMAT_VERSION, OfficialFiles,
-        ServerSoftware, SourceFile,
+        self, BACKUP_EXT, BackupInstance, BackupManifest, BackupMode, BackupReason, FORMAT_VERSION,
+        OfficialFiles, ServerSoftware, SourceFile,
     },
     instance::{Channel, INSTANCE_FILE, SERVER_DIR, SourceType},
     provision::{bedrock::BedrockPlatform, properties},
@@ -57,6 +57,7 @@ pub struct BackupEntry {
     pub bytes: u64,
     pub created_at: String,
     pub mode: BackupMode,
+    pub reason: BackupReason,
     pub server_software: ServerSoftware,
     pub world: Option<String>,
     pub version: Option<String>,
@@ -79,6 +80,8 @@ pub struct BackupList {
     pub can_exclude_software: bool,
     /// 이 기기에서 백업 폴더를 열 수 있는지
     pub can_open_folder: bool,
+    /// 자동 백업 예약·보관 정책
+    pub schedule: super::BackupScheduleView,
 }
 
 impl Engine {
@@ -96,6 +99,7 @@ impl Engine {
             running_task: self.backups_running.lock().expect("backups lock").get(id).cloned(),
             can_exclude_software: self.official_archive(id).is_some_and(|p| p.is_file()),
             can_open_folder: self.can_open_folder(who),
+            schedule: self.backup_schedule(who, id)?,
         })
     }
 
@@ -108,60 +112,73 @@ impl Engine {
     ) -> CoreResult<TaskInfo> {
         authorize(who, Access::Operate)?;
         self.ensure_bedrock(id)?;
-        let task = {
-            let mut running = self.backups_running.lock().expect("backups lock");
-            if running.contains_key(id) {
-                return Err(CoreError::Conflict("a backup of this server is already running".into()));
-            }
-            let runtime = self.runtime(id);
-            let live = runtime.lock_for_backup()?;
-            let task = self.tasks.start(TaskKind::Backup, Some(id.clone()));
-            running.insert(id.clone(), task.id.clone());
-            let engine = Arc::clone(self);
-            let who = who.clone();
-            let id = id.clone();
-            let task_id = task.id.clone();
-            tokio::spawn(async move {
-                let started = Instant::now();
-                let result = engine.run_backup(&task_id, &id, &runtime, live, &req).await;
-                if !live {
-                    runtime.unlock_after_backup();
-                }
-                engine.backups_running.lock().expect("backups lock").remove(&id);
-                match result {
-                    Ok((name, manifest, bytes)) => {
-                        engine.tasks.update(&task_id, |t| t.detail = Some(name.clone()));
-                        engine.tasks.succeed(&task_id);
-                        engine.admin_log(
-                            &who,
-                            &id,
-                            "backup.create",
-                            json!({
-                                "name": name,
-                                "mode": manifest.mode,
-                                "bytes": bytes,
-                                "files": manifest.files.len(),
-                                "pausedMs": manifest.paused_ms,
-                                "ms": started.elapsed().as_millis() as u64,
-                            }),
-                        );
-                        if live {
-                            runtime.note("백업을 마쳤습니다");
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!("backup of {id} failed: {e}");
-                        engine.tasks.fail(&task_id, &e);
-                        engine.admin_log(&who, &id, "backup.fail", json!({ "error": e.to_string() }));
-                        if live {
-                            runtime.note("백업하지 못했습니다");
-                        }
-                    }
-                }
-            });
-            task
-        };
+        let (task, _) = self.spawn_backup(actor(who), id, req, BackupReason::Manual)?;
         Ok(task)
+    }
+
+    /// 잠금을 잡고 백업 작업을 띄운다. 권한 검사는 호출 측이 한다.
+    /// `by`는 관리 로그에 남길 주체(`local`, `schedule` 등)다. 반환한 핸들은 끝나면 성공 여부를 준다.
+    pub(super) fn spawn_backup(
+        self: &Arc<Self>,
+        by: String,
+        id: &InstanceId,
+        req: CreateBackup,
+        reason: BackupReason,
+    ) -> CoreResult<(TaskInfo, tokio::task::JoinHandle<CoreResult<String>>)> {
+        let mut running = self.backups_running.lock().expect("backups lock");
+        if running.contains_key(id) {
+            return Err(CoreError::Conflict("a backup of this server is already running".into()));
+        }
+        let runtime = self.runtime(id);
+        let live = runtime.lock_for_backup()?;
+        let task = self.tasks.start(TaskKind::Backup, Some(id.clone()));
+        running.insert(id.clone(), task.id.clone());
+        drop(running);
+        let engine = Arc::clone(self);
+        let id = id.clone();
+        let task_id = task.id.clone();
+        let handle = tokio::spawn(async move {
+            let started = Instant::now();
+            let result = engine.run_backup(&task_id, &id, &runtime, live, &req, reason).await;
+            if !live {
+                runtime.unlock_after_backup();
+            }
+            engine.backups_running.lock().expect("backups lock").remove(&id);
+            match result {
+                Ok((name, manifest, bytes)) => {
+                    engine.tasks.update(&task_id, |t| t.detail = Some(name.clone()));
+                    engine.tasks.succeed(&task_id);
+                    engine.admin_log_by(
+                        &by,
+                        &id,
+                        "backup.create",
+                        json!({
+                            "name": name,
+                            "mode": manifest.mode,
+                            "reason": manifest.reason,
+                            "bytes": bytes,
+                            "files": manifest.files.len(),
+                            "pausedMs": manifest.paused_ms,
+                            "ms": started.elapsed().as_millis() as u64,
+                        }),
+                    );
+                    if live {
+                        runtime.note("백업을 마쳤습니다");
+                    }
+                    Ok(name)
+                }
+                Err(e) => {
+                    tracing::warn!("backup of {id} failed: {e}");
+                    engine.tasks.fail(&task_id, &e);
+                    engine.admin_log_by(&by, &id, "backup.fail", json!({ "error": e.to_string() }));
+                    if live {
+                        runtime.note("백업하지 못했습니다");
+                    }
+                    Err(e)
+                }
+            }
+        });
+        Ok((task, handle))
     }
 
     /// 백업 파일 삭제
@@ -221,13 +238,16 @@ impl Engine {
         )
     }
 
-    async fn run_backup(
+    /// 백업 하나를 만든다. 호출 측이 잠금(`backups_running`, 정지 상태면 시작 잠금)을 쥐고 있어야 한다.
+    /// `task_id`의 단계·진행률을 갱신한다 (없는 작업이면 알리지 않는다).
+    pub(super) async fn run_backup(
         &self,
         task_id: &str,
         id: &InstanceId,
         runtime: &Arc<InstanceRuntime>,
         live: bool,
         req: &CreateBackup,
+        reason: BackupReason,
     ) -> CoreResult<(String, BackupManifest, u64)> {
         let instance_dir = self.instance_dir(id);
         let dir = self.backup_dir(id);
@@ -260,6 +280,7 @@ impl Engine {
                     version: m.source.version.clone(),
                 },
                 mode: if live { BackupMode::Live } else { BackupMode::Stopped },
+                reason,
                 server_software: ServerSoftware::Included,
                 official_archive: None,
                 excluded_files: 0,
@@ -560,7 +581,7 @@ fn plan_sources(
 }
 
 /// 백업 폴더의 `.dsebak`을 읽는다 (최신순). 매니페스트를 읽을 수 없는 파일은 이름만 따로 돌려준다.
-fn read_backups(dir: &Path) -> (Vec<BackupEntry>, Vec<String>) {
+pub(super) fn read_backups(dir: &Path) -> (Vec<BackupEntry>, Vec<String>) {
     let mut backups: Vec<(BackupEntry, std::time::SystemTime)> = Vec::new();
     let mut unreadable = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -580,6 +601,7 @@ fn read_backups(dir: &Path) -> (Vec<BackupEntry>, Vec<String>) {
                 bytes,
                 created_at: m.created_at,
                 mode: m.mode,
+                reason: m.reason,
                 server_software: m.server_software,
                 world: m.world,
                 version: m.instance.version,
@@ -654,6 +676,7 @@ mod tests {
                 version: Some("1.0.0".into()),
             },
             mode: BackupMode::Live,
+            reason: BackupReason::Manual,
             server_software: ServerSoftware::Included,
             official_archive: None,
             excluded_files: 0,

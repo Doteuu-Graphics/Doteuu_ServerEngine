@@ -121,20 +121,73 @@ pub struct EulaConsent {
     pub accepted_at: String,
 }
 
+/// 자동 백업 예약과 보관 정책 (M3-3, D-053). 보관 정책은 예약 백업에만 적용한다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupPolicy {
-    /// `off` 또는 예약 표현 (M3에서 형식 확정)
+    /// `off`, `hourly`(`every_hours`마다), `daily`(`at_minutes`), `weekly`(`weekday`의 `at_minutes`)
     #[serde(default = "default_schedule")]
     pub schedule: String,
+    #[serde(default = "default_every_hours")]
+    pub every_hours: u32,
+    /// 하루 중 시각 (자정부터 분, `utc_offset_minutes` 기준 지역 시각)
+    #[serde(default = "default_at_minutes")]
+    pub at_minutes: u32,
+    /// 0=월요일 … 6=일요일
+    #[serde(default)]
+    pub weekday: u8,
+    /// 예약을 저장한 화면의 시간대 (분)
+    #[serde(default)]
+    pub utc_offset_minutes: i32,
+    /// 예약 백업을 최근 몇 개까지 남길지
     #[serde(default = "default_keep_last")]
     pub keep_last: u32,
+    /// 그 밖에 최근 N일은 하루에 하나씩 더 남긴다
+    #[serde(default)]
+    pub keep_daily: u32,
+    /// 그 밖에 최근 N주는 한 주에 하나씩 더 남긴다
+    #[serde(default)]
+    pub keep_weekly: u32,
+    /// 마지막 예약 백업 뒤 접속한 플레이어도 없고 월드 파일도 그대로면 건너뛴다
+    #[serde(default = "default_true")]
+    pub skip_unchanged: bool,
+    /// 엔진이 꺼져 있어 놓친 예약은 다음 시작 때 한 번 실행한다
+    #[serde(default = "default_true")]
+    pub catch_up: bool,
+    /// 서버 프로그램까지 넣는다
+    #[serde(default)]
+    pub include_server_software: bool,
+    /// 예약을 켜거나 바꾼 시각 (유닉스 초) — 첫 실행 시각의 기준
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// 마지막 예약 실행 시각 (유닉스 초, 건너뜀 포함)
+    #[serde(default)]
+    pub last_run: Option<u64>,
+    /// 마지막 예약 실행 결과: `ok`, `skipped`, `failed`
+    #[serde(default)]
+    pub last_result: Option<String>,
+    /// 마지막 예약 백업 때 월드 파일 지문 (건너뛰기 판단)
+    #[serde(default)]
+    pub last_signature: Option<u64>,
 }
 
 impl Default for BackupPolicy {
     fn default() -> Self {
         Self {
             schedule: default_schedule(),
+            every_hours: default_every_hours(),
+            at_minutes: default_at_minutes(),
+            weekday: 0,
+            utc_offset_minutes: 0,
             keep_last: default_keep_last(),
+            keep_daily: 0,
+            keep_weekly: 0,
+            skip_unchanged: true,
+            catch_up: true,
+            include_server_software: false,
+            since: None,
+            last_run: None,
+            last_result: None,
+            last_signature: None,
         }
     }
 }
@@ -308,6 +361,12 @@ fn default_schedule() -> String {
 }
 fn default_keep_last() -> u32 {
     10
+}
+fn default_every_hours() -> u32 {
+    6
+}
+fn default_at_minutes() -> u32 {
+    4 * 60
 }
 
 #[cfg(test)]

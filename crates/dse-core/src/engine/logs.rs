@@ -203,7 +203,7 @@ impl Matcher {
 }
 
 /// 세션 ID는 비밀값이라 남기지 않는다
-fn actor(who: &Principal) -> String {
+pub(super) fn actor(who: &Principal) -> String {
     match who {
         Principal::LocalUi => "local".to_owned(),
         Principal::RemoteUser { .. } => "remote".to_owned(),
@@ -370,6 +370,11 @@ impl Engine {
     /// 서버 하나에 대한 작업을 남긴다. 디스크를 기다리지 않는다.
     pub(super) fn admin_log(&self, who: &Principal, id: &InstanceId, action: &str, detail: Value) {
         self.instance_log(id).admin(action, &actor(who), detail_of(detail));
+    }
+
+    /// 사람·에이전트가 아닌 주체(예: 예약 `schedule`)의 작업을 남긴다
+    pub(super) fn admin_log_by(&self, by: &str, id: &InstanceId, action: &str, detail: Value) {
+        self.instance_log(id).admin(action, by, detail_of(detail));
     }
 
     /// 특정 서버에 속하지 않는 작업을 남긴다

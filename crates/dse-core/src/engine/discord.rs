@@ -139,6 +139,13 @@ fn admin_label(kind: &str) -> &'static str {
         "settings.update" => "서버 설정 변경",
         "events.update" => "이벤트 분류 설정",
         "discord.update" => "디스코드 설정",
+        "backup.create" => "백업",
+        "backup.fail" => "⚠ 백업 실패",
+        "backup.delete" => "백업 삭제",
+        "backup.prune" => "오래된 예약 백업 정리",
+        "backup.schedule" => "자동 백업 설정",
+        "backup.restore" => "백업 복원",
+        "backup.restoreFail" => "⚠ 복원 실패",
         _ => "관리 작업",
     }
 }
@@ -153,6 +160,7 @@ pub fn event_line(e: &EventItem) -> String {
     let (action, target): (String, Option<String>) = if e.admin {
         let target = match e.kind.as_str() {
             "console.command" => get("command").and_then(Value::as_str).map(str::to_owned),
+            "backup.fail" | "backup.restoreFail" => get("error").and_then(Value::as_str).map(str::to_owned),
             "player.ban" | "player.unban" | "player.allowlist" => {
                 get("name").or_else(|| get("xuid")).and_then(Value::as_str).map(str::to_owned)
             }

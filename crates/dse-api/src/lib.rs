@@ -24,7 +24,7 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    AddDiscordWebhook, BackupList, BanPlayer, CreateBackup, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -117,7 +117,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/open-folder", post(open_server_folder))
         .route("/instances/{id}/backups", get(list_backups).post(create_backup))
         .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
+        .route("/instances/{id}/backups/schedule", get(backup_schedule).put(update_backup_schedule))
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
+        .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
         .route("/instances/{id}/players/allowlist", put(set_allowlisted))
         .route("/instances/{id}/players/permission", put(set_player_permission))
@@ -461,6 +463,36 @@ async fn delete_backup(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// 복원 작업을 시작하고 202 + 작업 정보를 반환한다. 원래 서버를 지운 뒤에도 그 서버의 백업을 새 서버로 복원할 수 있다.
+async fn restore_backup(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, name)): Path<(String, String)>,
+    Json(body): Json<RestoreBackup>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.restore_backup(&who, &id, &name, body)?)))
+}
+
+async fn backup_schedule(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<BackupScheduleView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.backup_schedule(&who, &id)?))
+}
+
+async fn update_backup_schedule(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateBackupSchedule>,
+) -> ApiResult<Json<BackupScheduleView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_backup_schedule(&who, &id, body)?))
+}
+
 async fn open_backup_folder(
     State(state): State<ApiState>,
     Extension(who): Extension<Principal>,
@@ -471,7 +503,8 @@ async fn open_backup_folder(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn players(    State(state): State<ApiState>,
+async fn players(
+    State(state): State<ApiState>,
     Extension(who): Extension<Principal>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<PlayersView>> {

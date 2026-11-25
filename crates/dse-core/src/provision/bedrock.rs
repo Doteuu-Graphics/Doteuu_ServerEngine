@@ -68,6 +68,27 @@ pub struct BedrockRelease {
 }
 
 impl BedrockRelease {
+    /// 특정 버전의 공식 다운로드 주소. 최신 버전 조회가 돌려주는 주소와 같은 규칙이다
+    /// (`https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-<버전>.zip`).
+    /// 백업을 같은 버전으로 복원할 때 쓴다.
+    pub fn official(version: &str, channel: Channel, platform: BedrockPlatform) -> CoreResult<Self> {
+        if !is_valid_version(version) {
+            return Err(CoreError::InvalidInput(format!("invalid version: {version}")));
+        }
+        let folder = match (platform, channel) {
+            (BedrockPlatform::Windows, Channel::Release) => "bin-win",
+            (BedrockPlatform::Linux, Channel::Release) => "bin-linux",
+            (BedrockPlatform::Windows, Channel::Preview) => "bin-win-preview",
+            (BedrockPlatform::Linux, Channel::Preview) => "bin-linux-preview",
+        };
+        Ok(Self {
+            version: version.to_owned(),
+            url: format!("https://www.minecraft.net/bedrockdedicatedserver/{folder}/bedrock-server-{version}.zip"),
+            channel,
+            platform,
+        })
+    }
+
     /// 다운로드 캐시 파일 이름
     pub fn cache_file_name(&self) -> String {
         let preview = if self.channel == Channel::Preview { "-preview" } else { "" };
@@ -258,6 +279,13 @@ mod tests {
         let p = parse_links(LINKS, Channel::Preview, BedrockPlatform::Windows).unwrap();
         assert_eq!(p.version, "1.26.70.26");
         assert_eq!(p.cache_file_name(), "bedrock-server-win-preview-1.26.70.26.zip");
+
+        // 같은 버전을 다시 받을 때 만드는 주소는 조회 결과와 같다
+        let again = BedrockRelease::official("1.26.66.1", Channel::Release, BedrockPlatform::Windows).unwrap();
+        assert_eq!(again.url, r.url);
+        let again = BedrockRelease::official("1.26.70.26", Channel::Preview, BedrockPlatform::Windows).unwrap();
+        assert_eq!(again.url, p.url);
+        assert!(BedrockRelease::official("../x", Channel::Release, BedrockPlatform::Windows).is_err());
 
         assert!(parse_links(LINKS, Channel::Preview, BedrockPlatform::Linux).is_err());
         assert!(parse_links("{}", Channel::Release, BedrockPlatform::Linux).is_err());
