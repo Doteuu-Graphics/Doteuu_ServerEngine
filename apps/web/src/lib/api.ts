@@ -473,11 +473,19 @@ export interface ConsoleLine {
   text: string;
 }
 
-export type TaskStep = 'resolve' | 'download' | 'verify' | 'install' | 'configure' | 'register';
+export type TaskStep =
+  | 'resolve'
+  | 'download'
+  | 'verify'
+  | 'install'
+  | 'configure'
+  | 'register'
+  | 'snapshot'
+  | 'archive';
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance';
+  kind: 'createInstance' | 'backup';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -486,6 +494,29 @@ export interface TaskInfo {
   error: { code: string; message: string } | null;
   createdAt: string;
   finishedAt: string | null;
+}
+
+export interface BackupEntry {
+  name: string;
+  /** 백업 파일 크기 */
+  bytes: number;
+  createdAt: string;
+  mode: 'live' | 'stopped';
+  serverSoftware: 'included' | 'excluded';
+  world: string | null;
+  version: string | null;
+  files: number;
+  /** 원본 파일 크기 합 */
+  contentBytes: number;
+  pausedMs: number | null;
+}
+
+export interface BackupList {
+  backups: BackupEntry[];
+  unreadable: string[];
+  runningTask: string | null;
+  canExcludeSoftware: boolean;
+  canOpenFolder: boolean;
 }
 
 export type GameMode = 'survival' | 'creative' | 'adventure';
@@ -659,6 +690,12 @@ export const api = {
   deleteInstance: (i: string, body: { confirmName: string; keepWorld: boolean }) =>
     post<DeletedInstance>(`/instances/${id(i)}/delete`, body),
   openFolder: (i: string) => post<void>(`/instances/${id(i)}/open-folder`),
+  backups: (i: string) => request<BackupList>(`/instances/${id(i)}/backups`),
+  createBackup: (i: string, includeServerSoftware: boolean) =>
+    post<TaskInfo>(`/instances/${id(i)}/backups`, { includeServerSoftware }),
+  deleteBackup: (i: string, name: string) =>
+    request<void>(`/instances/${id(i)}/backups/${id(name)}`, { method: 'DELETE' }),
+  openBackupFolder: (i: string) => post<void>(`/instances/${id(i)}/backups/open-folder`),
   players: (i: string) => request<PlayersView>(`/instances/${id(i)}/players`),
   setAllowlisted: (i: string, body: { name: string; allowed: boolean }) =>
     put<PlayersView>(`/instances/${id(i)}/players/allowlist`, body),
@@ -857,6 +894,7 @@ export function connectEvents(
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 10 * 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }

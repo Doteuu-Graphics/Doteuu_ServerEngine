@@ -6,6 +6,7 @@
 //! (docs/planning/ARCHITECTURE.md §1-5, §10.1)
 
 pub mod authz;
+pub mod backup;
 pub mod config;
 mod engine;
 mod error;
@@ -26,7 +27,7 @@ pub mod util;
 pub mod world;
 
 pub use engine::{
-    AddDiscordWebhook, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, BackupEntry, BackupList, CreateBackup, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, EventCategoryState,
     EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ExternalAccess, ReadEvents,

@@ -8,6 +8,7 @@
   import EventsTab from './EventsTab.svelte';
   import LogsTab from './LogsTab.svelte';
   import WorldTab from './WorldTab.svelte';
+  import BackupTab from './BackupTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
@@ -120,6 +121,8 @@
       <TuningTab {instance} />
     {:else if section === 'properties'}
       <ServerSettings {instance} />
+    {:else if section === 'backup'}
+      <BackupTab {instance} />
     {:else if section === 'manage'}
       <ManageTab {instance} />
     {:else}

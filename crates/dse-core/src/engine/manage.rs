@@ -163,6 +163,11 @@ impl Engine {
         let runtime = self.runtime(id);
         {
             let _guard = self.external_ops.lock().await;
+            // 백업 목록 잠금 안에서 삭제 잠금을 걸어 새 백업이 끼어들지 못하게 한다
+            let backups = self.backups_running.lock().expect("backups lock");
+            if backups.contains_key(id) {
+                return Err(CoreError::Conflict("wait until the backup finishes".into()));
+            }
             runtime.lock_for_delete()?;
         }
         let result = self.finish_delete(id, req.keep_world).await;

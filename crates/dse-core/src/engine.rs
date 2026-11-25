@@ -1,3 +1,4 @@
+mod backup;
 mod bans;
 mod collector;
 mod control;
@@ -26,6 +27,7 @@ use std::{
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+pub use backup::{BackupEntry, BackupList, CreateBackup};
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
@@ -116,6 +118,10 @@ pub struct Engine {
     external_ops: tokio::sync::Mutex<()>,
     /// 서버 폴더 열기 (데스크톱 셸만 등록)
     folder_opener: OnceLock<manage::FolderOpener>,
+    /// 백업 중인 서버 → 작업 ID
+    backups_running: Mutex<HashMap<InstanceId, String>>,
+    /// 공식 파일 비교용 CRC 캐시
+    crc_cache: backup::CrcCache,
 }
 
 #[derive(Debug, Clone)]
@@ -221,6 +227,8 @@ impl Engine {
             stats: StatsHub::new(events.clone(), pid_of),
             external_ops: tokio::sync::Mutex::new(()),
             folder_opener: OnceLock::new(),
+            backups_running: Mutex::default(),
+            crc_cache: Arc::default(),
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),
             log_exports: Mutex::default(),
@@ -340,6 +348,24 @@ fn cleanup_leftovers(root: &DataRoot) {
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with(manage::PARTIAL_PREFIX) {
                 let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    // 만들다 만 백업 파일과 임시 복사 폴더 (backups/<id>/.partial-*)
+    if let Ok(dirs) = std::fs::read_dir(root.backups_dir()) {
+        for dir in dirs.flatten() {
+            if !dir.file_name().to_str().is_some_and(|n| InstanceId::parse(n).is_ok()) {
+                continue;
+            }
+            for entry in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                if entry.file_name().to_string_lossy().starts_with(backup::PARTIAL_PREFIX) {
+                    let path = entry.path();
+                    let _ = if path.is_dir() {
+                        std::fs::remove_dir_all(&path)
+                    } else {
+                        std::fs::remove_file(&path)
+                    };
+                }
             }
         }
     }

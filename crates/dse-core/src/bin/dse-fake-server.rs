@@ -13,6 +13,7 @@
 //! - `joinslow 이름|xuid`: 접속 직후처럼 첫 `kick`이 실패하는 플레이어
 //! - `kick "이름" 사유`: 접속자를 내보내고 BDS 형식의 퇴장 로그 출력
 //! - `allowlist add/remove "이름"`, `op/deop "이름"`, `permission reload`: 실제 BDS처럼 작업 폴더의 JSON을 고친다
+//! - `save hold/query/resume`: 실제 BDS 형식으로 `worlds/`의 파일 목록과 길이를 알려 준다
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,6 +65,21 @@ fn set_permission(xuid: &str, level: &str) {
     write_list("permissions.json", &list);
 }
 
+/// `worlds/` 아래 파일을 (월드 폴더 기준 경로, 길이)로 모은다
+fn list_world_files(dir: &std::path::Path, prefix: &str, out: &mut Vec<(String, u64)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if entry.path().is_dir() {
+            list_world_files(&entry.path(), &format!("{name}/"), out);
+        } else if !name.ends_with("/LOCK") {
+            out.push((name, entry.metadata().map(|m| m.len()).unwrap_or(0)));
+        }
+    }
+}
+
 fn main() {
     let ignore_stop = std::env::args().any(|a| a == "--ignore-stop");
     // 틱 번호: 실제 서버처럼 초당 20틱씩 늘어난다
@@ -74,6 +90,8 @@ fn main() {
     let mut session = String::new();
     let mut time_total: u32 = 1_000;
     let mut weather = "clear".to_owned();
+    // `save hold` 이후 받은 `save query` 수
+    let mut save_hold: Option<u32> = None;
     let mut rules: Vec<(&str, String)> = [
         ("commandBlockOutput", "true"),
         ("doDayLightCycle", "true"),
@@ -123,6 +141,42 @@ fn main() {
                 std::process::exit(3);
             }
             ("exit-clean", _) => std::process::exit(0),
+            // 실제 BDS 1.26.66.1의 응답 형식 (2026-11-25 실측). 첫 조회는 아직 저장 중으로 답한다.
+            ("save", "hold") if save_hold.is_some() => {
+                writeln!(out, "{ERROR} The command is already running").unwrap();
+            }
+            ("save", "hold") => {
+                save_hold = Some(0);
+                writeln!(out, "{STAMP} Saving...").unwrap();
+            }
+            ("save", "query") => match save_hold.as_mut() {
+                Some(n) if *n > 0 => {
+                    let mut files = Vec::new();
+                    list_world_files(std::path::Path::new("worlds"), "", &mut files);
+                    writeln!(out, "{STAMP} Data saved. Files are now ready to be copied.").unwrap();
+                    let list: Vec<String> = files.iter().map(|(p, len)| format!("{p}:{len}")).collect();
+                    writeln!(out, "{}", list.join(", ")).unwrap();
+                    // 알려 준 길이 뒤에 쓰기가 이어져도 백업은 알려 준 길이까지만 담아야 한다
+                    if let Some((path, _)) = files.iter().find(|(p, _)| p.ends_with(".log")) {
+                        let mut f = std::fs::OpenOptions::new()
+                            .append(true)
+                            .open(std::path::Path::new("worlds").join(path))
+                            .unwrap();
+                        f.write_all(b"written after save query").unwrap();
+                    }
+                }
+                Some(n) => {
+                    *n += 1;
+                    writeln!(out, "{ERROR} A previous save has not been completed.").unwrap();
+                }
+                None => writeln!(out, "{ERROR} A previous save has not been completed.").unwrap(),
+            },
+            ("save", "resume") if save_hold.take().is_some() => {
+                writeln!(out, "{STAMP} Changes to the world are resumed.").unwrap();
+            }
+            ("save", "resume") => {
+                writeln!(out, "{ERROR} A previous save has not been completed.").unwrap();
+            }
             ("scriptevent", args) => {
                 let (id, message) = args.split_once(' ').unwrap_or((args, ""));
                 writeln!(out, "{STAMP} Script event {id} has been sent").unwrap();

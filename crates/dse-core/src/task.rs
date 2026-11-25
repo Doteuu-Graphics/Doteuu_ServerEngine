@@ -18,6 +18,7 @@ const KEEP_FINISHED: usize = 50;
 #[serde(rename_all = "camelCase")]
 pub enum TaskKind {
     CreateInstance,
+    Backup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -28,7 +29,7 @@ pub enum TaskState {
     Failed,
 }
 
-/// 인스턴스 생성 단계 (M1 명세 §4)
+/// 작업 단계: 인스턴스 생성(M1 명세 §4)은 Resolve~Register, 백업(M3 명세 §4)은 Snapshot·Archive·Verify
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TaskStep {
@@ -38,6 +39,10 @@ pub enum TaskStep {
     Install,
     Configure,
     Register,
+    /// 실행 중인 월드의 저장을 멈추고 파일을 복사한다
+    Snapshot,
+    /// 백업 파일로 묶는다
+    Archive,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

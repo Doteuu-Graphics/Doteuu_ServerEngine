@@ -210,7 +210,7 @@ impl Engine {
         }))
     }
 
-    fn ensure_exists(&self, id: &InstanceId) -> CoreResult<()> {
+    pub(super) fn ensure_exists(&self, id: &InstanceId) -> CoreResult<()> {
         if self.instances.read().expect("instances lock").contains_key(id) {
             Ok(())
         } else {

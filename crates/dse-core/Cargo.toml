@@ -12,6 +12,7 @@ flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] 
 getrandom = "0.4.3"
 if-addrs = "0.15.0"
 igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
+ring = { version = "0.17.14", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }

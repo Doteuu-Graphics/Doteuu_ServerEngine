@@ -24,7 +24,7 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    AddDiscordWebhook, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, BackupList, BanPlayer, CreateBackup, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -115,6 +115,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/name", put(rename_instance))
         .route("/instances/{id}/delete", post(delete_instance))
         .route("/instances/{id}/open-folder", post(open_server_folder))
+        .route("/instances/{id}/backups", get(list_backups).post(create_backup))
+        .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
+        .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/players", get(players))
         .route("/instances/{id}/players/allowlist", put(set_allowlisted))
         .route("/instances/{id}/players/permission", put(set_player_permission))
@@ -428,8 +431,47 @@ async fn open_server_folder(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn players(
+async fn list_backups(
     State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<BackupList>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.list_backups(&who, &id).await?))
+}
+
+/// 백업 작업을 시작하고 202 + 작업 정보를 반환한다. 진행 상황은 작업 이벤트와 `/tasks/{id}`로 본다.
+async fn create_backup(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<CreateBackup>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.create_backup(&who, &id, body)?)))
+}
+
+async fn delete_backup(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, name)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.delete_backup(&who, &id, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn open_backup_folder(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.open_backup_folder(&who, &id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn players(    State(state): State<ApiState>,
     Extension(who): Extension<Principal>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<PlayersView>> {

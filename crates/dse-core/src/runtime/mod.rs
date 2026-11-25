@@ -155,6 +155,10 @@ struct PendingReply {
     expect: fn(&str) -> bool,
     /// 응답을 콘솔에 남기지 않는다 (화면 조회용)
     quiet: bool,
+    /// 응답 다음의 시각 없는 줄까지 함께 받는다 (`save query`의 파일 목록)
+    follow: bool,
+    /// `follow`일 때 다음 줄을 기다리는 응답
+    held: Option<String>,
     tx: oneshot::Sender<ServerReply>,
 }
 
@@ -200,6 +204,8 @@ struct RunState {
     stop_requested: bool,
     /// 서버를 삭제하는 중이라 시작할 수 없다
     delete_locked: bool,
+    /// 정지 상태의 서버를 백업하는 중이라 시작할 수 없다
+    backup_locked: bool,
     policy: RestartPolicy,
     /// 연속 크래시로 쓴 재시작 횟수
     crash_streak: u32,
@@ -338,6 +344,9 @@ impl InstanceRuntime {
             if state.delete_locked {
                 return Err(CoreError::Conflict("server is being deleted".into()));
             }
+            if state.backup_locked {
+                return Err(CoreError::Conflict("server is being backed up; try again when it finishes".into()));
+            }
         }
         // 수집 준비가 실패해도 서버는 시작한다
         let (collector_categories, collector_error) = match spec.collector.as_ref().map(|hook| (hook.0)()) {
@@ -355,6 +364,9 @@ impl InstanceRuntime {
         }
         if state.delete_locked {
             return Err(CoreError::Conflict("server is being deleted".into()));
+        }
+        if state.backup_locked {
+            return Err(CoreError::Conflict("server is being backed up; try again when it finishes".into()));
         }
         if !spec.program.is_file() {
             return Err(CoreError::InvalidFile {
@@ -462,6 +474,43 @@ impl InstanceRuntime {
 
     pub fn unlock_after_failed_delete(&self) {
         self.state.lock().expect("run state").delete_locked = false;
+    }
+
+    /// 백업을 시작한다. 실행 중이면 `Ok(true)`(무중단 백업)이고 아무것도 잠그지 않는다.
+    /// 정지 상태면 끝날 때까지 시작을 막고 `Ok(false)`다. 시작·정지 중이거나 재시작을 기다리면 거부한다.
+    pub fn lock_for_backup(&self) -> CoreResult<bool> {
+        let mut state = self.state.lock().expect("run state");
+        if state.delete_locked {
+            return Err(CoreError::Conflict("server is being deleted".into()));
+        }
+        match self.status() {
+            InstanceStatus::Running => Ok(true),
+            InstanceStatus::Starting | InstanceStatus::Stopping => Err(CoreError::Conflict(
+                "wait until the server has finished starting or stopping".into(),
+            )),
+            InstanceStatus::Stopped | InstanceStatus::Crashed => {
+                if state
+                    .recovery
+                    .as_ref()
+                    .is_some_and(|r| r.state == RecoveryState::Waiting)
+                {
+                    return Err(CoreError::Conflict(
+                        "an automatic restart is pending; cancel it or wait".into(),
+                    ));
+                }
+                state.backup_locked = true;
+                Ok(false)
+            }
+        }
+    }
+
+    pub fn unlock_after_backup(&self) {
+        self.state.lock().expect("run state").backup_locked = false;
+    }
+
+    /// 콘솔에 엔진 안내 한 줄을 남긴다
+    pub fn note(&self, text: impl Into<String>) {
+        self.engine_line(text.into());
     }
 
     /// 대기 중인 자동 재시작을 취소하거나 중단 안내를 닫는다. 바뀐 것이 있으면 true
@@ -580,9 +629,37 @@ impl InstanceRuntime {
         quiet: bool,
         timeout: Duration,
     ) -> CoreResult<ServerReply> {
+        self.ask_reply(command, expect, quiet, false, timeout).await
+    }
+
+    /// [`ask`](Self::ask)와 같고, 응답 바로 다음의 시각 없는 줄을 `응답\n다음 줄`로 붙여 돌려준다.
+    /// 다음 줄이 평범한 로그 줄이면 응답만 돌려준다.
+    pub async fn ask_with_next_line(
+        &self,
+        command: &str,
+        expect: fn(&str) -> bool,
+        timeout: Duration,
+    ) -> CoreResult<ServerReply> {
+        self.ask_reply(command, expect, true, true, timeout).await
+    }
+
+    async fn ask_reply(
+        &self,
+        command: &str,
+        expect: fn(&str) -> bool,
+        quiet: bool,
+        follow: bool,
+        timeout: Duration,
+    ) -> CoreResult<ServerReply> {
         let _lane = self.command_lane.lock().await;
         let (tx, rx) = oneshot::channel();
-        *self.pending_reply.lock().expect("pending reply") = Some(PendingReply { expect, quiet, tx });
+        *self.pending_reply.lock().expect("pending reply") = Some(PendingReply {
+            expect,
+            quiet,
+            follow,
+            held: None,
+            tx,
+        });
         if let Err(e) = self.write_command(command, !quiet) {
             *self.pending_reply.lock().expect("pending reply") = None;
             return Err(e);
@@ -621,12 +698,26 @@ impl InstanceRuntime {
     /// 기다리는 응답이면 전달한다. 콘솔에 남기지 않을 줄이면 true
     fn deliver_reply(&self, line: &str) -> bool {
         let mut pending = self.pending_reply.lock().expect("pending reply");
-        let Some(current) = pending.as_ref() else {
+        let Some(current) = pending.as_mut() else {
             return false;
         };
+        if let Some(head) = current.held.take() {
+            let current = pending.take().expect("checked above");
+            if console::log_message(line).is_some() {
+                // 붙는 줄 없이 다음 로그가 왔다. 이 줄은 평소처럼 처리한다.
+                let _ = current.tx.send(ServerReply::Ok(head));
+                return false;
+            }
+            let _ = current.tx.send(ServerReply::Ok(format!("{head}\n{line}")));
+            return current.quiet;
+        }
         let Some((level, message)) = console::log_message(line) else {
             return false;
         };
+        if level != "ERROR" && current.follow && (current.expect)(message) {
+            current.held = Some(message.to_owned());
+            return current.quiet;
+        }
         let reply = if level == "ERROR" {
             ServerReply::Error(message.to_owned())
         } else if (current.expect)(message) {

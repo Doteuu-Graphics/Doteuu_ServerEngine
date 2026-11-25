@@ -13,6 +13,7 @@ export type PixelIconName =
   | 'anvil'
   | 'globe'
   | 'chest'
+  | 'vault'
   | 'sun'
   | 'bell'
   | 'pickaxe'
@@ -139,6 +140,16 @@ const DRAW: Record<PixelIconName, (g: Grid) => void> = {
     rect(g, 2, 13, 12, 1, '#8c5f38');
     rect(g, 7, 6, 2, 3, '#e3c25e');
     dots(g, [[7, 8]], '#5a4420');
+  },
+  // 백업: 어두운 돌 금고에 초록 자물쇠
+  vault: (g) => {
+    rect(g, 2, 3, 12, 11, '#4d5a5e');
+    rect(g, 2, 3, 12, 1, '#6c7b80');
+    rect(g, 2, 7, 12, 1, '#323c3f');
+    rect(g, 2, 13, 12, 1, '#3a4548');
+    rect(g, 7, 6, 2, 3, '#4fbf7d');
+    dots(g, [[7, 6]], '#8fe0ac');
+    dots(g, [[8, 8]], '#2a6b45');
   },
   sun: (g) => {
     disc(g, 8, 8, 3.6, '#f2c14e');
