@@ -4,7 +4,7 @@
     "name": "Doteuu Server Engine Collector",
     "description": "Sends selected server activity to Doteuu Server Engine. Remove it by turning off activity collection in the engine.",
     "uuid": "b6f1e2c4-7a3d-4c58-9e10-3d5f8a7c2b91",
-    "version": [1, 0, 1],
+    "version": [1, 0, 2],
     "min_engine_version": [1, 21, 90]
   },
   "modules": [
@@ -13,7 +13,7 @@
       "language": "javascript",
       "uuid": "e3a9d075-1c64-4f2b-8b37-6c02f4d9a1e8",
       "entry": "scripts/main.js",
-      "version": [1, 0, 1]
+      "version": [1, 0, 2]
     }
   ],
   "dependencies": [

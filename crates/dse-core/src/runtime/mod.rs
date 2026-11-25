@@ -928,6 +928,19 @@ impl InstanceRuntime {
         let _ = self.ask(&command, is_script_event_reply, true, COLLECTOR_REPLY_WAIT).await;
     }
 
+    /// 월드 화면을 위해 애드온의 위치 조회를 켜거나 끈다. 켠 상태는 애드온이 15초 동안만 유지하므로
+    /// 화면을 보는 동안 계속 다시 보낸다. 애드온이 준비되지 않았으면 false.
+    pub async fn set_world_watch(&self, on: bool) -> bool {
+        let command = {
+            let guard = self.collector.lock().expect("collector");
+            let Some(run) = guard.as_ref().filter(|c| c.ready && !c.ended) else {
+                return false;
+            };
+            format!("scriptevent dse:watch {}|{}", run.session, if on { "on" } else { "off" })
+        };
+        self.ask(&command, is_script_event_reply, true, COLLECTOR_REPLY_WAIT).await.is_ok()
+    }
+
     /// 서버가 준비되면 애드온에 세션값과 분류를 알려 준다
     fn greet_collector(self: &Arc<Self>) {
         let command = match self.collector.lock().expect("collector").as_ref() {
@@ -987,6 +1000,17 @@ impl InstanceRuntime {
             if text.is_empty() {
                 return true;
             }
+        }
+        if let Some(snapshot) = collector::parse_snapshot(text, &run.session) {
+            run.skip_blank = true;
+            match snapshot {
+                Some(snapshot) => {
+                    drop(guard);
+                    let _ = self.events.send(EngineEvent::World { instance_id: self.id.clone(), snapshot });
+                }
+                None => run.rejected += 1,
+            }
+            return true;
         }
         let Some(batch) = collector::parse_line(text, &run.session) else {
             return false;

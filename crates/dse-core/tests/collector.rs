@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use dse_core::{
+    events::EngineEvent,
     DataRoot, DataRootMode, Engine, InstanceId, InstanceStatus, Principal, ReadLogs, UpdateCollector,
     instance::{Channel, INSTANCE_FILE, InstanceManifest, SERVER_DIR, ServerKind, Source, SourceType},
     logstore::{LogEntry, LogKind},
@@ -248,5 +249,41 @@ async fn a_broken_pack_list_does_not_stop_the_server() {
     assert_eq!(std::fs::read_to_string(f.world_list()).unwrap(), "{broken");
     let console = f.console_text();
     assert!(console.iter().any(|(_, t)| t.contains("활동 수집을 준비하지 못해")));
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn world_positions_flow_only_while_someone_watches() {
+    let f = fixture();
+    let who = Principal::LocalUi;
+    f.enable().await;
+    f.start().await;
+    f.wait_active().await;
+    let mut events = f.engine.subscribe();
+
+    let guard = f.engine.watch_world(&who, &f.id).unwrap();
+    let end = tokio::time::Instant::now() + WAIT;
+    let snapshot = loop {
+        assert!(tokio::time::Instant::now() < end, "no world snapshot");
+        if let Ok(Ok(EngineEvent::World { instance_id, snapshot })) =
+            tokio::time::timeout(Duration::from_millis(200), events.recv()).await
+        {
+            assert_eq!(instance_id, f.id);
+            break snapshot;
+        }
+    };
+    assert_eq!(snapshot.players[0].name, "Steve");
+    assert_eq!(snapshot.types, ["minecraft:cow"]);
+    assert_eq!(snapshot.entities, vec![[0, 0, 5, 6]]);
+
+    // 마지막 구독자가 나가면 바로 끈다. 위치 줄과 세션값은 콘솔에 나오지 않는다.
+    drop(guard);
+    let end = tokio::time::Instant::now() + WAIT;
+    while !f.console_text().iter().any(|(_, t)| t.contains("fake world watch off")) {
+        assert!(tokio::time::Instant::now() < end, "watch was not turned off");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!f.console_text().iter().any(|(_, t)| t.contains("DSE1|") || t.contains("minecraft:cow")));
+    assert!(f.engine.watch_world(&Principal::Agent { token_id: "t".into() }, &f.id).is_err());
     f.stop().await;
 }

@@ -23,6 +23,7 @@ pub mod secrets;
 pub mod skin;
 pub mod task;
 pub mod util;
+pub mod world;
 
 pub use engine::{
     AddDiscordWebhook, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
@@ -35,7 +36,7 @@ pub use engine::{
     PlayerRef, PlayerSkin, PlayersView, RenameInstance, RenamedInstance, RuleGroup, RuleState,
     ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs, RuleValue, RunSettings, STOP_GRACE, ServerProperties, SetAllowlisted, SetPlayerPermission,
     SkinSettings, SkinSource, SpawnPoint, UnbanPlayer, UpdateCollector, TuningAction, TuningResult, TuningState, UpdateNetworkSettings, UpdateProperties,
-    UpdatePropertiesRaw, UpdateUiPreferences, WeatherKind, WorldCopy,
+    UpdatePropertiesRaw, UpdateUiPreferences, WeatherKind, WorldCopy, WorldGuard, WorldView,
 };
 pub use error::{CoreError, CoreResult};
 pub use instance::InstanceId;

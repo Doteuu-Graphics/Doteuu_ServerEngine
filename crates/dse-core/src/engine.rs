@@ -14,6 +14,7 @@ mod properties;
 mod recovery;
 mod skins;
 mod tuning;
+mod world;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -33,6 +34,7 @@ pub use events::{
     EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,
     UpdateEventSettings,
 };
+pub use world::{WorldGuard, WorldView};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
@@ -97,6 +99,13 @@ pub struct Engine {
     log_watchers: Arc<Mutex<HashMap<InstanceId, usize>>>,
     /// 내려받기를 기다리는 로그 내보내기 (표 → 조건)
     log_exports: Mutex<HashMap<String, logs::PendingExport>>,
+    /// 서버별 마지막 청크 집계 (`db` 폴더가 바뀌면 다시 센다)
+    world_census: Mutex<HashMap<InstanceId, world::CachedCensus>>,
+    /// 청크를 세는 중인 서버
+    world_counting: Mutex<HashSet<InstanceId>>,
+    /// 월드 화면을 연 구독자와 애드온에 켠 상태를 다시 알리는 작업
+    world_watchers: Arc<Mutex<world::WorldWatchers>>,
+    world_wake: Arc<tokio::sync::Notify>,
     /// 웹훅 주소 같은 비밀값 (D-035)
     secrets: Arc<SecretStore>,
     /// 디스코드 웹훅 전송 (보낼 것이 생길 때 시작)
@@ -215,6 +224,10 @@ impl Engine {
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),
             log_exports: Mutex::default(),
+            world_census: Mutex::default(),
+            world_counting: Mutex::default(),
+            world_watchers: Arc::default(),
+            world_wake: Arc::default(),
             secrets,
             discord,
             events,

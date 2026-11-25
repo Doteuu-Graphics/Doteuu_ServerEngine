@@ -7,6 +7,7 @@ export type ServerSection =
   | 'console'
   | 'events'
   | 'logs'
+  | 'world'
   | 'players'
   | 'tuning'
   | 'properties'
@@ -26,6 +27,7 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixe
   { id: 'console', label: '콘솔', icon: 'console', pixel: 'book' },
   { id: 'events', label: '이벤트', icon: 'bell', pixel: 'bell' },
   { id: 'logs', label: '로그', icon: 'list', pixel: 'scroll' },
+  { id: 'world', label: '월드', icon: 'network', pixel: 'map' },
   { id: 'players', label: '플레이어', icon: 'users', pixel: 'head' },
   { id: 'tuning', label: '조정', icon: 'tune', pixel: 'clock' },
   { id: 'properties', label: '서버 설정', icon: 'sliders', pixel: 'anvil' },

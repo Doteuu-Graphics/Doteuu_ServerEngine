@@ -322,6 +322,74 @@ export interface LogQuery {
 
 export type ExportFormat = 'text' | 'jsonl';
 
+export type DimensionId = 'overworld' | 'nether' | 'the_end';
+
+export interface WorldDisk {
+  totalBytes: number;
+  files: number;
+  dbBytes: number;
+  packBytes: number;
+  otherBytes: number;
+}
+
+export interface LevelInfo {
+  levelName: string | null;
+  /** 64비트라 글자로 온다 */
+  seed: string | null;
+  spawn: [number, number, number] | null;
+  /** 유닉스 초 */
+  lastPlayed: number | null;
+  loadedInCreative: boolean | null;
+  commandsEnabled: boolean | null;
+}
+
+export interface DimensionChunks {
+  id: DimensionId;
+  chunks: number;
+  /** 청크 좌표 [최소 x, 최소 z, 최대 x, 최대 z] */
+  bounds: [number, number, number, number] | null;
+  /** 지도 칸 한 변의 청크 수 */
+  cell: number;
+  /** [칸 x, 칸 z, 청크 수] */
+  cells: [number, number, number][];
+}
+
+export interface ChunkSummary {
+  total: number;
+  dimensions: DimensionChunks[];
+  skipped: number;
+  /** 유닉스 초 */
+  countedAt: number;
+  tookMs: number;
+}
+
+export interface WorldView {
+  levelName: string;
+  exists: boolean;
+  running: boolean;
+  disk: WorldDisk | null;
+  level: LevelInfo | null;
+  chunks: ChunkSummary | null;
+  chunksStale: boolean;
+  counting: boolean;
+}
+
+/** 수집 애드온이 1초마다 보내는 현재 상태 (불러온 청크만). 이름은 게임에서 온 값이다. */
+export interface WorldSnapshot {
+  players: { name: string; w: number; x: number; y: number; z: number }[];
+  types: string[];
+  /** [차원, 종류, 수] */
+  counts: [number, number, number][];
+  /** [차원, 종류, x, z] */
+  entities: [number, number, number, number][];
+  /** [차원, 청크 x, 청크 z] */
+  loaded: [number, number, number][];
+  truncated: boolean;
+  /** 서버가 불러온 청크를 알려 주는지 */
+  loadedSupported: boolean;
+  tookMs: number;
+}
+
 export interface EventQuery {
   before?: number | null;
   since?: number | null;
@@ -556,7 +624,8 @@ export type EngineEvent =
   | { type: 'stats'; instanceId: string; stats: ProcessStats | null }
   | { type: 'host'; stats: HostStats }
   | { type: 'activity'; instanceId: string; event: EventItem }
-  | { type: 'log'; instanceId: string; kind: LogKind; entry: LogEntry };
+  | { type: 'log'; instanceId: string; kind: LogKind; entry: LogEntry }
+  | { type: 'world'; instanceId: string; snapshot: WorldSnapshot };
 
 const id = (v: string) => encodeURIComponent(v);
 
@@ -619,6 +688,8 @@ export const api = {
     }
     return request<LogPage>(`/instances/${id(i)}/logs?${query}`);
   },
+  world: (i: string) => request<WorldView>(`/instances/${id(i)}/world`),
+  countChunks: (i: string) => post<WorldView>(`/instances/${id(i)}/world/chunks`),
   /** 한 번만 쓰는 내려받기 주소를 받는다 (관리자 권한) */
   exportLogs: (i: string, body: LogQuery & { format: ExportFormat; offsetMinutes: number }) =>
     post<{ url: string; fileName: string }>(`/instances/${id(i)}/logs/export`, body),
@@ -711,6 +782,8 @@ export interface Subscription {
   events?: string[];
   /** 로그 메뉴 실시간 기록 */
   logs?: string[];
+  /** 월드 화면 위치 */
+  world?: string[];
   host?: boolean;
 }
 

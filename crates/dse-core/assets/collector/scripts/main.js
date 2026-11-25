@@ -5,7 +5,7 @@
 import { system, world } from "@minecraft/server";
 
 const TAG = "DSE1";
-const VERSION = 1;
+const VERSION = 2;
 const MAX_QUEUE = 2000;
 const MAX_PER_TICK = 40;
 const MAX_CHARS = 3000;
@@ -319,6 +319,100 @@ function applyCategories(list) {
   }
 }
 
+// ---- 월드 화면 (M2.6-6) ----
+// 엔진이 화면을 연 동안 5초마다 "on"을 보낸다. 15초 동안 소식이 없으면 스스로 멈춘다.
+const WATCH_TICKS = 15 * 20;
+const MAX_POSITIONS = 400;
+const MAX_LOADED = 1500;
+const LOADED_RADIUS = 8;
+const DIMENSIONS = ["overworld", "nether", "the_end"];
+let watchUntil = 0;
+let watchHandle = null;
+
+function stopWatch() {
+  if (watchHandle !== null) system.clearRun(watchHandle);
+  watchHandle = null;
+}
+
+function snapshot() {
+  if (!session || system.currentTick > watchUntil) {
+    stopWatch();
+    return;
+  }
+  const started = Date.now();
+  const players = [];
+  const types = [];
+  const typeIndex = new Map();
+  const counts = new Map();
+  const positions = [];
+  const loaded = new Set();
+  let cut = 0;
+  const typeOf = (id) => {
+    if (!typeIndex.has(id)) {
+      typeIndex.set(id, types.length);
+      types.push(id);
+    }
+    return typeIndex.get(id);
+  };
+  for (const player of read(() => world.getAllPlayers()) ?? []) {
+    const w = DIMENSIONS.indexOf(dim(player.dimension));
+    const at = pos(read(() => player.location));
+    if (w < 0 || !at) continue;
+    players.push([player.name, w, at[0], at[1], at[2]]);
+    const dimension = player.dimension;
+    if (typeof dimension.isChunkLoaded !== "function") continue;
+    const cx = Math.floor(at[0] / 16);
+    const cz = Math.floor(at[2] / 16);
+    for (let dx = -LOADED_RADIUS; dx <= LOADED_RADIUS && loaded.size < MAX_LOADED; dx++) {
+      for (let dz = -LOADED_RADIUS; dz <= LOADED_RADIUS; dz++) {
+        const key = `${w},${cx + dx},${cz + dz}`;
+        if (loaded.has(key)) continue;
+        const where = { x: (cx + dx) * 16 + 8, y: at[1], z: (cz + dz) * 16 + 8 };
+        if (read(() => dimension.isChunkLoaded(where))) loaded.add(key);
+      }
+    }
+  }
+  for (let w = 0; w < DIMENSIONS.length; w++) {
+    const dimension = read(() => world.getDimension(DIMENSIONS[w]));
+    const entities = read(() => dimension.getEntities({ excludeTypes: ["minecraft:player"] })) ?? [];
+    for (const entity of entities) {
+      const id = text(read(() => entity.typeId));
+      if (!id) continue;
+      const t = typeOf(id);
+      const key = `${w},${t}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (positions.length >= MAX_POSITIONS) {
+        cut = 1;
+        continue;
+      }
+      const at = pos(read(() => entity.location));
+      if (at) positions.push([w, t, at[0], at[2]]);
+    }
+  }
+  const body = {
+    p: players,
+    t: types,
+    c: [...counts].map(([key, n]) => [...key.split(",").map(Number), n]),
+    e: positions,
+    l: [...loaded].map((key) => key.split(",").map(Number)),
+    cut,
+    // 불러온 청크를 확인하는 함수가 이 서버 버전에 있는지
+    lc: typeof read(() => world.getDimension("overworld"))?.isChunkLoaded === "function" ? 1 : 0,
+    ms: Date.now() - started,
+  };
+  console.log(`${TAG}|${session}|W|${JSON.stringify(body)}`);
+}
+
+function watch(on) {
+  if (!on) {
+    watchUntil = 0;
+    stopWatch();
+    return;
+  }
+  watchUntil = system.currentTick + WATCH_TICKS;
+  if (watchHandle === null) watchHandle = system.runInterval(snapshot, 20);
+}
+
 system.afterEvents.scriptEventReceive.subscribe(
   (event) => {
     if (event.sourceType !== "Server") return;
@@ -331,6 +425,8 @@ system.afterEvents.scriptEventReceive.subscribe(
       emit("collector.ready", { n: VERSION });
     } else if (event.id === "dse:config" && key === session) {
       applyCategories(list);
+    } else if (event.id === "dse:watch" && key === session) {
+      watch(list === "on");
     }
   },
   { namespaces: ["dse"] },

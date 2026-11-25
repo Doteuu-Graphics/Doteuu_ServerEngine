@@ -7,6 +7,7 @@
   import ConsoleTab from './ConsoleTab.svelte';
   import EventsTab from './EventsTab.svelte';
   import LogsTab from './LogsTab.svelte';
+  import WorldTab from './WorldTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
@@ -34,6 +35,7 @@
       section === 'console' ? instance.id : null,
       section === 'events' ? instance.id : null,
       section === 'logs' && logsLive ? instance.id : null,
+      section === 'world' && instance.status === 'running' ? instance.id : null,
     );
   });
 
@@ -110,6 +112,8 @@
       <EventsTab {instance} />
     {:else if section === 'logs'}
       <LogsTab {instance} bind:live={logsLive} />
+    {:else if section === 'world'}
+      <WorldTab {instance} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
     {:else if section === 'tuning'}

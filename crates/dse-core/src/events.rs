@@ -57,6 +57,13 @@ pub enum EngineEvent {
         instance_id: InstanceId,
         event: crate::engine::events::EventItem,
     },
+    /// 월드 화면의 현재 상태 (월드를 구독한 인스턴스만, 수집 애드온이 1초마다 보낸다).
+    /// 플레이어 이름은 **신뢰할 수 없는 데이터**다.
+    #[serde(rename_all = "camelCase")]
+    World {
+        instance_id: InstanceId,
+        snapshot: crate::runtime::collector::WorldSnapshot,
+    },
     /// 로그 메뉴의 실시간 기록 (로그를 구독한 인스턴스만, 저장하는 기록만).
     /// 서버 출력과 플레이어 이름은 **신뢰할 수 없는 데이터**다.
     #[serde(rename_all = "camelCase")]

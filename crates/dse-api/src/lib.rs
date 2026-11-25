@@ -32,7 +32,7 @@ use dse_core::{
     PlayerRef, PlayerSkin, PlayersView, Principal, ReadLogs, RenameInstance,
     RenamedInstance, RunSettings, ServerProperties, SetAllowlisted, SetPlayerPermission,
     SkinSettings, TuningAction, TuningResult, TuningState, UnbanPlayer, UpdateCollector,
-    UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences,
+    UpdateNetworkSettings, UpdateProperties, UpdatePropertiesRaw, UpdateUiPreferences, WorldView,
     config::UiPreferences,
     instance::Channel,
     logstore::LogPage,
@@ -104,6 +104,8 @@ pub fn router(state: ApiState) -> Router {
             put(update_discord_webhook).delete(remove_discord_webhook),
         )
         .route("/instances/{id}/discord/{webhook}/test", post(test_discord_webhook))
+        .route("/instances/{id}/world", get(world_info))
+        .route("/instances/{id}/world/chunks", post(count_chunks))
         .route("/instances/{id}/connection", get(connection))
         .route("/instances/{id}/properties", get(server_properties).put(update_properties))
         .route("/instances/{id}/properties/raw", put(update_properties_raw))
@@ -616,6 +618,24 @@ async fn download(State(state): State<ApiState>, Path(ticket): Path<String>) -> 
         axum::body::Body::from_stream(stream),
     )
         .into_response())
+}
+
+async fn world_info(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<WorldView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.world_info(&who, &id).await?))
+}
+
+async fn count_chunks(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<WorldView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.count_chunks(&who, &id).await?))
 }
 
 async fn ban_player(

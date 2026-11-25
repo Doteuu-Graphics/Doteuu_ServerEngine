@@ -4,7 +4,7 @@
 //!   `new WebSocket(url, ["dse.v1", "auth.<토큰>"])` → 서버는 `dse.v1`로 응답. (URL에 토큰을 넣지 않아 로그에 안 남음)
 //! - **전송**: 서버 → 클라이언트 메시지는 항상 이벤트 **배열**(JSON). 이벤트가 생기면 최대 50ms 모아서 보낸다.
 //!   상태·작업 이벤트는 항상, 콘솔·자원 통계·이벤트 메뉴 항목은 구독한 인스턴스만 보낸다.
-//! - **구독**: 클라이언트 → 서버 `{"type":"subscribe","console":[id...],"stats":[id...],"events":[id...],"logs":[id...],"host":true}`
+//! - **구독**: 클라이언트 → 서버 `{"type":"subscribe","console":[id...],"stats":[id...],"events":[id...],"logs":[id...],"world":[id...],"host":true}`
 //!   (보낼 때마다 구독 전체를 교체). 자원 통계는 구독자가 있을 때만 샘플링된다.
 //! - 느려서 이벤트를 놓치면 `{"type":"resync"}`를 보낸다 → 클라이언트는 REST로 다시 조회.
 
@@ -22,7 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use dse_core::{
-    ENGINE_VERSION, EventsGuard, InstanceId, LogsGuard, Principal, events::EngineEvent, monitor::StatsGuard,
+    ENGINE_VERSION, EventsGuard, InstanceId, LogsGuard, Principal, WorldGuard, events::EngineEvent, monitor::StatsGuard,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -69,6 +69,9 @@ enum ClientMessage {
         /// 로그 메뉴 실시간 기록
         #[serde(default)]
         logs: Vec<String>,
+        /// 월드 화면 위치
+        #[serde(default)]
+        world: Vec<String>,
         #[serde(default)]
         host: bool,
     },
@@ -80,6 +83,7 @@ struct Subscriptions {
     stats: HashMap<InstanceId, StatsGuard>,
     events: HashMap<InstanceId, EventsGuard>,
     logs: HashMap<InstanceId, LogsGuard>,
+    world: HashMap<InstanceId, WorldGuard>,
     host: Option<StatsGuard>,
 }
 
@@ -96,6 +100,7 @@ impl Subscriptions {
             EngineEvent::Host { .. } => self.host.is_some(),
             EngineEvent::Activity { instance_id, .. } => self.events.contains_key(instance_id),
             EngineEvent::Log { instance_id, .. } => self.logs.contains_key(instance_id),
+            EngineEvent::World { instance_id, .. } => self.world.contains_key(instance_id),
         }
     }
 }
@@ -164,6 +169,7 @@ fn handle_client(
             stats,
             events,
             logs,
+            world,
             host,
         } => {
             let parse = |ids: Vec<String>| -> Result<Vec<InstanceId>, String> {
@@ -184,6 +190,10 @@ fn handle_client(
                 Err(e) => return Some(e),
             };
             let log_ids = match parse(logs) {
+                Ok(v) => v,
+                Err(e) => return Some(e),
+            };
+            let world_ids = match parse(world) {
                 Ok(v) => v,
                 Err(e) => return Some(e),
             };
@@ -229,8 +239,20 @@ fn handle_client(
                 };
                 next_logs.insert(id, guard);
             }
+            let mut next_world = HashMap::new();
+            for id in world_ids {
+                let guard = match subs.world.remove(&id) {
+                    Some(g) => g,
+                    None => match state.engine.watch_world(who, &id) {
+                        Ok(g) => g,
+                        Err(e) => return Some(e.to_string()),
+                    },
+                };
+                next_world.insert(id, guard);
+            }
             subs.console = console.into_iter().collect();
             subs.logs = next_logs;
+            subs.world = next_world;
             subs.stats = next_stats;
             subs.events = next_events;
             subs.host = match (host, subs.host.take()) {

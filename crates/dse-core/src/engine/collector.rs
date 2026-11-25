@@ -24,7 +24,7 @@ use crate::{
 
 const PACK_FOLDER: &str = "dse_collector";
 const PACK_UUID: &str = "b6f1e2c4-7a3d-4c58-9e10-3d5f8a7c2b91";
-const PACK_VERSION: [u32; 3] = [1, 0, 1];
+const PACK_VERSION: [u32; 3] = [1, 0, 2];
 const PACK_MANIFEST: &str = include_str!("../../assets/collector/manifest.json");
 const PACK_SCRIPT: &str = include_str!("../../assets/collector/scripts/main.js");
 const WORLD_PACKS_FILE: &str = "world_behavior_packs.json";

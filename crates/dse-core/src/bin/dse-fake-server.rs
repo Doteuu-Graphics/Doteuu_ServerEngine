@@ -129,6 +129,14 @@ fn main() {
                     writeln!(out, "{STAMP} [Scripting] DSE1|{session}|[{{\"k\":\"collector.ready\",\"n\":1}}]").unwrap();
                     writeln!(out).unwrap();
                 }
+                // 월드 화면: 켜면 상태를 한 번 보내고, 끄면 확인할 수 있게 알린다
+                if id == "dse:watch" && message.ends_with("|on") {
+                    let body = r#"{"p":[["Steve",0,1,64,2]],"t":["minecraft:cow"],"c":[[0,0,2]],"e":[[0,0,5,6]],"l":[[0,0,0]],"cut":0,"ms":0.5}"#;
+                    writeln!(out, "{STAMP} [Scripting] DSE1|{session}|W|{body}").unwrap();
+                    writeln!(out).unwrap();
+                } else if id == "dse:watch" {
+                    writeln!(out, "{STAMP} fake world watch off").unwrap();
+                }
             }
             ("collect", body) => {
                 writeln!(out, "{STAMP} [Scripting] DSE1|{session}|{body}").unwrap();

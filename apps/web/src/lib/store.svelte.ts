@@ -13,6 +13,7 @@ import {
   type LogEntry,
   type LogKind,
   type NetworkDiagnosis,
+  type WorldSnapshot,
   type ProcessStats,
   type TaskInfo,
 } from './api';
@@ -56,6 +57,8 @@ class EngineStore {
   resyncTick = $state(0);
   /** 실시간 로그를 받을 때마다 올라간다 (기록은 일반 Map에 둔다) */
   logVersion = $state(0);
+  /** 월드 화면의 마지막 상태 (받은 시각 포함) */
+  worldSnapshots = $state<Record<string, { at: number; snapshot: WorldSnapshot }>>({});
 
   #activity = new Map<string, EventItem[]>();
   #logs = new Map<string, LiveLog[]>();
@@ -64,11 +67,18 @@ class EngineStore {
   #perfBreak = new Set<string>();
 
   #consoles = new Map<string, ConsoleLine[]>();
-  #watch: { stats: string | null; console: string | null; events: string | null; logs: string | null } = {
+  #watch: {
+    stats: string | null;
+    console: string | null;
+    events: string | null;
+    logs: string | null;
+    world: string | null;
+  } = {
     stats: null,
     console: null,
     events: null,
     logs: null,
+    world: null,
   };
   #events = connectEvents(
     (events) => this.#onEvents(events),
@@ -133,15 +143,22 @@ class EngineStore {
   }
 
   /** 보고 있는 인스턴스의 통계·콘솔·이벤트·로그만 구독 (엔진은 구독 중일 때만 샘플링·전송) */
-  watch(stats: string | null, console: string | null, events: string | null = null, logs: string | null = null) {
+  watch(
+    stats: string | null,
+    console: string | null,
+    events: string | null = null,
+    logs: string | null = null,
+    world: string | null = null,
+  ) {
     if (this.#watch.events && this.#watch.events !== events) this.#activity.delete(this.#watch.events);
     if (this.#watch.logs && this.#watch.logs !== logs) this.#logs.delete(this.#watch.logs);
-    this.#watch = { stats, console, events, logs };
+    this.#watch = { stats, console, events, logs, world };
     this.#events.subscribe({
       stats: stats ? [stats] : [],
       console: console ? [console] : [],
       events: events ? [events] : [],
       logs: logs ? [logs] : [],
+      world: world ? [world] : [],
       host: true,
     });
   }
@@ -246,6 +263,9 @@ class EngineStore {
           logChanged = true;
           break;
         }
+        case 'world':
+          this.worldSnapshots = { ...this.worldSnapshots, [ev.instanceId]: { at: Date.now(), snapshot: ev.snapshot } };
+          break;
         case 'resync':
           this.load();
           if (this.#watch.console) this.loadConsole(this.#watch.console);

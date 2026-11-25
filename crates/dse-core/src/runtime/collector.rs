@@ -174,9 +174,166 @@ pub fn parse_line(line: &str, session: &str) -> Option<CollectorBatch> {
     Some(batch)
 }
 
+/// 월드 화면용 묶음의 앞부분: `DSE1|세션값|W|{...}`
+const SNAPSHOT_MARK: &str = "W|";
+const MAX_SNAPSHOT_BYTES: usize = 96 * 1024;
+const MAX_SNAPSHOT_PLAYERS: usize = 200;
+const MAX_SNAPSHOT_TYPES: usize = 300;
+const MAX_SNAPSHOT_POSITIONS: usize = 400;
+const MAX_SNAPSHOT_LOADED: usize = 1_500;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSnapshot {
+    #[serde(default)]
+    p: Vec<(String, usize, i32, i32, i32)>,
+    #[serde(default)]
+    t: Vec<String>,
+    #[serde(default)]
+    c: Vec<(usize, usize, u32)>,
+    #[serde(default)]
+    e: Vec<(usize, usize, i32, i32)>,
+    #[serde(default)]
+    l: Vec<(usize, i32, i32)>,
+    #[serde(default)]
+    cut: u8,
+    #[serde(default)]
+    lc: u8,
+    #[serde(default)]
+    ms: f64,
+}
+
+/// 플레이어 위치
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SnapshotPlayer {
+    pub name: String,
+    /// 차원 번호 (0 오버월드, 1 네더, 2 엔드)
+    pub w: u8,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+/// 수집 애드온이 월드 화면을 위해 1초마다 보내는 현재 상태. **불러온 청크만** 담긴다.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldSnapshot {
+    pub players: Vec<SnapshotPlayer>,
+    /// 개체 종류 이름. 아래 번호가 이 목록을 가리킨다.
+    pub types: Vec<String>,
+    /// `[차원, 종류, 개체 수]`
+    pub counts: Vec<[u32; 3]>,
+    /// `[차원, 종류, x, z]` (상한까지만)
+    pub entities: Vec<[i32; 4]>,
+    /// 플레이어 주변에서 불러온 청크 `[차원, 청크 x, 청크 z]`. 확인할 수 없으면 비어 있다.
+    pub loaded: Vec<[i32; 3]>,
+    /// 위치 상한에 걸려 일부만 담았다
+    pub truncated: bool,
+    /// 서버가 불러온 청크를 알려 주는지 (`isChunkLoaded`)
+    pub loaded_supported: bool,
+    /// 애드온이 조회에 쓴 시간 (밀리초)
+    pub took_ms: f64,
+}
+
+fn coordinate_ok(x: i32, z: i32) -> bool {
+    x.abs() <= MAX_COORDINATE && z.abs() <= MAX_COORDINATE
+}
+
+/// 월드 화면용 줄이면 검증한 내용을 돌려준다. 하나라도 틀리면 통째로 버린다(`Some(None)`).
+pub fn parse_snapshot(line: &str, session: &str) -> Option<Option<WorldSnapshot>> {
+    if line.len() > MAX_SNAPSHOT_BYTES {
+        return None;
+    }
+    let (level, message) = log_message(line)?;
+    if level != "INFO" {
+        return None;
+    }
+    let rest = message.strip_prefix(PREFIX)?;
+    let (given, body) = rest.split_once('|')?;
+    if given != session {
+        return None;
+    }
+    let body = body.strip_prefix(SNAPSHOT_MARK)?;
+    Some(check_snapshot(serde_json::from_str(body).ok()))
+}
+
+fn check_snapshot(raw: Option<RawSnapshot>) -> Option<WorldSnapshot> {
+    let raw = raw?;
+    let dims = DIMENSIONS.len();
+    if raw.p.len() > MAX_SNAPSHOT_PLAYERS
+        || raw.t.len() > MAX_SNAPSHOT_TYPES
+        || raw.c.len() > MAX_SNAPSHOT_TYPES * dims
+        || raw.e.len() > MAX_SNAPSHOT_POSITIONS
+        || raw.l.len() > MAX_SNAPSHOT_LOADED
+        || !raw.t.iter().all(|t| is_token(t))
+        || !raw.ms.is_finite()
+    {
+        return None;
+    }
+    let types = raw.t.len();
+    let mut players = Vec::with_capacity(raw.p.len());
+    for (name, w, x, y, z) in raw.p {
+        if w >= dims || !coordinate_ok(x, z) || y.abs() > MAX_HEIGHT {
+            return None;
+        }
+        players.push(SnapshotPlayer { name: validate_player_name(&name).ok()?, w: w as u8, x, y, z });
+    }
+    let counts = raw
+        .c
+        .into_iter()
+        .map(|(w, t, n)| (w < dims && t < types).then_some([w as u32, t as u32, n]))
+        .collect::<Option<Vec<_>>>()?;
+    let entities = raw
+        .e
+        .into_iter()
+        .map(|(w, t, x, z)| (w < dims && t < types && coordinate_ok(x, z)).then_some([w as i32, t as i32, x, z]))
+        .collect::<Option<Vec<_>>>()?;
+    let loaded = raw
+        .l
+        .into_iter()
+        .map(|(w, x, z)| (w < dims && coordinate_ok(x, z)).then_some([w as i32, x, z]))
+        .collect::<Option<Vec<_>>>()?;
+    Some(WorldSnapshot {
+        players,
+        types: raw.t,
+        counts,
+        entities,
+        loaded,
+        truncated: raw.cut != 0,
+        loaded_supported: raw.lc != 0,
+        took_ms: raw.ms.clamp(0.0, 1e6),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_and_checks_world_snapshots() {
+        let good = r#"W|{"p":[["Alex Kim",0,10,64,-20]],"t":["minecraft:cow","minecraft:zombie"],"c":[[0,0,3],[0,1,1]],"e":[[0,0,12,-18],[0,1,40,40]],"l":[[0,0,-2],[0,1,-2]],"cut":0,"ms":1.5}"#;
+        let snap = parse_snapshot(&line(SESSION, good), SESSION).unwrap().unwrap();
+        assert_eq!(snap.players[0].name, "Alex Kim");
+        assert_eq!(snap.counts, vec![[0, 0, 3], [0, 1, 1]]);
+        assert_eq!(snap.entities[1], [0, 1, 40, 40]);
+        assert_eq!(snap.loaded.len(), 2);
+        assert!(!snap.truncated);
+        // 일반 수집 줄은 월드 묶음이 아니고, 월드 묶음은 활동으로 읽히지 않는다
+        assert!(parse_snapshot(&line(SESSION, "[]"), SESSION).is_none());
+        assert!(parse_line(&line(SESSION, good), SESSION).unwrap().events.is_empty());
+        assert!(parse_snapshot(&line("ffffffffffffffffffffffffffffffff", good), SESSION).is_none());
+        for bad in [
+            r#"W|{"p":[["bad\"name",0,1,1,1]]}"#,
+            r#"W|{"p":[["Steve",3,1,1,1]]}"#,
+            r#"W|{"t":["a b"]}"#,
+            r#"W|{"t":["minecraft:cow"],"e":[[0,1,0,0]]}"#,
+            r#"W|{"l":[[0,40000000,0]]}"#,
+            r#"W|{"x":1}"#,
+            "W|not json",
+        ] {
+            assert_eq!(parse_snapshot(&line(SESSION, bad), SESSION), Some(None), "{bad}");
+        }
+    }
 
     const SESSION: &str = "0123456789abcdef0123456789abcdef";
 
