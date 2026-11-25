@@ -66,6 +66,8 @@ fn set_permission(xuid: &str, level: &str) {
 
 fn main() {
     let ignore_stop = std::env::args().any(|a| a == "--ignore-stop");
+    // 틱 번호: 실제 서버처럼 초당 20틱씩 늘어난다
+    let started = std::time::Instant::now();
     let mut out = std::io::stdout();
     let mut online: BTreeMap<String, String> = BTreeMap::new();
     let mut not_ready: BTreeSet<String> = BTreeSet::new();
@@ -131,7 +133,10 @@ fn main() {
                 }
                 // 월드 화면: 켜면 상태를 한 번 보내고, 끄면 확인할 수 있게 알린다
                 if id == "dse:watch" && message.ends_with("|on") {
-                    let body = r#"{"p":[["Steve",0,1,64,2]],"t":["minecraft:cow"],"c":[[0,0,2]],"e":[[0,0,5,6]],"l":[[0,0,0]],"cut":0,"ms":0.5}"#;
+                    let tick = 1200 + started.elapsed().as_millis() / 50;
+                    let body = format!(
+                        r#"{{"p":[["Steve",0,1,64,2]],"t":["minecraft:cow"],"c":[[0,0,2]],"e":[[0,0,5,6]],"l":[[0,0,0]],"cut":0,"tick":{tick},"ms":0.5}}"#
+                    );
                     writeln!(out, "{STAMP} [Scripting] DSE1|{session}|W|{body}").unwrap();
                     writeln!(out).unwrap();
                 } else if id == "dse:watch" {
@@ -146,6 +151,13 @@ fn main() {
                 let (fake, body) = args.split_once('|').unwrap_or(("", args));
                 writeln!(out, "{STAMP} [Scripting] DSE1|{fake}|{body}").unwrap();
                 writeln!(out).unwrap();
+            }
+            // burst <초당 이벤트> <초>: 부하 측정용. 수집 애드온처럼 1/20초마다 묶어서(줄당 40건까지) 보낸다
+            ("burst", args) => {
+                let mut parts = args.split_whitespace().map(|v| v.parse::<u32>().unwrap_or(0));
+                let (rate, secs) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                let session = session.clone();
+                std::thread::spawn(move || burst(&session, rate, secs));
             }
             ("spam", count) => {
                 for number in 0..count.parse::<u32>().unwrap_or(0) {
@@ -265,4 +277,49 @@ fn main() {
         }
         out.flush().unwrap();
     }
+}
+
+/// 플레이어 10명이 블록·아이템·전투 이벤트를 만드는 것처럼 보낸다
+fn burst(session: &str, rate: u32, secs: u32) {
+    const KINDS: [&str; 4] = [
+        r#""k":"block.break","w":"overworld","id":"minecraft:stone","o":"minecraft:iron_pickaxe""#,
+        r#""k":"block.place","w":"overworld","id":"minecraft:oak_planks""#,
+        r#""k":"item.pickup","w":"overworld","id":"minecraft:cobblestone""#,
+        r#""k":"combat.hurt","w":"overworld","id":"minecraft:zombie","o":"entity_attack","n":6,"src":"minecraft:player""#,
+    ];
+    let per_tick = f64::from(rate) / 20.0;
+    let mut carry = 0.0;
+    let mut sent = 0u64;
+    let start = std::time::Instant::now();
+    for tick in 0..u64::from(secs) * 20 {
+        carry += per_tick;
+        let count = carry as u64;
+        carry -= count as f64;
+        let events: Vec<String> = (0..count)
+            .map(|i| {
+                let n = sent + i;
+                format!(
+                    r#"{{{},"p":"Player {}","at":[{},64,{}]}}"#,
+                    KINDS[(n % 4) as usize],
+                    n % 10,
+                    (n * 7) % 500,
+                    (n * 13) % 500
+                )
+            })
+            .collect();
+        sent += count;
+        let mut out = std::io::stdout().lock();
+        for chunk in events.chunks(40) {
+            writeln!(out, "{STAMP} [Scripting] DSE1|{session}|[{}]", chunk.join(",")).unwrap();
+            writeln!(out).unwrap();
+        }
+        out.flush().unwrap();
+        drop(out);
+        // 틱 간격을 지키되 밀리면 따라잡는다
+        let due = start + std::time::Duration::from_millis((tick + 1) * 50);
+        if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {
+            std::thread::sleep(wait);
+        }
+    }
+    println!("{STAMP} burst done: {sent} events");
 }

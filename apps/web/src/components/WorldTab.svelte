@@ -27,6 +27,7 @@
   let live = $derived(store.worldSnapshots[instance.id] ?? null);
   let snapshot = $derived(running ? (live?.snapshot ?? null) : null);
   let age = $derived(live ? now - live.at : Infinity);
+  let tps = $derived(running ? (store.worldTps[instance.id] ?? null) : null);
   let dimChunks = $derived(view?.chunks?.dimensions.find((d) => d.id === DIMENSIONS[dimension].id) ?? null);
   let players = $derived(snapshot?.players ?? []);
   let counts = $derived(
@@ -215,6 +216,11 @@
         <span class="warn-text">위치가 {Math.round(age / 1000)}초 전 값이에요.</span>
       {:else}
         <span class="dot" aria-hidden="true"></span> 1초마다 갱신 · 불러온 청크만 보여요{snapshot?.truncated ? ' · 개체가 많아 일부 위치만 표시' : ''}
+        {#if tps !== null}
+          <span class="tps" class:slow={tps < 18} title="정상은 20이에요. 낮을수록 서버가 밀려 있어요.">
+            서버 틱 속도 {Math.min(20, tps).toFixed(1)} TPS
+          </span>
+        {/if}
       {/if}
     </p>
     <WorldMap {dimension} chunks={dimChunks} {snapshot} spawn={view?.level?.spawn ?? null} {focus} />
@@ -428,6 +434,20 @@
     align-items: center;
     gap: 6px;
     min-height: 20px;
+  }
+
+  .tps {
+    margin-left: auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  .tps.slow {
+    color: var(--warn);
+    background: var(--warn-soft);
   }
 
   .dot {

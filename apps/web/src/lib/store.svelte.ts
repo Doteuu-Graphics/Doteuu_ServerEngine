@@ -59,6 +59,9 @@ class EngineStore {
   logVersion = $state(0);
   /** 월드 화면의 마지막 상태 (받은 시각 포함) */
   worldSnapshots = $state<Record<string, { at: number; snapshot: WorldSnapshot }>>({});
+  /** 서버 틱 속도 (최근 10초의 틱 번호 차이 ÷ 시간) */
+  worldTps = $state<Record<string, number | null>>({});
+  #ticks = new Map<string, { at: number; tick: number }[]>();
 
   #activity = new Map<string, EventItem[]>();
   #logs = new Map<string, LiveLog[]>();
@@ -173,6 +176,17 @@ class EngineStore {
     return this.#activity.get(id) ?? [];
   }
 
+  #tps(id: string, at: number, tick: number | null): number | null {
+    if (tick === null) return null;
+    const list = (this.#ticks.get(id) ?? []).filter((s) => s.at >= at - 10_000 && s.tick <= tick);
+    list.push({ at, tick });
+    this.#ticks.set(id, list);
+    const first = list[0];
+    // 3초 이상 모여야 계산한다 (받는 시각의 흔들림을 줄인다)
+    if (at - first.at < 3_000) return null;
+    return ((tick - first.tick) * 1000) / (at - first.at);
+  }
+
   consoleLines(id: string): ConsoleLine[] {
     return this.#consoles.get(id) ?? [];
   }
@@ -263,9 +277,12 @@ class EngineStore {
           logChanged = true;
           break;
         }
-        case 'world':
-          this.worldSnapshots = { ...this.worldSnapshots, [ev.instanceId]: { at: Date.now(), snapshot: ev.snapshot } };
+        case 'world': {
+          const at = Date.now();
+          this.worldSnapshots = { ...this.worldSnapshots, [ev.instanceId]: { at, snapshot: ev.snapshot } };
+          this.worldTps = { ...this.worldTps, [ev.instanceId]: this.#tps(ev.instanceId, at, ev.snapshot.tick) };
           break;
+        }
         case 'resync':
           this.load();
           if (this.#watch.console) this.loadConsole(this.#watch.console);

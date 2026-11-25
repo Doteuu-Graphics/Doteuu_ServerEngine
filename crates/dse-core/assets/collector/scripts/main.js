@@ -396,6 +396,8 @@ function snapshot() {
     e: positions,
     l: [...loaded].map((key) => key.split(",").map(Number)),
     cut,
+    // 엔진·화면이 시간당 틱 수로 서버 틱 속도(TPS)를 계산한다
+    tick: system.currentTick,
     // 불러온 청크를 확인하는 함수가 이 서버 버전에 있는지
     lc: typeof read(() => world.getDimension("overworld"))?.isChunkLoaded === "function" ? 1 : 0,
     ms: Date.now() - started,

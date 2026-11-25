@@ -275,6 +275,7 @@ async fn world_positions_flow_only_while_someone_watches() {
     assert_eq!(snapshot.players[0].name, "Steve");
     assert_eq!(snapshot.types, ["minecraft:cow"]);
     assert_eq!(snapshot.entities, vec![[0, 0, 5, 6]]);
+    assert!(snapshot.tick.is_some_and(|t| t >= 1200));
 
     // 마지막 구독자가 나가면 바로 끈다. 위치 줄과 세션값은 콘솔에 나오지 않는다.
     drop(guard);

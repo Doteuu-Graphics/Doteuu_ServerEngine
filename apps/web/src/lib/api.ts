@@ -387,6 +387,8 @@ export interface WorldSnapshot {
   truncated: boolean;
   /** 서버가 불러온 청크를 알려 주는지 */
   loadedSupported: boolean;
+  /** 서버 틱 번호 (틱 속도 계산용) */
+  tick: number | null;
   tookMs: number;
 }
 

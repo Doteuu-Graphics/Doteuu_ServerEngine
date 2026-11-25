@@ -200,6 +200,8 @@ struct RawSnapshot {
     #[serde(default)]
     lc: u8,
     #[serde(default)]
+    tick: Option<u64>,
+    #[serde(default)]
     ms: f64,
 }
 
@@ -231,6 +233,8 @@ pub struct WorldSnapshot {
     pub truncated: bool,
     /// 서버가 불러온 청크를 알려 주는지 (`isChunkLoaded`)
     pub loaded_supported: bool,
+    /// 서버의 틱 번호. 이어 받은 값의 차이를 걸린 시간으로 나누면 틱 속도(TPS)다.
+    pub tick: Option<u64>,
     /// 애드온이 조회에 쓴 시간 (밀리초)
     pub took_ms: f64,
 }
@@ -301,6 +305,7 @@ fn check_snapshot(raw: Option<RawSnapshot>) -> Option<WorldSnapshot> {
         loaded,
         truncated: raw.cut != 0,
         loaded_supported: raw.lc != 0,
+        tick: raw.tick,
         took_ms: raw.ms.clamp(0.0, 1e6),
     })
 }
@@ -311,13 +316,14 @@ mod tests {
 
     #[test]
     fn reads_and_checks_world_snapshots() {
-        let good = r#"W|{"p":[["Alex Kim",0,10,64,-20]],"t":["minecraft:cow","minecraft:zombie"],"c":[[0,0,3],[0,1,1]],"e":[[0,0,12,-18],[0,1,40,40]],"l":[[0,0,-2],[0,1,-2]],"cut":0,"ms":1.5}"#;
+        let good = r#"W|{"p":[["Alex Kim",0,10,64,-20]],"t":["minecraft:cow","minecraft:zombie"],"c":[[0,0,3],[0,1,1]],"e":[[0,0,12,-18],[0,1,40,40]],"l":[[0,0,-2],[0,1,-2]],"cut":0,"tick":4000,"ms":1.5}"#;
         let snap = parse_snapshot(&line(SESSION, good), SESSION).unwrap().unwrap();
         assert_eq!(snap.players[0].name, "Alex Kim");
         assert_eq!(snap.counts, vec![[0, 0, 3], [0, 1, 1]]);
         assert_eq!(snap.entities[1], [0, 1, 40, 40]);
         assert_eq!(snap.loaded.len(), 2);
         assert!(!snap.truncated);
+        assert_eq!(snap.tick, Some(4000));
         // 일반 수집 줄은 월드 묶음이 아니고, 월드 묶음은 활동으로 읽히지 않는다
         assert!(parse_snapshot(&line(SESSION, "[]"), SESSION).is_none());
         assert!(parse_line(&line(SESSION, good), SESSION).unwrap().events.is_empty());
