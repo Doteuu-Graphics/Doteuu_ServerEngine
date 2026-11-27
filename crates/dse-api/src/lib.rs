@@ -24,7 +24,7 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    AddDiscordWebhook, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -115,6 +115,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/name", put(rename_instance))
         .route("/instances/{id}/delete", post(delete_instance))
         .route("/instances/{id}/open-folder", post(open_server_folder))
+        .route("/instances/{id}/update", get(check_update).post(update_instance))
         .route("/instances/{id}/backups", get(list_backups).post(create_backup))
         .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
         .route("/instances/{id}/backups/schedule", get(backup_schedule).put(update_backup_schedule))
@@ -482,6 +483,26 @@ async fn restore_backup(
 ) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
     let id = InstanceId::parse(&id)?;
     Ok((StatusCode::ACCEPTED, Json(state.engine.restore_backup(&who, &id, &name, body)?)))
+}
+
+/// 공식 최신 버전 확인 (네트워크, 사용자가 요청할 때만)
+async fn check_update(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<UpdateCheck>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.check_update(&who, &id).await?))
+}
+
+async fn update_instance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateInstance>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.update_instance(&who, &id, body)?)))
 }
 
 async fn google_status(

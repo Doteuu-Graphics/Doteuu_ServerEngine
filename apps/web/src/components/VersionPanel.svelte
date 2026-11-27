@@ -1,0 +1,211 @@
+<script lang="ts">
+  import { askConfirm } from '../lib/confirm.svelte';
+  import { api, ApiError, formatBytes, type InstanceSummary, type TaskInfo, type UpdateCheck } from '../lib/api';
+  import { friendlyError } from '../lib/labels';
+  import { href, router } from '../lib/router.svelte';
+  import { store } from '../lib/store.svelte';
+
+  let { instance }: { instance: InstanceSummary } = $props();
+
+  let check = $state<UpdateCheck | null>(null);
+  let checking = $state(false);
+  let taskId = $state<string | null>(null);
+  let error = $state<string | null>(null);
+  let notice = $state<string | null>(null);
+  let settled = new Set<string>();
+
+  let task = $derived(taskId ? (store.tasks[taskId] ?? null) : null);
+  let running = $derived(task?.state === 'running');
+  let stopped = $derived(instance.status === 'stopped' || instance.status === 'crashed');
+  let vanilla = $derived(instance.sourceType === 'vanilla');
+  let percent = $derived(
+    task?.progress?.total ? Math.min(100, Math.floor((task.progress.done / task.progress.total) * 100)) : null,
+  );
+
+  const STEP: Record<string, string> = {
+    resolve: '새 버전을 확인하는 중',
+    download: '공식 서버 파일을 받는 중',
+    verify: '받은 파일을 확인하는 중',
+    safetyBackup: '지금 상태를 먼저 백업하는 중',
+    install: '새 버전을 준비하는 중',
+    register: '서버 폴더를 바꿔 넣는 중',
+  };
+
+  // 서버가 바뀌면 확인 결과를 지운다
+  $effect(() => {
+    void instance.id;
+    check = null;
+    taskId = null;
+    error = null;
+    notice = null;
+  });
+
+  $effect(() => {
+    const t = task;
+    if (!t || t.state === 'running' || settled.has(t.id)) return;
+    settled.add(t.id);
+    if (t.state === 'succeeded') {
+      notice = `${t.detail ?? '새 버전'}으로 업데이트했어요. 업데이트 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로 남겼어요.`;
+      check = null;
+    } else {
+      error = `업데이트하지 못했어요. 서버는 이전 버전 그대로예요. ${t.error ? `${friendlyError(t.error.code)} (${t.error.message})` : ''}`;
+    }
+  });
+
+  function describe(e: unknown): string {
+    return e instanceof ApiError ? `${friendlyError(e.code)} (${e.message})` : '요청을 처리하지 못했어요.';
+  }
+
+  async function checkNow() {
+    checking = true;
+    error = null;
+    notice = null;
+    try {
+      check = await api.checkUpdate(instance.id);
+    } catch (e) {
+      error = describe(e);
+    } finally {
+      checking = false;
+    }
+  }
+
+  async function update() {
+    if (!check) return;
+    const ok = await askConfirm({
+      title: `${check.latest}으로 업데이트할까요?`,
+      message:
+        '먼저 지금 상태를 자동으로 백업해요. 새 버전으로 한 번 연 월드는 이전 버전에서 열리지 않을 수 있어서, 되돌릴 때는 그 백업으로 복원해야 해요. 월드·설정·허용 목록·권한·직접 넣은 애드온은 그대로 옮겨요.',
+      confirmLabel: '업데이트',
+    });
+    if (!ok) return;
+    error = null;
+    notice = null;
+    try {
+      const t: TaskInfo = await api.updateInstance(instance.id, check.latest);
+      store.tasks = { ...store.tasks, [t.id]: store.tasks[t.id] ?? t };
+      taskId = t.id;
+    } catch (e) {
+      error = describe(e);
+    }
+  }
+</script>
+
+<section class="panel">
+  <h2>서버 버전</h2>
+  <p class="small">
+    지금 버전 <strong>{instance.version ?? '알 수 없음'}</strong>
+    {#if check}
+      · 최신 {check.channel === 'preview' ? '미리 보기' : '정식'} <strong>{check.latest}</strong>
+    {/if}
+  </p>
+
+  {#if !vanilla}
+    <p class="muted small">직접 올린 서버 파일로 만든 서버는 앱에서 업데이트할 수 없어요.</p>
+  {:else if running && task}
+    <div class="progress" role="status" aria-live="polite">
+      <p class="small">
+        {task.step ? STEP[task.step] ?? '준비 중' : '준비 중'}…
+        {#if task.progress?.total}<span class="muted">{formatBytes(task.progress.done)} / {formatBytes(task.progress.total)}</span>{/if}
+      </p>
+      <div class="bar"><div style:width="{percent ?? 0}%"></div></div>
+    </div>
+  {:else if check?.updateAvailable}
+    {#if stopped}
+      <p class="muted small">업데이트하면 먼저 지금 상태를 백업하고, 월드와 설정·애드온을 새 버전으로 옮겨요.{check.cached ? '' : ' 공식 사이트에서 서버 파일(약 90MB)을 받아요.'}</p>
+      <div class="actions">
+        <button class="primary" onclick={update}>{check.latest}으로 업데이트</button>
+      </div>
+    {:else}
+      <p class="warn small">새 버전이 있어요. 업데이트하려면 먼저 서버를 정지해 주세요.</p>
+    {/if}
+  {:else}
+    {#if check}
+      <p class="ok small">최신 버전이에요.</p>
+    {/if}
+    <div class="actions">
+      <button onclick={checkNow} disabled={checking}>{checking ? '확인하는 중…' : '새 버전 확인'}</button>
+    </div>
+    <p class="muted small">새 버전 확인은 누를 때만 공식 사이트에 물어봐요.</p>
+  {/if}
+
+  {#if error}
+    <p class="problem small" role="alert">{error}</p>
+  {:else if notice}
+    <p class="ok small" role="status">
+      {notice}
+      <a href={href.server(instance.id, 'backup')} onclick={(e) => { e.preventDefault(); router.go(href.server(instance.id, 'backup')); }}>백업 메뉴</a>
+    </p>
+  {/if}
+</section>
+
+<style>
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .bar div {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.2s;
+  }
+
+  .ok {
+    color: var(--ok);
+  }
+
+  .warn {
+    color: var(--warn);
+  }
+
+  .problem {
+    color: var(--danger);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bar div {
+      transition: none;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .actions button {
+      flex: 1;
+      min-height: 44px;
+    }
+  }
+</style>

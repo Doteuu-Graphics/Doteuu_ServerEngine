@@ -4,6 +4,7 @@
   import { href, router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import CollectorPanel from './CollectorPanel.svelte';
+  import VersionPanel from './VersionPanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -158,6 +159,8 @@
       <p class="ok small" role="status">{renameNotice}</p>
     {/if}
   </form>
+
+  <VersionPanel {instance} />
 
   {#if run}
     <section class="panel">

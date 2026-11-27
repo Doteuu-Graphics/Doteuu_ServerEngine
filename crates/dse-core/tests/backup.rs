@@ -520,6 +520,63 @@ async fn schedule_updates_are_validated_and_reanchored() {
     ));
 }
 
+/// 버전 업데이트 (M2-7): 자동 백업 → 새 버전 설치 → 월드·설정·애드온 유지 → 버전 기록 → 다시 시작
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_keeps_world_settings_and_addons() {
+    let f = fixture(8 * 1024);
+    let platform = BedrockPlatform::current().unwrap();
+    let exe = std::fs::read(env!("CARGO_BIN_EXE_dse-fake-server")).unwrap();
+    // 2.0.0 공식 zip (캐시에 있어 내려받지 않는다): 새 설정 항목과 새 기본 팩
+    let zip_path = f.root.downloads_dir().join(format!("bedrock-server-{}-2.0.0.zip", platform.slug()));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, body) in [
+        (platform.executable(), exe.as_slice()),
+        ("server.properties", b"level-name=Bedrock level\r\nnew-option=true\r\n".as_slice()),
+        ("behavior_packs/vanilla_2/manifest.json", b"{\"v\":2}".as_slice()),
+    ] {
+        zip.start_file(name, opts).unwrap();
+        std::io::Write::write_all(&mut zip, body).unwrap();
+    }
+    zip.finish().unwrap();
+    // 사용자가 더한 애드온과 허용 목록
+    std::fs::create_dir_all(f.server.join("behavior_packs/my_addon")).unwrap();
+    std::fs::write(f.server.join("behavior_packs/my_addon/manifest.json"), b"mine").unwrap();
+    std::fs::write(f.server.join("allowlist.json"), b"[{\"name\":\"friend\"}]").unwrap();
+
+    let who = Principal::LocalUi;
+    let to_v2 = || dse_core::UpdateInstance { version: Some("2.0.0".into()) };
+    // 실행 중에는 거부, 에이전트도 거부
+    f.start().await;
+    assert!(matches!(f.engine.update_instance(&who, &f.id, to_v2()), Err(CoreError::Conflict(_))));
+    f.engine.stop_instance(&who, &f.id).unwrap();
+    f.wait_status(InstanceStatus::Stopped).await;
+    let agent = Principal::Agent { token_id: "t".into() };
+    assert!(f.engine.update_instance(&agent, &f.id, to_v2()).is_err());
+
+    let done = f.finish(&f.engine.update_instance(&who, &f.id, to_v2()).unwrap()).await;
+    assert_eq!(done.state, TaskState::Succeeded, "{:?}", done.error);
+    assert_eq!(f.engine.get_instance(&who, &f.id).unwrap().version.as_deref(), Some("2.0.0"));
+    assert_eq!(std::fs::read(f.server.join(format!("worlds/{WORLD}/level.dat"))).unwrap(), b"level data");
+    assert_eq!(std::fs::read(f.server.join("behavior_packs/my_addon/manifest.json")).unwrap(), b"mine");
+    assert!(f.server.join("behavior_packs/vanilla_2/manifest.json").is_file());
+    assert!(!f.server.join("behavior_packs/vanilla").exists(), "old official pack is gone");
+    assert_eq!(std::fs::read(f.server.join("allowlist.json")).unwrap(), b"[{\"name\":\"friend\"}]");
+    let props = std::fs::read_to_string(f.server.join("server.properties")).unwrap();
+    assert!(props.contains(&format!("level-name={WORLD}")) && props.contains("new-option=true"), "{props}");
+    let instance_dir = f.server.parent().unwrap();
+    assert!(!instance_dir.join(".server-old").exists() && !instance_dir.join(".server-new").exists());
+    // 업데이트 전 자동 백업
+    let list = f.engine.list_backups(&who, &f.id).await.unwrap();
+    assert!(list.backups.iter().any(|b| b.reason == BackupReason::BeforeUpdate && b.version.as_deref() == Some("1.0.0")));
+    // 같은 버전으로 다시 하면 실패, 새 버전으로 시작된다
+    let again = f.finish(&f.engine.update_instance(&who, &f.id, to_v2()).unwrap()).await;
+    assert_eq!(again.state, TaskState::Failed);
+    f.start().await;
+    f.engine.stop_instance(&who, &f.id).unwrap();
+    f.wait_status(InstanceStatus::Stopped).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn backups_need_the_right_access() {
     let f = fixture(1024);

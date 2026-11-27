@@ -19,6 +19,7 @@ mod recovery;
 mod restore;
 mod skins;
 mod tuning;
+mod update;
 mod world;
 
 use std::{
@@ -44,6 +45,7 @@ pub use events::{
     EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,
     UpdateEventSettings,
 };
+pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
@@ -361,6 +363,9 @@ fn cleanup_leftovers(root: &DataRoot) {
             {
                 tracing::info!("removing leftover {}", entry.path().display());
                 let _ = std::fs::remove_dir_all(entry.path());
+            } else if InstanceId::parse(&name).is_ok() {
+                // 업데이트가 중간에 멈춰 남은 서버 폴더
+                update::recover_interrupted(&entry.path());
             } else if let Some(id) = name.strip_prefix(restore::REPLACED_PREFIX)
                 && InstanceId::parse(id).is_ok()
             {

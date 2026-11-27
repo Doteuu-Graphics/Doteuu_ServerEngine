@@ -413,7 +413,7 @@ impl Engine {
     }
 
     /// 같은 버전의 공식 서버 zip (캐시에 없으면 공식 주소에서 받는다)
-    async fn official_zip(
+    pub(super) async fn official_zip(
         &self,
         task_id: &str,
         version: &str,

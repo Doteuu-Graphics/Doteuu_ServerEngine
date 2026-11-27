@@ -317,7 +317,7 @@
               <div class="info">
                 <p class="when">{timeFormat.format(new Date(b.createdAt))}</p>
                 <p class="muted small meta">
-                  {#if b.reason === 'beforeRestore'}<span class="tag">복원 전 자동 백업</span>{:else if b.reason === 'scheduled'}<span class="tag">자동 백업</span>{/if}
+                  {#if b.reason === 'beforeRestore'}<span class="tag">복원 전 자동 백업</span>{:else if b.reason === 'beforeUpdate'}<span class="tag">업데이트 전 자동 백업</span>{:else if b.reason === 'scheduled'}<span class="tag">자동 백업</span>{/if}
                   <span>{formatBytes(b.bytes)}</span>
                   <span>{b.mode === 'live' ? '실행 중 백업' : '정지 상태 백업'}</span>
                   {#if b.world}<span>월드 {b.world}</span>{/if}

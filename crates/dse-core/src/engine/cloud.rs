@@ -277,6 +277,7 @@ impl Engine {
                 let reason = match f.app_properties.get("dseReason").map(String::as_str) {
                     Some("scheduled") => BackupReason::Scheduled,
                     Some("beforeRestore") => BackupReason::BeforeRestore,
+                    Some("beforeUpdate") => BackupReason::BeforeUpdate,
                     _ => BackupReason::Manual,
                 };
                 Some(CloudBackup {

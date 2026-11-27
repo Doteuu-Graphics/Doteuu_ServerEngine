@@ -61,6 +61,8 @@ pub enum BackupReason {
     BeforeRestore,
     /// 예약 백업 (보관 정책이 지우는 대상)
     Scheduled,
+    /// 서버 버전 업데이트 직전의 현재 상태
+    BeforeUpdate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +191,11 @@ impl OfficialFiles {
 
     pub fn len(&self) -> usize {
         self.files.len()
+    }
+
+    /// 공식 zip에 있는 경로인지 (내용은 보지 않는다)
+    pub fn contains(&self, rel: &str) -> bool {
+        self.files.contains_key(rel)
     }
 
     pub fn is_empty(&self) -> bool {

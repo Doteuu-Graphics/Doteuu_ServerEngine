@@ -22,6 +22,7 @@ pub enum TaskKind {
     Restore,
     CloudUpload,
     CloudDownload,
+    Update,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

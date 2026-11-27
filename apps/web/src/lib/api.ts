@@ -489,7 +489,7 @@ export type TaskStep =
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -506,7 +506,7 @@ export interface BackupEntry {
   bytes: number;
   createdAt: string;
   mode: 'live' | 'stopped';
-  reason: 'manual' | 'beforeRestore' | 'scheduled';
+  reason: 'manual' | 'beforeRestore' | 'scheduled' | 'beforeUpdate';
   serverSoftware: 'included' | 'excluded';
   world: string | null;
   version: string | null;
@@ -514,6 +514,14 @@ export interface BackupEntry {
   /** 원본 파일 크기 합 */
   contentBytes: number;
   pausedMs: number | null;
+}
+
+export interface UpdateCheck {
+  current: string | null;
+  latest: string;
+  channel: 'release' | 'preview';
+  updateAvailable: boolean;
+  cached: boolean;
 }
 
 export interface GoogleStatus {
@@ -530,7 +538,7 @@ export interface CloudBackup {
   backup: string;
   bytes: number | null;
   uploadedAt: string | null;
-  reason: 'manual' | 'beforeRestore' | 'scheduled';
+  reason: 'manual' | 'beforeRestore' | 'scheduled' | 'beforeUpdate';
   local: boolean;
 }
 
@@ -750,6 +758,8 @@ export const api = {
   deleteBackup: (i: string, name: string) =>
     request<void>(`/instances/${id(i)}/backups/${id(name)}`, { method: 'DELETE' }),
   openBackupFolder: (i: string) => post<void>(`/instances/${id(i)}/backups/open-folder`),
+  checkUpdate: (i: string) => request<UpdateCheck>(`/instances/${id(i)}/update`),
+  updateInstance: (i: string, version?: string) => post<TaskInfo>(`/instances/${id(i)}/update`, version ? { version } : {}),
   googleStatus: () => request<GoogleStatus>('/cloud/google'),
   setGoogleClient: (clientId: string, clientSecret: string) =>
     put<GoogleStatus>('/cloud/google/client', { clientId, clientSecret }),
