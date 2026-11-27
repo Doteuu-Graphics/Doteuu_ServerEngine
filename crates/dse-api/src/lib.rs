@@ -85,6 +85,7 @@ impl ApiState {
 pub fn router(state: ApiState) -> Router {
     let api = Router::new()
         .route("/engine", get(engine_info))
+        .route("/engine/open-folder", post(open_data_folder))
         .route("/instances", get(list_instances).post(create_instance))
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/start", post(start_instance))
@@ -483,6 +484,14 @@ async fn restore_backup(
 ) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
     let id = InstanceId::parse(&id)?;
     Ok((StatusCode::ACCEPTED, Json(state.engine.restore_backup(&who, &id, &name, body)?)))
+}
+
+async fn open_data_folder(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<StatusCode> {
+    state.engine.open_data_folder(&who)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// 공식 최신 버전 확인 (네트워크, 사용자가 요청할 때만)

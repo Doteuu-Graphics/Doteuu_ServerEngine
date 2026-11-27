@@ -247,6 +247,20 @@ impl Engine {
         *who == Principal::LocalUi && self.folder_opener.get().is_some()
     }
 
+    /// 엔진 데이터 폴더(설정·서버·백업이 있는 곳)를 파일 탐색기로 연다. 이 기기 앞의 사용자만 쓸 수 있다.
+    pub fn open_data_folder(&self, who: &Principal) -> CoreResult<()> {
+        authorize(who, Access::Read)?;
+        if *who != Principal::LocalUi {
+            return Err(CoreError::PermissionDenied);
+        }
+        let opener = self
+            .folder_opener
+            .get()
+            .ok_or_else(|| CoreError::Unsupported("opening folders needs the desktop app".into()))?;
+        let dir = std::path::absolute(self.data_root.path()).map_err(|e| CoreError::io(self.data_root.path(), e))?;
+        (opener.0)(&dir).map_err(|e| CoreError::io(&dir, e))
+    }
+
     /// 서버 폴더를 이 기기의 파일 탐색기로 연다. 이 기기 앞의 사용자만 쓸 수 있다.
     pub fn open_server_folder(&self, who: &Principal, id: &InstanceId) -> CoreResult<()> {
         authorize(who, Access::Read)?;

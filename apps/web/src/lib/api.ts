@@ -80,11 +80,14 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type ServerListView = 'list' | 'card' | 'icon';
 export type PlayerListView = 'list' | 'gallery' | 'table';
+/** 데스크톱 앱 창을 닫았을 때 */
+export type CloseAction = 'whenRunning' | 'tray' | 'quit';
 
 export interface UiPreferences {
   theme: ThemePreference;
   serverView: ServerListView;
   playerView: PlayerListView;
+  closeAction: CloseAction;
 }
 
 export interface EngineInfo {
@@ -855,6 +858,7 @@ export const api = {
   updateSkinSettings: (body: SkinSettings) => put<SkinSettings>('/skins/settings', body),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   uiPreferences: () => request<UiPreferences>('/ui/preferences'),
+  openDataFolder: () => post<void>('/engine/open-folder'),
   updateUiPreferences: (p: Partial<UiPreferences>) => put<UiPreferences>('/ui/preferences', p),
   networkSettings: () => request<NetworkSettings>('/network/settings'),
   updateNetworkSettings: (body: { portBlockStart: number; portBlockEnd: number; blockForwarded: boolean }) =>

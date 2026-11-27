@@ -21,22 +21,25 @@
   let history: string[] = [];
   let historyIndex = -1;
 
-  let total = $derived.by(() => {
+  /** 콘솔에서 찾기: 입력하면 그 글자가 든 줄만 보여 준다 (대소문자 무시) */
+  let query = $state('');
+  let needle = $derived(query.trim().toLowerCase());
+  let lines = $derived.by(() => {
     void store.consoleVersion;
-    return store.consoleLines(instance.id).length;
+    const all = store.consoleLines(instance.id);
+    return needle ? all.filter((l) => l.text.toLowerCase().includes(needle)) : all;
   });
+  let total = $derived(lines.length);
   let first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN));
   let last = $derived(Math.min(total, Math.ceil((scrollTop + height) / ROW) + OVERSCAN));
-  let visible = $derived.by(() => {
-    void store.consoleVersion;
-    return store.consoleLines(instance.id).slice(first, last);
-  });
+  let visible = $derived(lines.slice(first, last));
   let canSend = $derived(instance.status === 'starting' || instance.status === 'running');
 
   // 서버를 바꾸면 기록을 불러오고 맨 아래로
   $effect(() => {
     const id = instance.id;
     follow = true;
+    query = '';
     history = [];
     historyIndex = -1;
     store.loadConsole(id).catch(() => {});
@@ -105,6 +108,23 @@
 </script>
 
 <div class="console">
+  <div class="find">
+    <input
+      type="search"
+      bind:value={query}
+      placeholder="콘솔에서 찾기"
+      aria-label="콘솔에서 찾기"
+      autocomplete="off"
+      spellcheck="false"
+      onkeydown={(e) => {
+        if (e.key === 'Escape') query = '';
+      }}
+    />
+    {#if needle}
+      <span class="muted small" role="status">{total.toLocaleString('ko-KR')}줄 찾음</span>
+    {/if}
+  </div>
+
   <div
     class="viewport"
     bind:this={viewport}
@@ -123,7 +143,7 @@
       </div>
     </div>
     {#if total === 0}
-      <p class="empty muted">아직 출력이 없어요. 서버를 시작하면 여기에 로그가 보여요.</p>
+      <p class="empty muted">{needle ? '찾는 글자가 든 줄이 없어요.' : '아직 출력이 없어요. 서버를 시작하면 여기에 로그가 보여요.'}</p>
     {/if}
   </div>
 
@@ -227,6 +247,24 @@
     bottom: 64px;
     font-size: 0.8rem;
     padding: 4px 10px;
+  }
+
+  .find {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .find input {
+    flex: 1;
+    max-width: 320px;
+    min-width: 0;
+    font: inherit;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--field-border);
+    background: var(--field);
+    color: var(--text);
   }
 
   .input {

@@ -13,7 +13,7 @@ use std::{net::Ipv4Addr, sync::Arc};
 
 use dse_api::ApiState;
 use dse_core::{
-    DataRoot, Engine, InstanceStatus, Principal, events::EngineEvent,
+    DataRoot, Engine, InstanceStatus, Principal, config::CloseAction, events::EngineEvent,
     runtime::recovery::RecoveryState,
 };
 use tauri::{
@@ -98,11 +98,21 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Doteuu Server Engine")
         .run(|app, event| match event {
-            // 마지막 창이 닫혀 앱이 끝나려 할 때(code 없음): 서버가 돌고 있으면 트레이에 남는다
+            // 마지막 창이 닫혀 앱이 끝나려 할 때(code 없음): 앱 설정의 "창을 닫으면"을 따른다 (M2-8)
             RunEvent::ExitRequested { code: None, api, .. } => {
-                if running_servers(app) > 0 {
+                let action = app
+                    .try_state::<Shell>()
+                    .map(|s| s.engine.config().ui.close_action)
+                    .unwrap_or_default();
+                let stay = match action {
+                    CloseAction::Tray => true,
+                    CloseAction::WhenRunning => running_servers(app) > 0,
+                    // 끝낸다: 아래 Exit에서 실행 중인 서버를 저장·정상 종료한다
+                    CloseAction::Quit => false,
+                };
+                if stay {
                     api.prevent_exit();
-                    tracing::info!("window closed; servers still running — staying in the tray");
+                    tracing::info!("window closed; staying in the tray ({action:?})");
                 }
             }
             // 앱이 끝나기 전에 실행 중인 마인크래프트 서버를 저장·정상 종료시킨다

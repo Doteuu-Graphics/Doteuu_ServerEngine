@@ -81,6 +81,19 @@ pub enum PlayerListView {
     Table,
 }
 
+/// 데스크톱 앱 창을 닫았을 때 (M2-8)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseAction {
+    /// 서버가 실행 중일 때만 트레이에 남고, 아니면 앱을 끝낸다
+    #[default]
+    WhenRunning,
+    /// 항상 트레이에 남는다 (예약 백업이 계속 돈다)
+    Tray,
+    /// 앱을 끝낸다 (실행 중인 서버는 저장·정상 종료)
+    Quit,
+}
+
 /// 화면 환경설정
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +104,8 @@ pub struct UiPreferences {
     pub server_view: ServerListView,
     #[serde(default)]
     pub player_view: PlayerListView,
+    #[serde(default)]
+    pub close_action: CloseAction,
 }
 
 /// 외부 접속 설정 (M1.5)

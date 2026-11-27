@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatBytes, type ThemePreference } from '../lib/api';
+  import { api, ApiError, formatBytes, type CloseAction, type ThemePreference } from '../lib/api';
+  import { friendlyError } from '../lib/labels';
   import { MODE_LABEL } from '../lib/labels';
   import { prefs } from '../lib/preferences.svelte';
   import { SETTINGS_MENU, type SettingsSection } from '../lib/router.svelte';
@@ -17,9 +18,41 @@
     { value: 'dark', label: '다크' },
   ];
 
+  const CLOSE: { value: CloseAction; label: string; help: string }[] = [
+    { value: 'whenRunning', label: '서버가 켜져 있을 때만 트레이에 남기', help: '서버가 모두 꺼져 있으면 앱을 끝내요.' },
+    { value: 'tray', label: '항상 트레이에 남기', help: '창을 닫아도 앱이 계속 돌아 예약 백업도 계속돼요.' },
+    { value: 'quit', label: '앱 끝내기', help: '실행 중인 서버는 저장한 뒤 정상 종료해요.' },
+  ];
+
   let saving = $state(false);
+  let opening = $state(false);
   let error = $state<string | null>(null);
   let title = $derived(SETTINGS_MENU.find((m) => m.id === section)?.label ?? '설정');
+
+  async function chooseClose(next: CloseAction) {
+    if (next === prefs.closeAction || saving) return;
+    saving = true;
+    error = null;
+    try {
+      await prefs.setCloseAction(next);
+    } catch {
+      error = '설정을 저장하지 못했어요.';
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function openDataFolder() {
+    opening = true;
+    error = null;
+    try {
+      await api.openDataFolder();
+    } catch (e) {
+      error = e instanceof ApiError ? friendlyError(e.code) : '폴더를 열지 못했어요.';
+    } finally {
+      opening = false;
+    }
+  }
 
   async function choose(next: ThemePreference) {
     if (next === prefs.theme || saving) return;
@@ -58,6 +91,25 @@
         {/each}
       </div>
     </section>
+    {#if store.info?.canOpenFolder}
+      <section class="panel">
+        <h2>창을 닫으면</h2>
+        <div class="choices" role="radiogroup" aria-label="창을 닫으면">
+          {#each CLOSE as option (option.value)}
+            <label class="choice">
+              <input
+                type="radio"
+                name="close-action"
+                checked={prefs.closeAction === option.value}
+                disabled={saving}
+                onchange={() => chooseClose(option.value)}
+              />
+              <span>{option.label}<span class="muted small help">{option.help}</span></span>
+            </label>
+          {/each}
+        </div>
+      </section>
+    {/if}
   {:else if section === 'network'}
     <NetworkSettings />
   {:else if section === 'services'}
@@ -73,7 +125,12 @@
         <dt>실행 방식</dt>
         <dd>{MODE_LABEL[store.info.dataRootMode]}</dd>
         <dt>데이터 폴더</dt>
-        <dd><code>{store.info.dataRoot}</code></dd>
+        <dd>
+          <code>{store.info.dataRoot}</code>
+          {#if store.info.canOpenFolder}
+            <button class="small-btn" onclick={openDataFolder} disabled={opening}>{opening ? '여는 중…' : '폴더 열기'}</button>
+          {/if}
+        </dd>
         {#if store.host}
           <dt>이 기기</dt>
           <dd>
@@ -95,6 +152,31 @@
   .settings {
     width: 100%;
     max-width: 760px;
+  }
+
+  .choices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  .choice input {
+    margin-top: 4px;
+  }
+
+  .help {
+    display: block;
+  }
+
+  dd .small-btn {
+    margin-left: 8px;
   }
 
   .segments {

@@ -7,7 +7,7 @@ use super::Engine;
 use crate::{
     CoreResult, Principal,
     authz::{Access, authorize},
-    config::{PlayerListView, ServerListView, ThemePreference, UiPreferences},
+    config::{CloseAction, PlayerListView, ServerListView, ThemePreference, UiPreferences},
 };
 
 /// 바꿀 항목만 보낸다 (없는 항목은 그대로 유지)
@@ -20,6 +20,8 @@ pub struct UpdateUiPreferences {
     pub server_view: Option<ServerListView>,
     #[serde(default)]
     pub player_view: Option<PlayerListView>,
+    #[serde(default)]
+    pub close_action: Option<CloseAction>,
 }
 
 impl Engine {
@@ -44,6 +46,9 @@ impl Engine {
         }
         if let Some(view) = update.player_view {
             prefs.player_view = view;
+        }
+        if let Some(action) = update.close_action {
+            prefs.close_action = action;
         }
         if config.ui != prefs {
             let mut next = config.clone();
@@ -78,6 +83,7 @@ mod tests {
                     theme: Some(ThemePreference::Light),
                     server_view: None,
                     player_view: None,
+                    close_action: Some(CloseAction::Tray),
                 },
             )
             .unwrap();
@@ -89,6 +95,7 @@ mod tests {
                     theme: None,
                     server_view: Some(ServerListView::Icon),
                     player_view: Some(PlayerListView::Gallery),
+                    close_action: None,
                 },
             )
             .unwrap();
@@ -99,6 +106,10 @@ mod tests {
         assert_eq!(saved.theme, ThemePreference::Light);
         assert_eq!(saved.server_view, ServerListView::Icon);
         assert_eq!(saved.player_view, PlayerListView::Gallery);
+        assert_eq!(saved.close_action, CloseAction::Tray);
+        // 데이터 폴더 열기는 데스크톱 앱의 이 기기 사용자만
+        assert!(matches!(engine.open_data_folder(&Principal::RemoteUser { session_id: "s".into() }), Err(CoreError::PermissionDenied)));
+        assert!(matches!(engine.open_data_folder(&who), Err(CoreError::Unsupported(_))));
 
         let agent = Principal::Agent { token_id: "t".into() };
         assert!(matches!(
