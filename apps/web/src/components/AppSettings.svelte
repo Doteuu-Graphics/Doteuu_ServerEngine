@@ -6,6 +6,7 @@
   import { store } from '../lib/store.svelte';
   import ExternalServices from './ExternalServices.svelte';
   import BackupEncryptionPanel from './BackupEncryptionPanel.svelte';
+  import GoogleDrivePanel from './GoogleDrivePanel.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
 
   let { section }: { section: SettingsSection } = $props();
@@ -61,6 +62,7 @@
     <NetworkSettings />
   {:else if section === 'services'}
     <ExternalServices />
+    <GoogleDrivePanel />
     <BackupEncryptionPanel />
   {:else if store.info}
     <section class="panel">

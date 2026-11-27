@@ -1037,6 +1037,7 @@ name = "dse-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "axum",
  "crc32fast",
  "flate2",
  "getrandom 0.4.3",

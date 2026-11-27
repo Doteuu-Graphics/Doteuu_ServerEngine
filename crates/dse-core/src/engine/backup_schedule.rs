@@ -47,6 +47,15 @@ pub struct UpdateBackupSchedule {
     pub catch_up: bool,
     #[serde(default)]
     pub include_server_software: bool,
+    /// 예약 백업을 Google Drive에도 올린다
+    #[serde(default)]
+    pub cloud_upload: bool,
+    #[serde(default = "default_cloud_keep")]
+    pub cloud_keep_last: u32,
+}
+
+fn default_cloud_keep() -> u32 {
+    7
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +72,8 @@ pub struct BackupScheduleView {
     pub skip_unchanged: bool,
     pub catch_up: bool,
     pub include_server_software: bool,
+    pub cloud_upload: bool,
+    pub cloud_keep_last: u32,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     /// `ok`, `skipped`, `failed`
@@ -90,6 +101,8 @@ fn view(p: &BackupPolicy, now: u64) -> BackupScheduleView {
         skip_unchanged: p.skip_unchanged,
         catch_up: p.catch_up,
         include_server_software: p.include_server_software,
+        cloud_upload: p.cloud_upload,
+        cloud_keep_last: p.cloud_keep_last,
         // 이미 지났으면 곧 실행한다
         next_run_at: schedule::next_run(p, now).map(|t| utc(t.max(now))),
         last_run_at: p.last_run.map(utc),
@@ -135,6 +148,8 @@ impl Engine {
             next.skip_unchanged = req.skip_unchanged;
             next.catch_up = req.catch_up;
             next.include_server_software = req.include_server_software;
+            next.cloud_upload = req.cloud_upload;
+            next.cloud_keep_last = req.cloud_keep_last;
             if timing_changed {
                 next.since = Some(now);
             }
@@ -280,9 +295,12 @@ impl Engine {
             }
         };
         match handle.await {
-            Ok(Ok(_)) => {
+            Ok(Ok(name)) => {
                 self.record_run(id, now, "ok", signature);
                 self.prune_scheduled(id).await;
+                if policy.cloud_upload {
+                    self.upload_scheduled(id, &name, policy.cloud_keep_last, SCHEDULE_ACTOR).await;
+                }
             }
             // 실패는 작업 이벤트와 관리 로그(`backup.fail`, 디스코드)로 이미 알렸다
             _ => self.record_run(id, now, "failed", None),

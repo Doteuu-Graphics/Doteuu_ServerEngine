@@ -377,6 +377,11 @@ impl Engine {
         self.instance_log(id).admin(action, by, detail_of(detail));
     }
 
+    /// 특정 서버에 속하지 않는 작업을 사람·에이전트가 아닌 주체 이름으로 남긴다
+    pub(super) fn engine_admin_log_by(&self, by: &str, action: &str, detail: Value) {
+        LogSink::new(Arc::clone(&self.logs), self.data_root.logs_dir()).admin(action, by, detail_of(detail));
+    }
+
     /// 특정 서버에 속하지 않는 작업을 남긴다
     pub(super) fn engine_admin_log(&self, who: &Principal, action: &str, detail: Value) {
         LogSink::new(Arc::clone(&self.logs), self.data_root.logs_dir()).admin(action, &actor(who), detail_of(detail));

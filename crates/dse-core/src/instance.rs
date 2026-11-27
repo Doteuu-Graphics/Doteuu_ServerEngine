@@ -156,6 +156,12 @@ pub struct BackupPolicy {
     /// 서버 프로그램까지 넣는다
     #[serde(default)]
     pub include_server_software: bool,
+    /// 예약 백업을 Google Drive에도 올린다 (암호화, D-056)
+    #[serde(default)]
+    pub cloud_upload: bool,
+    /// Google Drive에 남길 예약 백업 수
+    #[serde(default = "default_cloud_keep_last")]
+    pub cloud_keep_last: u32,
     /// 예약을 켜거나 바꾼 시각 (유닉스 초) — 첫 실행 시각의 기준
     #[serde(default)]
     pub since: Option<u64>,
@@ -184,6 +190,8 @@ impl Default for BackupPolicy {
             skip_unchanged: true,
             catch_up: true,
             include_server_software: false,
+            cloud_upload: false,
+            cloud_keep_last: default_cloud_keep_last(),
             since: None,
             last_run: None,
             last_result: None,
@@ -367,6 +375,9 @@ fn default_every_hours() -> u32 {
 }
 fn default_at_minutes() -> u32 {
     4 * 60
+}
+fn default_cloud_keep_last() -> u32 {
+    7
 }
 
 #[cfg(test)]

@@ -20,6 +20,8 @@ pub enum TaskKind {
     CreateInstance,
     Backup,
     Restore,
+    CloudUpload,
+    CloudDownload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -46,6 +48,12 @@ pub enum TaskStep {
     Archive,
     /// 복원 전에 현재 상태를 백업한다
     SafetyBackup,
+    /// 클라우드에 올리기 전에 암호화한다
+    Encrypt,
+    /// 클라우드에 올린다
+    Upload,
+    /// 받은 백업의 암호를 푼다
+    Decrypt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

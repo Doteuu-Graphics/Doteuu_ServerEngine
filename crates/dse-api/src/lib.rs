@@ -24,7 +24,7 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
-    AddDiscordWebhook, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -148,6 +148,14 @@ pub fn router(state: ApiState) -> Router {
         .route("/tasks/{id}", get(get_task))
         .route("/backup/encryption", get(backup_encryption).put(set_backup_password).delete(clear_backup_password))
         .route("/backup/encryption/verify", post(verify_backup_password))
+        .route("/cloud/google", get(google_status).delete(disconnect_google))
+        .route("/cloud/google/client", put(set_google_client))
+        .route("/cloud/google/login", post(start_google_login))
+        .route("/cloud/google/login/finish", post(finish_google_login))
+        .route("/instances/{id}/cloud/backups", get(list_cloud_backups))
+        .route("/instances/{id}/cloud/backups/{file}", axum::routing::delete(delete_cloud_backup))
+        .route("/instances/{id}/cloud/backups/{file}/download", post(download_cloud_backup))
+        .route("/instances/{id}/backups/{name}/upload", post(upload_backup))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
         // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
@@ -474,6 +482,81 @@ async fn restore_backup(
 ) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
     let id = InstanceId::parse(&id)?;
     Ok((StatusCode::ACCEPTED, Json(state.engine.restore_backup(&who, &id, &name, body)?)))
+}
+
+async fn google_status(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<GoogleStatus>> {
+    Ok(Json(state.engine.google_status(&who)?))
+}
+
+async fn set_google_client(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<dse_core::cloud::google::ClientCreds>,
+) -> ApiResult<Json<GoogleStatus>> {
+    Ok(Json(state.engine.set_google_client(&who, body).await?))
+}
+
+async fn start_google_login(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<GoogleLogin>> {
+    Ok(Json(state.engine.start_google_login(&who).await?))
+}
+
+async fn finish_google_login(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<FinishGoogleLogin>,
+) -> ApiResult<Json<GoogleStatus>> {
+    Ok(Json(state.engine.finish_google_login(&who, body).await?))
+}
+
+async fn disconnect_google(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<GoogleStatus>> {
+    Ok(Json(state.engine.disconnect_google(&who).await?))
+}
+
+async fn list_cloud_backups(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<CloudBackup>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.list_cloud_backups(&who, &id).await?))
+}
+
+async fn upload_backup(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, name)): Path<(String, String)>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.upload_backup(&who, &id, &name)?)))
+}
+
+async fn download_cloud_backup(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, file)): Path<(String, String)>,
+    Json(body): Json<DownloadCloudBackup>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.download_cloud_backup(&who, &id, &file, body)?)))
+}
+
+async fn delete_cloud_backup(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, file)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.delete_cloud_backup(&who, &id, &file).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn backup_encryption(

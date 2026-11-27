@@ -498,6 +498,8 @@ async fn schedule_updates_are_validated_and_reanchored() {
         skip_unchanged: true,
         catch_up: true,
         include_server_software: false,
+        cloud_upload: false,
+        cloud_keep_last: 7,
     };
     let view = f.engine.update_backup_schedule(&Principal::LocalUi, &f.id, req("hourly", 6)).unwrap();
     let next = dse_core::schedule::parse_utc(view.next_run_at.as_deref().unwrap()).unwrap();

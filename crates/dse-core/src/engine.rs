@@ -1,6 +1,7 @@
 mod backup;
 mod backup_schedule;
 mod bans;
+mod cloud;
 mod collector;
 mod control;
 mod create;
@@ -33,6 +34,7 @@ use tokio::sync::broadcast;
 pub use backup::{BackupEntry, BackupList, CreateBackup};
 pub use backup_schedule::{BackupScheduleView, UpdateBackupSchedule};
 pub use encryption::{BackupEncryptionStatus, SetBackupPassword};
+pub use cloud::{CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus};
 pub use restore::{RestoreBackup, RestoreTarget};
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
@@ -132,6 +134,8 @@ pub struct Engine {
     backup_wake: Arc<tokio::sync::Notify>,
     /// 서버가 바빠 미룬 예약 백업 → 다시 시도할 시각
     backup_retry: Mutex<HashMap<InstanceId, u64>>,
+    /// Google Drive 연결 (로그인 대기, 접근 토큰, 폴더)
+    google: cloud::GoogleState,
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +245,7 @@ impl Engine {
             crc_cache: Arc::default(),
             backup_wake: Arc::default(),
             backup_retry: Mutex::default(),
+            google: cloud::GoogleState::default(),
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),
             log_exports: Mutex::default(),

@@ -482,11 +482,14 @@ export type TaskStep =
   | 'register'
   | 'snapshot'
   | 'archive'
-  | 'safetyBackup';
+  | 'safetyBackup'
+  | 'encrypt'
+  | 'upload'
+  | 'decrypt';
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -513,6 +516,24 @@ export interface BackupEntry {
   pausedMs: number | null;
 }
 
+export interface GoogleStatus {
+  clientConfigured: boolean;
+  connected: boolean;
+  account: string | null;
+  connectedAt: string | null;
+  loginPending: boolean;
+  encryptionReady: boolean;
+}
+
+export interface CloudBackup {
+  fileId: string;
+  backup: string;
+  bytes: number | null;
+  uploadedAt: string | null;
+  reason: 'manual' | 'beforeRestore' | 'scheduled';
+  local: boolean;
+}
+
 export interface BackupEncryptionStatus {
   configured: boolean;
   setAt: string | null;
@@ -533,6 +554,8 @@ export interface BackupSchedule {
   skipUnchanged: boolean;
   catchUp: boolean;
   includeServerSoftware: boolean;
+  cloudUpload: boolean;
+  cloudKeepLast: number;
 }
 
 export interface BackupScheduleView extends BackupSchedule {
@@ -727,6 +750,18 @@ export const api = {
   deleteBackup: (i: string, name: string) =>
     request<void>(`/instances/${id(i)}/backups/${id(name)}`, { method: 'DELETE' }),
   openBackupFolder: (i: string) => post<void>(`/instances/${id(i)}/backups/open-folder`),
+  googleStatus: () => request<GoogleStatus>('/cloud/google'),
+  setGoogleClient: (clientId: string, clientSecret: string) =>
+    put<GoogleStatus>('/cloud/google/client', { clientId, clientSecret }),
+  startGoogleLogin: () => post<{ authUrl: string; status: GoogleStatus }>('/cloud/google/login'),
+  finishGoogleLogin: (redirectUrl: string) => post<GoogleStatus>('/cloud/google/login/finish', { redirectUrl }),
+  disconnectGoogle: () => request<GoogleStatus>('/cloud/google', { method: 'DELETE' }),
+  cloudBackups: (i: string) => request<CloudBackup[]>(`/instances/${id(i)}/cloud/backups`),
+  uploadBackup: (i: string, name: string) => post<TaskInfo>(`/instances/${id(i)}/backups/${id(name)}/upload`),
+  downloadCloudBackup: (i: string, fileId: string, password?: string) =>
+    post<TaskInfo>(`/instances/${id(i)}/cloud/backups/${id(fileId)}/download`, password ? { password } : {}),
+  deleteCloudBackup: (i: string, fileId: string) =>
+    request<void>(`/instances/${id(i)}/cloud/backups/${id(fileId)}`, { method: 'DELETE' }),
   backupEncryption: () => request<BackupEncryptionStatus>('/backup/encryption'),
   setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
   verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),

@@ -100,7 +100,6 @@ impl Engine {
     }
 
     /// 업로드 암호화에 쓸 키 (M3-5·M3-6). 암호를 정하지 않았으면 없다.
-    #[allow(dead_code)]
     pub(super) fn backup_key(&self) -> CoreResult<Option<BackupKey>> {
         Ok(self.stored_backup_key()?.map(|s| s.key))
     }

@@ -35,6 +35,9 @@ pub fn validate(p: &BackupPolicy) -> CoreResult<()> {
     if !(1..=100).contains(&p.keep_last) {
         return bad("keep at least 1 and at most 100 recent backups");
     }
+    if !(1..=100).contains(&p.cloud_keep_last) {
+        return bad("keep at least 1 and at most 100 backups in the cloud");
+    }
     if p.keep_daily > 60 || p.keep_weekly > 52 {
         return bad("keep at most 60 daily and 52 weekly backups");
     }

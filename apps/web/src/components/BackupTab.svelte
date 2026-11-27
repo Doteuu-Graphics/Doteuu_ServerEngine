@@ -5,6 +5,7 @@
   import { href, router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import BackupSchedulePanel from './BackupSchedulePanel.svelte';
+  import CloudBackupsPanel from './CloudBackupsPanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -411,6 +412,9 @@
       </div>
     {/if}
   </section>
+  {#if list}
+    <CloudBackupsPanel instanceId={instance.id} localBackups={list.backups} onchanged={() => void load(instance.id)} />
+  {/if}
 </div>
 
 <style>

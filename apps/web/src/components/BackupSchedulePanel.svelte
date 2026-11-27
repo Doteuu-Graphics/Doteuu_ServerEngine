@@ -57,6 +57,8 @@
       skipUnchanged: v.skipUnchanged,
       catchUp: v.catchUp,
       includeServerSoftware: v.includeServerSoftware,
+      cloudUpload: v.cloudUpload,
+      cloudKeepLast: v.cloudKeepLast,
     };
   }
 
@@ -71,7 +73,9 @@
         ? '날마다 남길 날 수는 0~60 사이로 정해 주세요.'
         : !Number.isInteger(draft.keepWeekly) || draft.keepWeekly < 0 || draft.keepWeekly > 52
           ? '주마다 남길 주 수는 0~52 사이로 정해 주세요.'
-          : null,
+          : !Number.isInteger(draft.cloudKeepLast) || draft.cloudKeepLast < 1 || draft.cloudKeepLast > 100
+            ? 'Drive에 남길 백업은 1~100개 사이로 정해 주세요.'
+            : null,
   );
 
   const when = new Intl.DateTimeFormat('ko-KR', {
@@ -170,6 +174,16 @@
       <input type="checkbox" bind:checked={draft.catchUp} disabled={saving} />
       <span>앱이 꺼져 있어 놓친 백업은 다음에 켤 때 한 번 실행</span>
     </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={draft.cloudUpload} disabled={saving} />
+      <span>Google Drive에도 올리기 <span class="muted">(암호화, 설정 › 외부 서비스에서 연결·백업 암호 필요)</span></span>
+    </label>
+    {#if draft.cloudUpload}
+      <label class="field inline">
+        <span class="small">Drive에 남길 자동 백업</span>
+        <span class="unit"><input type="number" min="1" max="100" bind:value={draft.cloudKeepLast} disabled={saving} />개</span>
+      </label>
+    {/if}
     {#if canExcludeSoftware}
       <label class="check">
         <input type="checkbox" bind:checked={draft.includeServerSoftware} disabled={saving} />
