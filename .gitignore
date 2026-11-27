@@ -52,3 +52,16 @@ secrets.bin
 *.local.json
 *.dsebak
 _testdata/
+
+# Internal development docs and agent instructions.
+# Kept in the private Doteuu_DevDocs repository, never published here.
+/CLAUDE.md
+/CLAUDE.local.md
+/AGENTS.md
+/.claude/
+/docs/*
+!/docs/guides/
+/docs/guides/*
+# Public user guides are allowed one by one:
+!/docs/guides/GOOGLE_DRIVE_SETUP.md
+!/docs/guides/GITHUB_APP_SETUP.md

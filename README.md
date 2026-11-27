@@ -8,11 +8,12 @@
 - 내장 MCP 서버로 Claude Code 같은 AI 에이전트가 (같은 PC · LAN · Tailscale에서) 서버를 관리
 - Windows → macOS · Linux · Headless Linux → Android · iOS 로 확장 예정
 
-> 현재 상태: 기획 단계 (M0 완료, M1 "베드락 바닐라 빠른 생성" 착수 예정)
+> 현재 상태: 개발 중 (Windows · 베드락 서버 관리 기능 구현 중, 아직 출시 전)
 
-## 문서
+## 안내
 
-모든 문서는 [docs/HUB.md](docs/HUB.md)에서 시작합니다.
+- [Google Drive 백업 연동 준비](docs/guides/GOOGLE_DRIVE_SETUP.md)
+- [GitHub 백업 연동 준비](docs/guides/GITHUB_APP_SETUP.md) (기능 준비 중)
 
 ## 기술 스택
 

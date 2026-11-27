@@ -1,6 +1,6 @@
 # GitHub 백업 연동 준비 — GitHub App 등록
 
-> 문서 종류: 가이드 · 최종 수정: 2026-11-27 · 관련: [M3 명세 §7](../specs/M3_BACKUP_CLOUD.md), [D-055](../decisions/DECISIONS.md)
+> 문서 종류: 가이드 · 최종 수정: 2026-11-27
 
 도트 서버 엔진은 서버 백업을 **비공개 GitHub 저장소의 Release 파일**로 올린다(M3-5). 이 가이드는 한 번만 하는 준비 작업이다.
 엔진에 넣는 값은 **Client ID 하나**뿐이며 이것은 비밀값이 아니다(Device Flow는 비밀값 없이 동작). Client secret과 개인 키는 만들지 않는다.

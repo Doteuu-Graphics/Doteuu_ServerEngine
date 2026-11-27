@@ -1,6 +1,6 @@
 # Google Drive 백업 연동 준비 — Google Cloud 등록
 
-> 문서 종류: 가이드 · 최종 수정: 2026-11-28 · 관련: [M3 명세 §7](../specs/M3_BACKUP_CLOUD.md), [D-056](../decisions/DECISIONS.md)
+> 문서 종류: 가이드 · 최종 수정: 2026-11-28
 
 도트 서버 엔진은 서버 백업을 암호화해 **Google Drive의 전용 폴더**에 올린다(M3-6). 이 가이드는 한 번만 하는 준비 작업이다.
 엔진에 넣는 값은 **클라이언트 ID와 클라이언트 보안 비밀번호** 두 개다. 데스크톱 앱의 보안 비밀번호는 Google도 비밀로 취급하지 않는 값이다("Desktop apps are public clients").
