@@ -102,12 +102,12 @@ pub struct JavaDefaults {
 
 /// 검증을 마친 생성 설정
 #[derive(Debug, Clone)]
-struct JavaSettings {
+pub(super) struct JavaSettings {
     software: JavaSoftware,
     version: Option<String>,
     server_name: String,
     memory_mb: u32,
-    ports: (u16, u16),
+    pub(super) ports: (u16, u16),
     gamemode: GameMode,
     difficulty: Difficulty,
     max_players: u32,
@@ -163,6 +163,21 @@ impl Engine {
         who: &Principal,
         req: CreateJavaRequest,
     ) -> CoreResult<TaskInfo> {
+        let (manifest, settings) = self.prepare_java(who, req)?;
+        let task = self.tasks.start(TaskKind::CreateInstance, Some(manifest.id.clone()));
+        let engine = Arc::clone(self);
+        let task_id = task.id.clone();
+        tokio::spawn(async move {
+            match engine.build_java(&task_id, manifest, settings).await {
+                Ok(_) => engine.tasks.succeed(&task_id),
+                Err(e) => engine.tasks.fail(&task_id, &e),
+            }
+        });
+        Ok(task)
+    }
+
+    /// 입력을 검사하고 포트를 예약한다 (생성 작업 전 단계, 네트워크 생성도 쓴다)
+    pub(super) fn prepare_java(&self, who: &Principal, req: CreateJavaRequest) -> CoreResult<(InstanceManifest, JavaSettings)> {
         authorize(who, Access::Manage)?;
         let needs_eula = !req.software.is_proxy();
         if needs_eula {
@@ -252,29 +267,31 @@ impl Engine {
             max_players: req.max_players,
             white_list: req.white_list,
         };
-        let task = self.tasks.start(TaskKind::CreateInstance, Some(manifest.id.clone()));
-        let engine = Arc::clone(self);
-        let task_id = task.id.clone();
-        tokio::spawn(async move { engine.run_create_java(task_id, manifest, settings).await });
-        Ok(task)
+        Ok((manifest, settings))
     }
 
-    async fn run_create_java(self: Arc<Self>, task_id: String, mut manifest: InstanceManifest, s: JavaSettings) {
+    /// 준비한 인스턴스를 실제로 만든다. 예약한 포트는 끝나면 푼다.
+    pub(super) async fn build_java(
+        &self,
+        task_id: &str,
+        mut manifest: InstanceManifest,
+        s: JavaSettings,
+    ) -> CoreResult<InstanceManifest> {
         let staging = self
             .data_root
             .instances_dir()
             .join(format!("{STAGING_PREFIX}{}", manifest.id));
-        let result = self.create_java_steps(&task_id, &mut manifest, &s, &staging).await;
+        let result = self.create_java_steps(task_id, &mut manifest, &s, &staging).await;
         self.release_ports(s.ports);
         match result {
             Ok(()) => {
                 tracing::info!("created java instance {} ({})", manifest.name, manifest.id);
-                self.tasks.succeed(&task_id);
+                Ok(manifest)
             }
             Err(e) => {
                 tracing::warn!("creating java instance {} failed: {e}", manifest.id);
                 let _ = tokio::fs::remove_dir_all(&staging).await;
-                self.tasks.fail(&task_id, &e);
+                Err(e)
             }
         }
     }

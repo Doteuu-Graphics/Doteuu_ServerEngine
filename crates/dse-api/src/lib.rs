@@ -124,6 +124,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
         .route("/instances/{id}/java/players", get(java_players))
+        .route("/networks", get(networks).post(create_network))
+        .route("/networks/{id}/start", post(start_network))
+        .route("/networks/{id}/stop", post(stop_network))
         .route("/instances/{id}/java/whitelist", put(set_java_whitelisted))
         .route("/instances/{id}/java/op", put(set_java_op))
         .route("/instances/{id}/java/runtime", get(java_runtime).put(update_java_runtime))
@@ -663,6 +666,38 @@ async fn players(
 ) -> ApiResult<Json<PlayersView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.players(&who, &id)?))
+}
+
+async fn networks(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<Vec<dse_core::NetworkView>>> {
+    Ok(Json(state.engine.networks(&who)?))
+}
+
+/// 네트워크 만들기를 시작하고 202 + 작업 정보를 반환한다
+async fn create_network(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<dse_core::CreateNetworkRequest>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    Ok((StatusCode::ACCEPTED, Json(state.engine.create_network(&who, body)?)))
+}
+
+async fn start_network(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::NetworkView>> {
+    Ok(Json(state.engine.start_network(&who, &id)?))
+}
+
+async fn stop_network(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::NetworkView>> {
+    Ok(Json(state.engine.stop_network(&who, &id)?))
 }
 
 async fn java_players(

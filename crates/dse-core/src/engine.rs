@@ -8,6 +8,7 @@ mod control;
 mod create;
 mod create_java;
 mod java_players;
+mod network;
 mod discord;
 mod encryption;
 pub mod events;
@@ -45,6 +46,7 @@ pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use create_java::{CreateJavaRequest, JavaDefaults, JavaRuntimeStatus, UpdateJavaRuntime};
+pub use network::{CreateNetworkRequest, NetworkServerSpec, NetworkView};
 pub use java_players::{JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted};
 pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
 pub use events::{
@@ -193,6 +195,9 @@ pub struct InstanceSummary {
     /// Paper·Velocity 빌드 번호
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
+    /// 속한 네트워크
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<crate::instance::NetworkMember>,
     pub created_at: String,
     pub status: InstanceStatus,
     pub pid: Option<u32>,
@@ -355,6 +360,7 @@ fn summarize(record: &InstanceRecord, runtime: Option<&InstanceRuntime>) -> Inst
         version: m.source.version.clone(),
         software: m.source.software,
         build: m.source.build.clone(),
+        network: m.network.clone(),
         created_at: m.created_at.clone(),
         status,
         pid: snap.pid,

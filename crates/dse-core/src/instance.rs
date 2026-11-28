@@ -140,6 +140,28 @@ impl Source {
     }
 }
 
+/// 네트워크(Velocity 프록시 + 서버들)에서의 역할 (M6-d)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkRole {
+    Proxy,
+    Server,
+}
+
+/// 이 인스턴스가 속한 네트워크 (M6 명세 §12)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkMember {
+    /// 네트워크 ID (ULID)
+    pub id: String,
+    /// 네트워크 이름 (화면 표시)
+    pub name: String,
+    pub role: NetworkRole,
+    /// 서버의 Velocity 이름 (`lobby` 등). 프록시는 없음.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
 /// 자바 서버 실행 설정 (M6 명세 §4)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JavaConfig {
@@ -368,6 +390,9 @@ pub struct InstanceManifest {
     /// 자바 실행 설정 (자바 인스턴스만)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java: Option<JavaConfig>,
+    /// 속한 네트워크 (M6-d)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkMember>,
 }
 
 impl InstanceManifest {
@@ -389,6 +414,7 @@ impl InstanceManifest {
             discord: Vec::new(),
             bans: Vec::new(),
             java: None,
+            network: None,
         })
     }
 

@@ -25,6 +25,8 @@ pub enum TaskKind {
     Update,
     /// 자바 런타임 설치 (M6-c)
     InstallRuntime,
+    /// 자바 네트워크 만들기 (M6-d)
+    CreateNetwork,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

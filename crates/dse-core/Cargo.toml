@@ -27,6 +27,8 @@ tracing = "0.1.44"
 zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # 자바 런타임(Temurin JRE) tar.gz 해제 — Linux·macOS 배포 파일 (M6)
 tar = { version = "0.4.46", default-features = false }
+# velocity.toml 편집 (주석·순서 보존, M6-d). toml이 이미 쓰는 크레이트라 추가 부담이 작다
+toml_edit = "0.25.21"
 
 [dev-dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }

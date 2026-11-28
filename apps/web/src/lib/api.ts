@@ -114,6 +114,32 @@ export interface DeletedInstance {
 
 export type ServerKind = 'bedrock' | 'java';
 export type JavaSoftware = 'vanilla' | 'paper' | 'velocity';
+
+export interface NetworkMember {
+  id: string;
+  name: string;
+  role: 'proxy' | 'server';
+  key?: string;
+}
+
+export interface NetworkView {
+  id: string;
+  name: string;
+  proxy: string | null;
+  servers: [string, string][];
+}
+
+export interface CreateNetworkRequest {
+  name: string;
+  servers: { name: string; key: string; memoryMb?: number }[];
+  version?: string;
+  external: boolean;
+  proxyPort?: number;
+  geyser: boolean;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  acceptEula: boolean;
+}
 export type InstanceStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'crashed';
 
 export interface InstanceSummary {
@@ -125,6 +151,8 @@ export interface InstanceSummary {
   /** 자바 서버 소프트웨어 (베드락은 없음) */
   software?: JavaSoftware;
   build?: string;
+  /** 속한 네트워크 (M6-d) */
+  network?: NetworkMember;
   createdAt: string;
   status: InstanceStatus;
   pid: number | null;
@@ -496,7 +524,7 @@ export type TaskStep =
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -947,6 +975,10 @@ export const api = {
   configureExternal: (i: string, body: { enabled: boolean; access?: ExternalAccess; players?: string[] }) =>
     put<ExternalStatus>(`/instances/${id(i)}/external`, body),
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
+  networks: () => request<NetworkView[]>('/networks'),
+  createNetwork: (req: CreateNetworkRequest) => post<TaskInfo>('/networks', req),
+  startNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/start`),
+  stopNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/stop`),
   javaRuntime: (i: string) => request<JavaRuntimeStatus>(`/instances/${id(i)}/java/runtime`),
   updateJavaRuntime: (i: string, memoryMb: number) =>
     put<JavaRuntimeStatus>(`/instances/${id(i)}/java/runtime`, { memoryMb }),

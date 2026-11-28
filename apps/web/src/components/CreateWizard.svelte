@@ -8,6 +8,7 @@
     type BedrockDefaults,
     type CreateBedrockRequest,
     type CreateJavaRequest,
+    type CreateNetworkRequest,
     type Difficulty,
     type JavaDefaults,
     type JavaRelease,
@@ -18,6 +19,7 @@
   } from '../lib/api';
   import { DIFFICULTY_LABEL, GAMEMODE_LABEL, TASK_STEPS, friendlyError } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import NetworkForm from './NetworkForm.svelte';
   import PixelIcon from './PixelIcon.svelte';
 
   let {
@@ -34,7 +36,9 @@
   let defaults = $state<BedrockDefaults | null>(null);
   let javaDefaults = $state<JavaDefaults | null>(null);
   /** 베드락 또는 자바 (자바는 software로 종류를 고른다) */
-  let edition = $state<'bedrock' | 'java'>('bedrock');
+  let edition = $state<'bedrock' | 'java' | 'network'>('bedrock');
+  /** 네트워크 입력 (동의 전) */
+  let networkReq = $state<Omit<CreateNetworkRequest, 'acceptEula'> | null>(null);
   let software = $state<JavaSoftware>('paper');
   let isProxy = $derived(edition === 'java' && software === 'velocity');
   let loadError = $state<string | null>(null);
@@ -158,11 +162,44 @@
 
   // 작업이 끝나면: 성공 → (선택) 시작 후 서버 화면으로
   $effect(() => {
+    if (task?.state === 'succeeded' && edition === 'network' && !finishing) {
+      finishing = true;
+      finishNetwork();
+      return;
+    }
     if (task?.state === 'succeeded' && task.instanceId && !finishing) {
       finishing = true;
       finish(task.instanceId);
     }
   });
+
+  function pickNetwork() {
+    if (!javaDefaults) return;
+    edition = 'network';
+    software = 'paper';
+    latest = null;
+    api
+      .javaLatest('paper')
+      .then((r) => (latest = r))
+      .catch(() => (latestError = true));
+    step = 'settings';
+  }
+
+  async function finishNetwork() {
+    await store.load();
+    try {
+      const nets = await api.networks();
+      const net = nets.filter((n) => n.name === networkReq?.name).at(-1);
+      if (net) {
+        if (startAfter) await api.startNetwork(net.id);
+        await store.load();
+        if (net.proxy) return onDone(net.proxy);
+      }
+    } catch {
+      /* 서버 화면에서 다시 시작할 수 있음 */
+    }
+    onDone(store.instances.at(-1)?.id ?? '');
+  }
 
   async function finish(instanceId: string) {
     await store.load();
@@ -261,7 +298,10 @@
     finishing = false;
     polled = null;
     try {
-      const t = await api.create(request());
+      const t =
+        edition === 'network' && networkReq
+          ? await api.createNetwork({ ...networkReq, acceptEula })
+          : await api.create(request());
       store.tasks = { ...store.tasks, [t.id]: t };
       taskId = t.id;
       step = 'progress';
@@ -329,6 +369,11 @@
         <strong>자바 · 바닐라</strong>
         <span class="muted small">Mojang 공식 자바 서버 그대로.</span>
       </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={pickNetwork}>
+        <PixelIcon name="block" size={32} />
+        <strong>자바 · 네트워크</strong>
+        <span class="muted small">Velocity 프록시 + Paper 서버 여러 대(로비·생활·야생)를 한 번에 만들고 이어요. 베드락 접속(Geyser)도 넣을 수 있어요.</span>
+      </button>
       <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('velocity')}>
         <PixelIcon name="block" size={32} />
         <strong>자바 · Velocity 프록시</strong>
@@ -338,6 +383,15 @@
         <p class="small warn">이 기기에서는 자바 런타임을 자동으로 설치할 수 없어요.</p>
       {/if}
     </div>
+  {:else if step === 'settings' && edition === 'network'}
+    <NetworkForm
+      {latest}
+      onBack={() => (step = 'kind')}
+      onNext={(r) => {
+        networkReq = r;
+        step = 'eula';
+      }}
+    />
   {:else if step === 'settings'}
     <form class="form" onsubmit={(e) => { e.preventDefault(); toEula(); }}>
       <label>
@@ -494,7 +548,7 @@
   {:else if step === 'eula'}
     <div class="form">
       <p>
-        {#if edition === 'java' && software === 'paper'}
+        {#if edition !== 'bedrock' && software === 'paper'}
           Paper 서버는 PaperMC 공식 배포처에서, 자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요.
           마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
         {:else}
@@ -551,6 +605,9 @@
         {/if}
       </ul>
 
+      {#if edition === 'network' && task?.detail && task.state === 'running'}
+        <p class="small" role="status">{task.detail}</p>
+      {/if}
       {#if task?.state === 'failed'}
         <div class="banner danger">
           {friendlyError(task.error?.code ?? null)}

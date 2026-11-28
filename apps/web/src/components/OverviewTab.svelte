@@ -9,6 +9,7 @@
   import { copyText } from '../lib/clipboard';
   import { KIND_LABEL, kindLabel } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import NetworkCard from './NetworkCard.svelte';
   import PerfPanel from './PerfPanel.svelte';
   import ShareCard from './ShareCard.svelte';
 
@@ -140,6 +141,10 @@
       <li>인터넷의 친구는 메뉴의 외부 접속을 확인해 주세요.</li>
     </ul>
   </details>
+{/if}
+
+{#if instance.network}
+  <NetworkCard {instance} />
 {/if}
 
 <section class="panel">
