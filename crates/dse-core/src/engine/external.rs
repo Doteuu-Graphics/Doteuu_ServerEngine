@@ -157,6 +157,7 @@ impl Engine {
         req: ConfigureExternal,
     ) -> CoreResult<ExternalStatus> {
         authorize(who, Access::Security)?;
+        self.ensure_bedrock(id)?;
         self.get_instance(who, id)?;
         let players = req
             .players
@@ -298,6 +299,8 @@ mod tests {
                 source_type: SourceType::Vanilla,
                 channel: Some(Channel::Release),
                 version: Some("1.0.0".into()),
+                software: None,
+                build: None,
             },
         )
         .unwrap();

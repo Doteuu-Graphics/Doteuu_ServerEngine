@@ -95,7 +95,7 @@ fn fixture() -> Fixture {
     let manifest = InstanceManifest::new(
         "디스코드 서버",
         ServerKind::Bedrock,
-        Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()) },
+        Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()), software: None, build: None },
     )
     .unwrap();
     let dir = root.instances_dir().join(manifest.id.as_str());

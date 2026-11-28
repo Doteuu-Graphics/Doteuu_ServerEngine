@@ -10,9 +10,9 @@ use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus, InstanceSummary, Principal,
     authz::{Access, authorize},
     events::EngineEvent,
-    instance::{INSTANCE_FILE, SERVER_DIR, ServerKind},
+    instance::{INSTANCE_FILE, JavaSoftware, SERVER_DIR, ServerKind},
     netdiag::{self, NetworkDiagnosis},
-    provision::bedrock::BedrockPlatform,
+    provision::{self, bedrock::BedrockPlatform},
     runtime::{InstanceRuntime, LaunchSpec, PlayerActivity, console::ConsolePage, recovery::RestartPolicy},
 };
 
@@ -220,14 +220,19 @@ impl Engine {
 
     /// 인스턴스 종류에 맞는 실행 방법
     pub(super) fn launch_spec(&self, id: &InstanceId) -> CoreResult<LaunchSpec> {
-        let (kind, restart) = self
+        let (kind, restart, software, java) = self
             .instances
             .read()
             .expect("instances lock")
             .get(id)
             .map(|r| {
                 let run = &r.manifest.run;
-                (r.manifest.kind, RestartPolicy::new(run.restart_on_crash, run.max_restarts))
+                (
+                    r.manifest.kind,
+                    RestartPolicy::new(run.restart_on_crash, run.max_restarts),
+                    r.manifest.source.software.unwrap_or(JavaSoftware::Vanilla),
+                    r.manifest.java.clone(),
+                )
             })
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
@@ -254,9 +259,34 @@ impl Engine {
                     collector: Some(self.collector_hook(id)),
                 })
             }
-            ServerKind::Java => Err(CoreError::Unsupported(
-                "Java servers are supported from milestone M6".into(),
-            )),
+            ServerKind::Java => {
+                let java = java.ok_or_else(|| CoreError::InvalidFile {
+                    path: self.instance_dir(id).join(INSTANCE_FILE),
+                    message: "missing [java] settings".into(),
+                })?;
+                let home = provision::java::java_home(&self.data_root.java_runtimes_dir(), java.major);
+                if !provision::java::runtime_installed(&home) {
+                    return Err(CoreError::Unsupported(format!(
+                        "Java {} runtime is not installed; create the server again to install it",
+                        java.major
+                    )));
+                }
+                let settings = if software.is_proxy() { "velocity.toml" } else { "server.properties" };
+                Ok(LaunchSpec {
+                    program: provision::java::java_executable(&home),
+                    args: provision::java::launch_args(software, &java),
+                    working_dir: server_dir.clone(),
+                    env: Vec::new(),
+                    // 바닐라·Paper: "Done (12.3s)! For help, type "help"", Velocity: "Done (1.23s)!"
+                    ready_marker: "Done (".into(),
+                    stop_command: if software.is_proxy() { "end" } else { "stop" }.into(),
+                    ascii_only_input: false,
+                    settings_file: Some(server_dir.join(settings)),
+                    restart,
+                    // 활동 수집 애드온은 베드락 전용
+                    collector: None,
+                })
+            }
         }
     }
 }

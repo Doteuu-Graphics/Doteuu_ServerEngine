@@ -25,7 +25,7 @@ use axum::{
 };
 use dse_core::{
     AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
-    UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest,
+    UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
     InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
@@ -160,6 +160,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/backups/{name}/upload", post(upload_backup))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
         .route("/provision/bedrock/latest", get(bedrock_latest))
+        .route("/provision/java/defaults", get(java_defaults))
+        .route("/provision/java/latest", get(java_latest))
         // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -1036,6 +1038,7 @@ async fn upload_bedrock_archive(
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum CreateInstanceBody {
     Bedrock(CreateBedrockRequest),
+    Java(CreateJavaRequest),
 }
 
 /// 생성 작업을 시작하고 202 + 작업 정보를 반환한다. 진행 상황은 `/tasks/{id}`로 조회.
@@ -1046,6 +1049,7 @@ async fn create_instance(
 ) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
     let task = match body {
         CreateInstanceBody::Bedrock(req) => state.engine.create_bedrock_instance(&who, req)?,
+        CreateInstanceBody::Java(req) => state.engine.create_java_instance(&who, req)?,
     };
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
@@ -1077,6 +1081,27 @@ async fn bedrock_latest(
 ) -> ApiResult<Json<BedrockRelease>> {
     let channel = q.channel.unwrap_or(Channel::Release);
     Ok(Json(state.engine.bedrock_latest(&who, channel).await?))
+}
+
+async fn java_defaults(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<JavaDefaults>> {
+    Ok(Json(state.engine.java_defaults(&who)?))
+}
+
+#[derive(Deserialize)]
+struct SoftwareQuery {
+    software: dse_core::instance::JavaSoftware,
+}
+
+/// `GET /provision/java/latest?software=paper` — 공식 최신 정식 버전 (네트워크)
+async fn java_latest(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Query(q): Query<SoftwareQuery>,
+) -> ApiResult<Json<dse_core::provision::java::JavaRelease>> {
+    Ok(Json(state.engine.java_latest(&who, q.software).await?))
 }
 
 async fn api_not_found() -> impl IntoResponse {
@@ -1184,7 +1209,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = DataRoot::at(tmp.path().join("dse"), DataRootMode::Custom);
         root.ensure_layout().unwrap();
-        let source = Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()) };
+        let source = Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()), software: None, build: None };
         let manifest = InstanceManifest::new("logs", ServerKind::Bedrock, source).unwrap();
         let dir = root.instances_dir().join(manifest.id.as_str());
         std::fs::create_dir_all(&dir).unwrap();

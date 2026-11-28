@@ -113,6 +113,7 @@ export interface DeletedInstance {
 }
 
 export type ServerKind = 'bedrock' | 'java';
+export type JavaSoftware = 'vanilla' | 'paper' | 'velocity';
 export type InstanceStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'crashed';
 
 export interface InstanceSummary {
@@ -121,6 +122,9 @@ export interface InstanceSummary {
   kind: ServerKind;
   sourceType: 'vanilla' | 'custom';
   version: string | null;
+  /** 자바 서버 소프트웨어 (베드락은 없음) */
+  software?: JavaSoftware;
+  build?: string;
   createdAt: string;
   status: InstanceStatus;
   pid: number | null;
@@ -624,6 +628,48 @@ export interface CreateBedrockRequest {
   acceptEula: boolean;
 }
 
+export interface JavaDefaults {
+  supported: boolean;
+  name: string;
+  proxyName: string;
+  memoryMb: number;
+  proxyMemoryMb: number;
+  minMemoryMb: number;
+  maxMemoryMb: number;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  maxPlayers: number;
+  port: number | null;
+  externalPort: number | null;
+  portBlock: PortBlock;
+  blockForwarded: boolean;
+  localBlock: PortBlock;
+  eulaUrl: string;
+}
+
+export interface JavaRelease {
+  software: JavaSoftware;
+  version: string;
+  build: string | null;
+  size: number | null;
+  javaMajor: number;
+}
+
+export interface CreateJavaRequest {
+  kind: 'java';
+  software: JavaSoftware;
+  name: string;
+  version?: string;
+  memoryMb: number;
+  port?: number;
+  external: boolean;
+  gamemode: GameMode;
+  difficulty: Difficulty;
+  maxPlayers: number;
+  whiteList: boolean;
+  acceptEula: boolean;
+}
+
 export type SettingGroup = 'general' | 'players' | 'world' | 'performance' | 'advanced' | 'network';
 export type SettingKind = 'text' | 'bool' | 'integer' | 'choice';
 
@@ -867,7 +913,9 @@ export const api = {
   configureExternal: (i: string, body: { enabled: boolean; access?: ExternalAccess; players?: string[] }) =>
     put<ExternalStatus>(`/instances/${id(i)}/external`, body),
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
-  create: (req: CreateBedrockRequest) => post<TaskInfo>('/instances', req),
+  javaDefaults: () => request<JavaDefaults>('/provision/java/defaults'),
+  javaLatest: (software: JavaSoftware) => request<JavaRelease>(`/provision/java/latest?software=${software}`),
+  create: (req: CreateBedrockRequest | CreateJavaRequest) => post<TaskInfo>('/instances', req),
   task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),
 };
 

@@ -7,7 +7,7 @@
     type InstanceSummary,
   } from '../lib/api';
   import { copyText } from '../lib/clipboard';
-  import { KIND_LABEL } from '../lib/labels';
+  import { KIND_LABEL, kindLabel } from '../lib/labels';
   import { store } from '../lib/store.svelte';
   import PerfPanel from './PerfPanel.svelte';
   import ShareCard from './ShareCard.svelte';
@@ -146,9 +146,9 @@
   <h2>정보</h2>
   <dl>
     <dt>종류</dt>
-    <dd>{KIND_LABEL[instance.kind]} · {instance.sourceType === 'vanilla' ? '바닐라' : '커스텀'}</dd>
+    <dd>{instance.software ? kindLabel(instance) : `${KIND_LABEL[instance.kind]} · ${instance.sourceType === 'vanilla' ? '바닐라' : '커스텀'}`}</dd>
     <dt>버전</dt>
-    <dd>{instance.version ?? '알 수 없음'}</dd>
+    <dd>{instance.version ?? '알 수 없음'}{#if instance.build} (빌드 {instance.build}){/if}</dd>
     {#if instance.pid}
       <dt>PID</dt>
       <dd>{instance.pid}</dd>

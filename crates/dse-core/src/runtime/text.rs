@@ -8,12 +8,54 @@
 //!   유니코드를 받아 정상이다. → Windows에서는 ConPTY로 콘솔 입력을 준다([`super::conpty`]).
 //!   ConPTY를 못 쓰는 경우에만 ASCII 명령으로 제한한다([`super::LaunchSpec::ascii_only_input`]).
 
-/// 서버 출력 한 줄을 문자열로
+/// 서버 출력 한 줄을 문자열로. 터미널 제어 문자열(색 등)은 지운다 —
+/// 자바 서버(Paper·Velocity)와 플러그인이 콘솔에 색을 넣는다 (2026-11-28 Velocity 4.3.1 실측).
 pub fn decode_output(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
+    let text = match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
         Err(_) => decode_ansi(bytes),
+    };
+    if text.contains(ESC) { strip_escapes(&text) } else { text }
+}
+
+const ESC: char = '\u{1b}';
+const BEL: char = '\u{7}';
+
+/// `ESC [ 인자 끝문자`(CSI)와 `ESC ] … BEL 또는 ESC \`(OSC)를 지운다. 그 밖의 ESC는 ESC만 지운다.
+fn strip_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != ESC {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                // 인자·중간 문자 뒤의 끝문자(0x40–0x7E)까지
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == BEL {
+                        break;
+                    }
+                    if c == ESC && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
+    out
 }
 
 #[cfg(windows)]
@@ -49,6 +91,13 @@ fn decode_ansi(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_terminal_colors() {
+        let line = "[15:50:53 INFO]: \u{1b}[38;5;11m플레이어 \u{1b}[38;5;10m0\u{1b}[0m명\u{1b}]0;title\u{7}";
+        assert_eq!(decode_output(line.as_bytes()), "[15:50:53 INFO]: 플레이어 0명");
+        assert_eq!(decode_output(b"no escapes"), "no escapes");
+    }
 
     #[test]
     fn utf8_passes_through() {

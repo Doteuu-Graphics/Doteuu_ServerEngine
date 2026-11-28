@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ServerListView } from '../lib/api';
-  import { KIND_LABEL, statusText } from '../lib/labels';
+  import { kindLabel, statusText } from '../lib/labels';
   import { prefs } from '../lib/preferences.svelte';
   import { href } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
@@ -70,7 +70,7 @@
           <a href={href.server(inst.id)}>
             <span class="row-icon"><PixelIcon name="block" size={32} /><span class="status corner {inst.status}"></span></span>
             <span class="name">{inst.name}</span>
-            <span class="muted meta">{KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}</span>
+            <span class="muted meta">{kindLabel(inst)}{inst.version ? ` · ${inst.version}` : ''}</span>
             <span class="badge {inst.status}">{statusText(inst)}</span>
           </a>
         </li>
@@ -86,7 +86,7 @@
               <span class="badge {inst.status}">{statusText(inst)}</span>
             </span>
             <span class="name">{inst.name}</span>
-            <span class="muted small">{KIND_LABEL[inst.kind]}{inst.version ? ` · ${inst.version}` : ''}</span>
+            <span class="muted small">{kindLabel(inst)}{inst.version ? ` · ${inst.version}` : ''}</span>
             <span class="muted small">{new Date(inst.createdAt).toLocaleDateString()} 생성</span>
           </a>
         </li>

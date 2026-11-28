@@ -5,6 +5,7 @@ mod cloud;
 mod collector;
 mod control;
 mod create;
+mod create_java;
 mod discord;
 mod encryption;
 pub mod events;
@@ -40,6 +41,7 @@ pub use restore::{RestoreBackup, RestoreTarget};
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
+pub use create_java::{CreateJavaRequest, JavaDefaults};
 pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
 pub use events::{
     EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,
@@ -181,6 +183,12 @@ pub struct InstanceSummary {
     pub kind: ServerKind,
     pub source_type: SourceType,
     pub version: Option<String>,
+    /// 자바 서버 소프트웨어 (베드락은 없음)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub software: Option<crate::instance::JavaSoftware>,
+    /// Paper·Velocity 빌드 번호
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub created_at: String,
     pub status: InstanceStatus,
     pub pid: Option<u32>,
@@ -341,6 +349,8 @@ fn summarize(record: &InstanceRecord, runtime: Option<&InstanceRuntime>) -> Inst
         kind: m.kind,
         source_type: m.source.source_type,
         version: m.source.version.clone(),
+        software: m.source.software,
+        build: m.source.build.clone(),
         created_at: m.created_at.clone(),
         status,
         pid: snap.pid,
@@ -466,6 +476,8 @@ mod tests {
                 source_type: SourceType::Vanilla,
                 channel: Some(Channel::Release),
                 version: Some("1.21.120.4".into()),
+                software: None,
+                build: None,
             },
         )
         .unwrap();

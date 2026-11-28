@@ -313,6 +313,8 @@ impl Engine {
                 source_type: SourceType::Vanilla,
                 channel: Some(req.channel),
                 version: None,
+                software: None,
+                build: None,
             },
         ) {
             Ok(m) => m,
@@ -588,6 +590,21 @@ impl Engine {
                 }
             }
         }
+        // 자바 서버·프록시는 게임 포트 다음 칸도 비워 둔다 (Geyser 등, M6 명세 §5.1)
+        for record in self.instances.read().expect("instances lock").values() {
+            if record.manifest.kind != ServerKind::Java {
+                continue;
+            }
+            let path = self.instance_dir(&record.manifest.id).join(SERVER_DIR).join("server.properties");
+            let from_props = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|t| properties::get(&t, "server-port").and_then(|v| v.parse::<u16>().ok()));
+            let java_port = record.manifest.java.as_ref().and_then(|j| j.port);
+            for port in [from_props, java_port].into_iter().flatten() {
+                used.insert(port);
+                used.insert(port.saturating_add(1));
+            }
+        }
         used
     }
 
@@ -648,7 +665,7 @@ async fn verify_cached(path: &Path, platform: BedrockPlatform) -> bool {
 }
 
 /// 디스크·압축 작업은 비동기 작업자 스레드를 막지 않도록 별도 스레드에서
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> CoreResult<T> + Send + 'static,
 ) -> CoreResult<T> {
     tokio::task::spawn_blocking(f)

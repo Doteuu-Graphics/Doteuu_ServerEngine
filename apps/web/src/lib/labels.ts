@@ -6,11 +6,19 @@ import type {
   InstanceStatus,
   InstanceSummary,
   PermissionLevel,
+  JavaSoftware,
   ServerKind,
   TaskStep,
 } from './api';
 
 export const KIND_LABEL: Record<ServerKind, string> = { bedrock: '베드락', java: '자바' };
+
+export const SOFTWARE_LABEL: Record<JavaSoftware, string> = { vanilla: '바닐라', paper: 'Paper', velocity: 'Velocity' };
+
+/** 목록에 보이는 종류 (예: "자바 · Paper", "베드락") */
+export function kindLabel(i: { kind: ServerKind; software?: JavaSoftware }): string {
+  return i.software ? `${KIND_LABEL[i.kind]} · ${SOFTWARE_LABEL[i.software]}` : KIND_LABEL[i.kind];
+}
 
 export const STATUS_LABEL: Record<InstanceStatus, string> = {
   stopped: '정지',

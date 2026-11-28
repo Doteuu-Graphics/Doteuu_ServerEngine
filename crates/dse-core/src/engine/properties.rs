@@ -128,7 +128,8 @@ impl Engine {
         if record.manifest.kind == ServerKind::Bedrock {
             Ok(())
         } else {
-            Err(CoreError::Unsupported("settings editor supports Bedrock servers".into()))
+            // 자바 서버는 M6-b·M6-c에서 연다
+            Err(CoreError::Unsupported("not available for Java servers yet".into()))
         }
     }
 
@@ -219,6 +220,8 @@ mod tests {
                 source_type: SourceType::Vanilla,
                 channel: Some(Channel::Release),
                 version: Some("1.0.0".into()),
+                software: None,
+                build: None,
             },
         )
         .unwrap();

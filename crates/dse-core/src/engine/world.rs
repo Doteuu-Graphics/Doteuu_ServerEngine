@@ -244,7 +244,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = DataRoot::at(tmp.path().join("dse"), DataRootMode::Custom);
         root.ensure_layout().unwrap();
-        let source = Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()) };
+        let source = Source { source_type: SourceType::Vanilla, channel: Some(Channel::Release), version: Some("1.0.0".into()), software: None, build: None };
         let manifest = InstanceManifest::new("world", ServerKind::Bedrock, source).unwrap();
         let dir = root.instances_dir().join(manifest.id.as_str());
         let server = dir.join(SERVER_DIR);

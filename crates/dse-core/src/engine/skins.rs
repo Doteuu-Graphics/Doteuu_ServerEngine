@@ -526,6 +526,8 @@ mod tests {
                 source_type: SourceType::Vanilla,
                 channel: Some(Channel::Release),
                 version: Some("1.0.0".into()),
+                software: None,
+                build: None,
             },
         )
         .unwrap();

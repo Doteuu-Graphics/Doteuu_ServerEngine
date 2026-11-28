@@ -533,7 +533,7 @@ mod tests {
     use crate::instance::{ServerKind, Source, SourceType};
 
     fn manifest() -> InstanceManifest {
-        let source = Source { source_type: SourceType::Vanilla, channel: None, version: None };
+        let source = Source { source_type: SourceType::Vanilla, channel: None, version: None, software: None, build: None };
         InstanceManifest::new("t", ServerKind::Bedrock, source).unwrap()
     }
 

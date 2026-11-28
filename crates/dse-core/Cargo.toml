@@ -25,6 +25,8 @@ tokio = { version = "1.54.1", features = ["rt", "fs", "io-util", "sync", "time",
 toml = "1.2.1"
 tracing = "0.1.44"
 zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# 자바 런타임(Temurin JRE) tar.gz 해제 — Linux·macOS 배포 파일 (M6)
+tar = { version = "0.4.46", default-features = false }
 
 [dev-dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }

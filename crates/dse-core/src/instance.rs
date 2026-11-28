@@ -84,6 +84,33 @@ pub enum Channel {
     Preview,
 }
 
+/// 자바 서버 소프트웨어 (M6). 모두 공식 API에서 자동 설치한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JavaSoftware {
+    /// Mojang 공식 서버
+    Vanilla,
+    /// PaperMC Paper (플러그인)
+    Paper,
+    /// PaperMC Velocity (프록시)
+    Velocity,
+}
+
+impl JavaSoftware {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Vanilla => "vanilla",
+            Self::Paper => "paper",
+            Self::Velocity => "velocity",
+        }
+    }
+
+    /// 프록시는 월드·플레이어 데이터·EULA가 없다
+    pub fn is_proxy(self) -> bool {
+        self == Self::Velocity
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     #[serde(rename = "type")]
@@ -92,6 +119,43 @@ pub struct Source {
     pub channel: Option<Channel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// 자바 서버 소프트웨어 (베드락은 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<JavaSoftware>,
+    /// Paper·Velocity 빌드 번호
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+}
+
+impl Source {
+    /// 베드락 공식 서버
+    pub fn bedrock(channel: Channel) -> Self {
+        Self {
+            source_type: SourceType::Vanilla,
+            channel: Some(channel),
+            version: None,
+            software: None,
+            build: None,
+        }
+    }
+}
+
+/// 자바 서버 실행 설정 (M6 명세 §4)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JavaConfig {
+    /// 자바 메이저 버전 (`runtimes/java/<major>/`)
+    pub major: u32,
+    /// 힙 크기 (MiB). `-Xms`와 `-Xmx`에 같이 쓴다.
+    pub memory_mb: u32,
+    /// 생성할 때 받은 권장 JVM 플래그
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
+    /// 사용자가 더한 JVM 인자
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_args: Vec<String>,
+    /// 프록시(Velocity)의 bind 포트. 서버는 `server.properties`의 `server-port`를 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +365,9 @@ pub struct InstanceManifest {
     pub discord: Vec<DiscordWebhook>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bans: Vec<BanEntry>,
+    /// 자바 실행 설정 (자바 인스턴스만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java: Option<JavaConfig>,
 }
 
 impl InstanceManifest {
@@ -321,6 +388,7 @@ impl InstanceManifest {
             events: None,
             discord: Vec::new(),
             bans: Vec::new(),
+            java: None,
         })
     }
 
@@ -389,6 +457,8 @@ mod tests {
             source_type: SourceType::Vanilla,
             channel: Some(Channel::Release),
             version: Some("1.21.120.4".into()),
+            software: None,
+            build: None,
         }
     }
 

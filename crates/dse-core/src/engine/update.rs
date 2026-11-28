@@ -58,6 +58,7 @@ impl Engine {
     /// 공식 최신 버전과 비교한다 (사용자가 요청할 때만 네트워크를 쓴다)
     pub async fn check_update(&self, who: &Principal, id: &InstanceId) -> CoreResult<UpdateCheck> {
         authorize(who, Access::Read)?;
+        self.ensure_bedrock(id)?;
         let (current, channel) = self.updatable(id)?;
         let platform = platform()?;
         let latest = bedrock::resolve_latest(http_client()?, channel, platform).await?;
@@ -74,6 +75,7 @@ impl Engine {
     /// 업데이트를 시작한다. 서버가 정지해 있어야 한다.
     pub fn update_instance(self: &Arc<Self>, who: &Principal, id: &InstanceId, req: UpdateInstance) -> CoreResult<TaskInfo> {
         authorize(who, Access::Admin)?;
+        self.ensure_bedrock(id)?;
         // 월드가 새 버전으로 바뀌면 되돌리기 어렵다. 에이전트는 사람 승인(M5) 전까지 할 수 없다.
         if !who.is_human() {
             return Err(CoreError::PermissionDenied);

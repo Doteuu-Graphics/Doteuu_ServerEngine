@@ -7,7 +7,11 @@
     uploadBedrockArchive,
     type BedrockDefaults,
     type CreateBedrockRequest,
+    type CreateJavaRequest,
     type Difficulty,
+    type JavaDefaults,
+    type JavaRelease,
+    type JavaSoftware,
     type ExternalAccess,
     type GameMode,
     type TaskInfo,
@@ -28,6 +32,11 @@
 
   let step = $state<Step>('kind');
   let defaults = $state<BedrockDefaults | null>(null);
+  let javaDefaults = $state<JavaDefaults | null>(null);
+  /** 베드락 또는 자바 (자바는 software로 종류를 고른다) */
+  let edition = $state<'bedrock' | 'java'>('bedrock');
+  let software = $state<JavaSoftware>('paper');
+  let isProxy = $derived(edition === 'java' && software === 'velocity');
   let loadError = $state<string | null>(null);
 
   // 입력값
@@ -44,6 +53,13 @@
   let portV6 = $state<number | null>(null);
   let levelName = $state('');
   let acceptEula = $state(false);
+  // 자바
+  let javaVersion = $state('');
+  let memoryMb = $state(2048);
+  let whiteList = $state(false);
+  let javaPort = $state<number | null>(null);
+  let latest = $state<JavaRelease | null>(null);
+  let latestError = $state(false);
   let startAfter = $state(true);
 
   // 진행
@@ -63,6 +79,10 @@
 
   /** 공개 여부에 맞는 범위의 빈 포트로 바꾼다 */
   function syncPorts() {
+    if (edition === 'java') {
+      javaPort = (external ? javaDefaults?.externalPort : javaDefaults?.port) ?? null;
+      return;
+    }
     portV4 = (external ? defaults?.externalPortV4 : defaults?.portV4) ?? null;
     portV6 = (external ? defaults?.externalPortV6 : defaults?.portV6) ?? null;
   }
@@ -87,6 +107,43 @@
       levelName = d.levelName;
     })
     .catch(() => (loadError = '엔진에서 기본값을 불러오지 못했어요.'));
+  api
+    .javaDefaults()
+    .then((d) => (javaDefaults = d))
+    .catch(() => (javaDefaults = null));
+
+  function pickBedrock() {
+    edition = 'bedrock';
+    if (defaults) {
+      name = defaults.name;
+      maxPlayers = defaults.maxPlayers;
+    }
+    external = false;
+    syncPorts();
+    step = 'settings';
+  }
+
+  function pickJava(sw: JavaSoftware) {
+    if (!javaDefaults) return;
+    edition = 'java';
+    software = sw;
+    name = sw === 'velocity' ? javaDefaults.proxyName : javaDefaults.name;
+    memoryMb = sw === 'velocity' ? javaDefaults.proxyMemoryMb : javaDefaults.memoryMb;
+    maxPlayers = javaDefaults.maxPlayers;
+    gamemode = javaDefaults.gamemode;
+    difficulty = javaDefaults.difficulty;
+    whiteList = false;
+    javaVersion = '';
+    external = false;
+    syncPorts();
+    latest = null;
+    latestError = false;
+    api
+      .javaLatest(sw)
+      .then((r) => (latest = r))
+      .catch(() => (latestError = true));
+    step = 'settings';
+  }
 
   // 실시간 연결이 끊겼을 때를 대비한 진행 상황 조회 (연결돼 있으면 이벤트로 받음)
   const poll = setInterval(async () => {
@@ -119,7 +176,26 @@
     onDone(instanceId);
   }
 
-  function request(): CreateBedrockRequest {
+  function javaRequest(): CreateJavaRequest {
+    const req: CreateJavaRequest = {
+      kind: 'java',
+      software,
+      name: name.trim(),
+      memoryMb: Number(memoryMb),
+      external,
+      gamemode,
+      difficulty,
+      maxPlayers: Number(maxPlayers),
+      whiteList,
+      acceptEula: isProxy ? false : acceptEula,
+    };
+    if (javaVersion.trim()) req.version = javaVersion.trim();
+    if (showAdvanced && javaPort) req.port = Number(javaPort);
+    return req;
+  }
+
+  function request(): CreateBedrockRequest | CreateJavaRequest {
+    if (edition === 'java') return javaRequest();
     const req: CreateBedrockRequest = {
       kind: 'bedrock',
       name: name.trim(),
@@ -145,6 +221,18 @@
 
   function validateSettings(): string | null {
     const n = name.trim();
+    if (edition === 'java') {
+      if (n.length === 0 || [...n].length > 32) return '서버 이름은 1~32자로 입력해 주세요.';
+      if (javaVersion.trim() && !/^[A-Za-z0-9._+-]{1,64}$/.test(javaVersion.trim())) return '버전 형식이 올바르지 않아요.';
+      const max = javaDefaults?.maxMemoryMb ?? 65536;
+      const min = javaDefaults?.minMemoryMb ?? 512;
+      if (!(memoryMb >= min && memoryMb <= max)) return `메모리는 ${min}~${max}MB 사이로 정해 주세요.`;
+      if (!isProxy && !(maxPlayers >= 1 && maxPlayers <= 500)) return '최대 인원은 1~500명이에요.';
+      if (showAdvanced && javaPort !== null && !(javaPort >= 1024 && javaPort <= 65535)) {
+        return '포트는 1024~65535 사이여야 해요.';
+      }
+      return null;
+    }
     if (n.length === 0 || [...n].length > 32) return '서버 이름은 1~32자로 입력해 주세요.';
     if (n.includes(';')) return "서버 이름에는 ';'를 쓸 수 없어요.";
     if (!(maxPlayers >= 1 && maxPlayers <= 100)) return '최대 인원은 1~100명이에요.';
@@ -162,7 +250,10 @@
 
   function toEula() {
     formError = validateSettings();
-    if (!formError) step = 'eula';
+    if (formError) return;
+    // 프록시(Velocity)는 Minecraft EULA 대상이 아니다
+    if (isProxy) create();
+    else step = 'eula';
   }
 
   async function create() {
@@ -220,7 +311,7 @@
 
   {#if step === 'kind'}
     <div class="kinds">
-      <button class="kind" disabled={!defaults?.supported} onclick={() => (step = 'settings')}>
+      <button class="kind" disabled={!defaults?.supported} onclick={pickBedrock}>
         <PixelIcon name="block" size={32} />
         <strong>베드락 (바닐라)</strong>
         <span class="muted small">공식 최신 버전을 자동으로 받아 바로 띄워요. 휴대폰·콘솔·PC 베드락 에디션용.</span>
@@ -228,11 +319,24 @@
           <span class="small warn">이 기기에서는 베드락 서버를 실행할 수 없어요 (Windows·Linux x64 전용).</span>
         {/if}
       </button>
-      <button class="kind" disabled>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('paper')}>
         <PixelIcon name="pickaxe" size={32} />
-        <strong>자바 (바닐라)</strong>
-        <span class="muted small">곧 지원할 예정이에요.</span>
+        <strong>자바 · Paper (추천)</strong>
+        <span class="muted small">플러그인을 쓸 수 있는 자바 에디션 서버. 바닐라보다 가볍고 빨라요.</span>
       </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('vanilla')}>
+        <PixelIcon name="pickaxe" size={32} />
+        <strong>자바 · 바닐라</strong>
+        <span class="muted small">Mojang 공식 자바 서버 그대로.</span>
+      </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('velocity')}>
+        <PixelIcon name="block" size={32} />
+        <strong>자바 · Velocity 프록시</strong>
+        <span class="muted small">여러 Paper 서버(로비·생활·야생)를 주소 하나로 묶어요. 월드는 없어요.</span>
+      </button>
+      {#if javaDefaults && !javaDefaults.supported}
+        <p class="small warn">이 기기에서는 자바 런타임을 자동으로 설치할 수 없어요.</p>
+      {/if}
     </div>
   {:else if step === 'settings'}
     <form class="form" onsubmit={(e) => { e.preventDefault(); toEula(); }}>
@@ -240,6 +344,28 @@
         <span>서버 이름</span>
         <input bind:value={name} maxlength="32" required />
       </label>
+      {#if edition === 'java'}
+        <div class="row2">
+          <label>
+            <span>버전</span>
+            <input bind:value={javaVersion} maxlength="64" placeholder={latest ? `최신 ${latest.version}` : '비우면 최신 정식 버전'} />
+          </label>
+          <label>
+            <span>메모리 (MB)</span>
+            <input type="number" min={javaDefaults?.minMemoryMb ?? 512} max={javaDefaults?.maxMemoryMb ?? 65536} step="256" bind:value={memoryMb} />
+          </label>
+        </div>
+        <p class="muted small">
+          {#if latest}
+            비워 두면 {latest.software} {latest.version}{#if latest.build} (빌드 {latest.build}){/if}을 받고, 자바 {latest.javaMajor} 런타임(Eclipse Temurin)이 없으면 함께 설치해요.
+          {:else if latestError}
+            최신 버전을 확인하지 못했어요. 만들 때 다시 확인해요.
+          {:else}
+            최신 버전을 확인하는 중…
+          {/if}
+        </p>
+      {/if}
+      {#if !isProxy}
       <div class="row2">
         <label>
           <span>게임 모드</span>
@@ -259,9 +385,10 @@
         </label>
         <label>
           <span>최대 인원</span>
-          <input type="number" min="1" max="100" bind:value={maxPlayers} />
+          <input type="number" min="1" max={edition === 'java' ? 500 : 100} bind:value={maxPlayers} />
         </label>
       </div>
+      {/if}
       <label class="check">
         <input type="checkbox" bind:checked={external} onchange={syncPorts} />
         <span>
@@ -269,7 +396,25 @@
           <span class="muted small block">끄면 같은 네트워크에서만 접속할 수 있어요. 나중에 서버 화면에서도 바꿀 수 있어요.</span>
         </span>
       </label>
-      {#if external}
+      {#if edition === 'java'}
+        {#if external && javaDefaults && !javaDefaults.blockForwarded}
+          <p class="small warn">
+            공유기에 포트 묶음 {javaDefaults.portBlock.start}–{javaDefaults.portBlock.end}을 이 PC로 포워딩해야 해요 (자바는 TCP).
+          </p>
+        {/if}
+        {#if !isProxy}
+          <label class="check">
+            <input type="checkbox" bind:checked={whiteList} />
+            <span>
+              화이트리스트 사용
+              <span class="muted small block">켜면 콘솔에서 <code>whitelist add 이름</code>으로 추가한 사람만 들어올 수 있어요.</span>
+            </span>
+          </label>
+        {/if}
+        {#if software === 'paper' && !external}
+          <p class="muted small">프록시(Velocity) 뒤에 둘 서버라면 인터넷 공개를 끈 채로 만들어요.</p>
+        {/if}
+      {:else if external}
         <div class="sub">
           {#if defaults && !defaults.blockForwarded}
             <p class="small warn">
@@ -302,9 +447,21 @@
       {/if}
 
       <button type="button" class="ghost toggle" onclick={() => (showAdvanced = !showAdvanced)}>
-        {showAdvanced ? '▾' : '▸'} 고급 설정 (포트·월드 이름)
+        {showAdvanced ? '▾' : '▸'} 고급 설정 ({edition === 'java' ? '포트' : '포트·월드 이름'})
       </button>
-      {#if showAdvanced}
+      {#if showAdvanced && edition === 'java'}
+        <div class="row2">
+          <label>
+            <span>포트 (TCP)</span>
+            <input type="number" min="1024" max="65535" bind:value={javaPort} />
+          </label>
+        </div>
+        <p class="muted small">
+          {external
+            ? `공개용 포트 묶음(${javaDefaults?.portBlock.start}–${javaDefaults?.portBlock.end})에서 빈 포트를 골라 두었어요.`
+            : `인터넷에 공개되지 않는 범위(${javaDefaults?.localBlock.start}–${javaDefaults?.localBlock.end})에서 빈 포트를 골라 두었어요.`}
+        </p>
+      {:else if showAdvanced}
         <div class="row2">
           <label>
             <span>IPv4 포트</span>
@@ -331,22 +488,29 @@
       {/if}
       <div class="nav">
         <button type="button" class="ghost" onclick={() => (step = 'kind')}>이전</button>
-        <button type="submit" class="primary">다음</button>
+        <button type="submit" class="primary">{isProxy ? '서버 만들기' : '다음'}</button>
       </div>
     </form>
   {:else if step === 'eula'}
     <div class="form">
       <p>
-        마인크래프트 서버 소프트웨어는 Mojang/Microsoft의 공식 서버에서 이 기기로 직접 받아요.
-        사용하려면 아래 약관에 동의해야 해요.
+        {#if edition === 'java' && software === 'paper'}
+          Paper 서버는 PaperMC 공식 배포처에서, 자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요.
+          마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
+        {:else}
+          마인크래프트 서버 소프트웨어는 Mojang/Microsoft의 공식 서버에서 이 기기로 직접 받아요.
+          사용하려면 아래 약관에 동의해야 해요.
+        {/if}
       </p>
       <ul class="links">
-        <li><a href={defaults?.eulaUrl} target="_blank" rel="noopener noreferrer">Minecraft 최종 사용자 사용권 계약 (EULA)</a></li>
-        <li><a href={defaults?.privacyUrl} target="_blank" rel="noopener noreferrer">Microsoft 개인정보 처리방침</a></li>
+        <li><a href={defaults?.eulaUrl ?? javaDefaults?.eulaUrl} target="_blank" rel="noopener noreferrer">Minecraft 최종 사용자 사용권 계약 (EULA)</a></li>
+        {#if edition === 'bedrock'}
+          <li><a href={defaults?.privacyUrl} target="_blank" rel="noopener noreferrer">Microsoft 개인정보 처리방침</a></li>
+        {/if}
       </ul>
       <label class="check">
         <input type="checkbox" bind:checked={acceptEula} />
-        <span>위 EULA와 개인정보 처리방침을 읽었고 동의합니다.</span>
+        <span>{edition === 'bedrock' ? '위 EULA와 개인정보 처리방침을 읽었고 동의합니다.' : '위 EULA를 읽었고 동의합니다.'}</span>
       </label>
       <label class="check">
         <input type="checkbox" bind:checked={startAfter} />
@@ -394,14 +558,18 @@
         </div>
         <div class="fallback">
           <button class="primary" onclick={create}>다시 시도</button>
-          <label class="file">
-            <input type="file" accept=".zip" onchange={onPickArchive} />
-            <span>직접 받은 서버 파일(zip)로 만들기</span>
-          </label>
+          {#if edition === 'bedrock'}
+            <label class="file">
+              <input type="file" accept=".zip" onchange={onPickArchive} />
+              <span>직접 받은 서버 파일(zip)로 만들기</span>
+            </label>
+          {/if}
         </div>
-        <p class="muted small">
-          minecraft.net의 "Bedrock Dedicated Server" 페이지에서 받은 <code>bedrock-server-버전.zip</code> 파일을 이름 그대로 선택하세요.
-        </p>
+        {#if edition === 'bedrock'}
+          <p class="muted small">
+            minecraft.net의 "Bedrock Dedicated Server" 페이지에서 받은 <code>bedrock-server-버전.zip</code> 파일을 이름 그대로 선택하세요.
+          </p>
+        {/if}
         <button class="ghost" onclick={() => (step = 'settings')}>설정으로 돌아가기</button>
       {/if}
       {#if upload}
