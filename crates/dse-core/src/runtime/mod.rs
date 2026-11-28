@@ -127,6 +127,10 @@ pub struct LaunchSpec {
     /// 입력이 파이프일 때 서버가 비ASCII를 제대로 받지 못함 (BDS, [`text`] 참고) → 그 경우 ASCII 명령만 허용.
     /// Windows에서 콘솔 입력(ConPTY)으로 띄우면 이 제한은 풀린다.
     pub ascii_only_input: bool,
+    /// Windows에서 입력을 의사 콘솔(ConPTY)로 준다. BDS는 파이프 입력을 Latin-1로 읽어 이게 필요하다.
+    /// 자바는 끈다: 콘솔 입력은 시스템 코드 페이지(한국어 Windows는 CP949)로 바뀌어 넘어가는데
+    /// 서버는 UTF-8로 읽어 한글이 깨진다. 파이프로 UTF-8 바이트를 그대로 준다 (2026-11-28 Paper 26.3 실측).
+    pub console_input: bool,
     /// 시작할 때 읽는 설정 파일. 실행 뒤 바뀌었는지 판단하는 데 쓴다.
     pub settings_file: Option<PathBuf>,
     /// 비정상 종료 시 자동 재시작 정책

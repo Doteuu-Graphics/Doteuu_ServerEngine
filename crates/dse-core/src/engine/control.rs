@@ -254,6 +254,7 @@ impl Engine {
                     ready_marker: "Server started.".into(),
                     stop_command: "stop".into(),
                     ascii_only_input: true,
+                    console_input: true,
                     settings_file: Some(self.instance_dir(id).join(SERVER_DIR).join("server.properties")),
                     restart,
                     collector: Some(self.collector_hook(id)),
@@ -281,6 +282,7 @@ impl Engine {
                     ready_marker: "Done (".into(),
                     stop_command: if software.is_proxy() { "end" } else { "stop" }.into(),
                     ascii_only_input: false,
+                    console_input: false,
                     settings_file: Some(server_dir.join(settings)),
                     restart,
                     // 활동 수집 애드온은 베드락 전용

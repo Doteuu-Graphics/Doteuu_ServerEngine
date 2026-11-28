@@ -3,6 +3,7 @@
 //! - Windows: ConPTY(의사 콘솔)로 **입력은 콘솔**, 출력은 일반 파이프 ([`super::conpty`]).
 //!   BDS는 stdin이 콘솔이면 `ReadConsoleW`(유니코드)로 읽어 한글 명령이 정상 처리된다.
 //!   ConPTY를 쓸 수 없으면(Windows 10 1809 미만 등) 파이프 방식으로 대체한다.
+//!   단, [`super::LaunchSpec::console_input`]이 꺼진 서버(자바)는 파이프로 UTF-8을 그대로 준다.
 //! - 그 외: stdin/stdout/stderr 모두 파이프.
 
 use std::{io, pin::Pin, sync::Arc};
@@ -58,9 +59,11 @@ impl Process {
 
 pub fn spawn(spec: &LaunchSpec) -> io::Result<Spawned> {
     #[cfg(windows)]
-    match super::conpty::spawn(spec) {
-        Ok(s) => return Ok(s),
-        Err(e) => tracing::warn!("console input unavailable ({e}); using pipes"),
+    if spec.console_input {
+        match super::conpty::spawn(spec) {
+            Ok(s) => return Ok(s),
+            Err(e) => tracing::warn!("console input unavailable ({e}); using pipes"),
+        }
     }
     spawn_piped(spec)
 }

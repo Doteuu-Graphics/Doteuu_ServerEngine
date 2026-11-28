@@ -25,6 +25,7 @@ fn spec(args: &[&str]) -> LaunchSpec {
         ready_marker: "Server started.".into(),
         stop_command: "stop".into(),
         ascii_only_input: true,
+        console_input: true,
         settings_file: None,
         restart: RestartPolicy::disabled(),
         collector: None,
