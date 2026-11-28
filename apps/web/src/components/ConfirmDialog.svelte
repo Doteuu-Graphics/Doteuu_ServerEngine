@@ -43,7 +43,7 @@
     padding: 22px 22px 18px;
     border: none;
     border-radius: var(--radius-lg);
-    background: var(--surface);
+    background: var(--solid);
     color: var(--text);
     box-shadow: var(--shadow-float);
   }

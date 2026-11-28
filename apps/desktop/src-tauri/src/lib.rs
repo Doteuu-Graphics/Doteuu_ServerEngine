@@ -8,6 +8,9 @@
 //!   트레이 아이콘 클릭이나 "열기"로 창을 다시 만든다. 실행 중인 서버가 없으면 그대로 종료.
 //! - 트레이 "종료"는 모든 서버를 정상 종료(저장)한 뒤 앱을 끝낸다.
 //! - 앱을 두 번 실행하면 새로 띄우지 않고 기존 창을 연다.
+//!
+//! 창은 테두리가 없다(도트 런처 패밀리 룩, D-062). 웹 UI 위쪽 막대가 끌기 영역과 창 버튼을 그린다.
+//! 그래서 이 UI 주소 하나에만 창 최소화·최대화·닫기·끌기 권한을 런타임에 열어 준다(그 밖의 IPC는 없다).
 
 use std::{net::Ipv4Addr, sync::Arc};
 
@@ -18,6 +21,7 @@ use dse_core::{
 };
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
+    ipc::CapabilityBuilder,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
@@ -25,7 +29,11 @@ use tokio::{net::TcpListener, sync::broadcast::error::RecvError};
 
 /// 개발 빌드는 Vite 개발 서버의 프록시 대상(기본 포트)에 고정, 배포 빌드는 임의 포트.
 /// (MCP/원격 접속을 켜면 고정 포트를 쓰게 된다 — M4/M5)
-const API_PORT: u16 = if cfg!(debug_assertions) { dse_api::DEFAULT_PORT } else { 0 };
+const API_PORT: u16 = if cfg!(debug_assertions) {
+    dse_api::DEFAULT_PORT
+} else {
+    0
+};
 /// 개발 빌드에서 UI를 띄울 Vite 개발 서버 (tauri.conf.json의 devUrl과 같아야 함)
 const DEV_UI_URL: &str = "http://127.0.0.1:5173";
 const MAIN_WINDOW: &str = "main";
@@ -63,10 +71,8 @@ pub fn run() {
             let token = dev_token_override().unwrap_or_else(dse_api::generate_token);
             let state = ApiState::new(Arc::clone(&engine), token.clone());
 
-            let listener = tauri::async_runtime::block_on(TcpListener::bind((
-                Ipv4Addr::LOCALHOST,
-                port,
-            )))?;
+            let listener =
+                tauri::async_runtime::block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
             let port = listener.local_addr()?.port();
             tracing::info!("local API listening on 127.0.0.1:{port}");
             tauri::async_runtime::spawn(async move {
@@ -82,6 +88,20 @@ pub fn run() {
                 format!("http://127.0.0.1:{port}")
             };
             let ui_url: Url = format!("{base}/#token={token}").parse()?;
+            // 테두리 없는 창의 버튼(최소화·최대화·닫기)과 끌기만, 이 UI 주소에서만 허용한다
+            app.add_capability(
+                CapabilityBuilder::new("window-controls")
+                    // 개발 빌드의 Vite 주소(devUrl)는 앱 자신의 화면(local)으로, 배포 빌드의 API 주소는 remote로 본다
+                    .local(true)
+                    .remote(format!("{base}/*"))
+                    .window(MAIN_WINDOW)
+                    .permission("core:window:allow-minimize")
+                    .permission("core:window:allow-toggle-maximize")
+                    .permission("core:window:allow-internal-toggle-maximize")
+                    .permission("core:window:allow-is-maximized")
+                    .permission("core:window:allow-start-dragging")
+                    .permission("core:window:allow-close"),
+            )?;
 
             let status_item = build_tray(app.handle())?;
             app.manage(Shell {
@@ -99,7 +119,9 @@ pub fn run() {
         .expect("error while building Doteuu Server Engine")
         .run(|app, event| match event {
             // 마지막 창이 닫혀 앱이 끝나려 할 때(code 없음): 앱 설정의 "창을 닫으면"을 따른다 (M2-8)
-            RunEvent::ExitRequested { code: None, api, .. } => {
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
                 let action = app
                     .try_state::<Shell>()
                     .map(|s| s.engine.config().ui.close_action)
@@ -147,29 +169,36 @@ fn open_main_window(app: &AppHandle) {
     let Some(shell) = app.try_state::<Shell>() else {
         return;
     };
-    let result = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(shell.ui_url.clone()))
-        .title("도트 서버 엔진")
-        .inner_size(1200.0, 780.0)
-        .min_inner_size(820.0, 560.0)
-        // 새 창으로 여는 링크(EULA 등)는 앱 안에 창을 띄우지 않고 기본 브라우저로 연다
-        .on_new_window(|url, _features| {
-            if matches!(url.scheme(), "http" | "https")
-                && let Err(e) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
-            {
-                tracing::warn!("cannot open {url} in browser: {e}");
-            }
-            tauri::webview::NewWindowResponse::Deny
-        })
-        // 로그 내보내기 같은 내려받기는 다운로드 폴더에 저장하고, 끝나면 탐색기로 파일 위치를 보여 준다
-        .on_download(|_webview, event| {
-            if let tauri::webview::DownloadEvent::Finished { path: Some(path), success: true, .. } = event
-                && let Err(e) = tauri_plugin_opener::reveal_item_in_dir(&path)
-            {
-                tracing::warn!("cannot show downloaded file: {e}");
-            }
-            true
-        })
-        .build();
+    let result =
+        WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(shell.ui_url.clone()))
+            .title("도트 서버 엔진")
+            .decorations(false)
+            .shadow(true)
+            .inner_size(1200.0, 780.0)
+            .min_inner_size(820.0, 560.0)
+            // 새 창으로 여는 링크(EULA 등)는 앱 안에 창을 띄우지 않고 기본 브라우저로 연다
+            .on_new_window(|url, _features| {
+                if matches!(url.scheme(), "http" | "https")
+                    && let Err(e) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+                {
+                    tracing::warn!("cannot open {url} in browser: {e}");
+                }
+                tauri::webview::NewWindowResponse::Deny
+            })
+            // 로그 내보내기 같은 내려받기는 다운로드 폴더에 저장하고, 끝나면 탐색기로 파일 위치를 보여 준다
+            .on_download(|_webview, event| {
+                if let tauri::webview::DownloadEvent::Finished {
+                    path: Some(path),
+                    success: true,
+                    ..
+                } = event
+                    && let Err(e) = tauri_plugin_opener::reveal_item_in_dir(&path)
+                {
+                    tracing::warn!("cannot show downloaded file: {e}");
+                }
+                true
+            })
+            .build();
     match result {
         Ok(window) => {
             let _ = window.set_focus();
@@ -181,7 +210,13 @@ fn open_main_window(app: &AppHandle) {
 fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
     let status = MenuItem::with_id(app, "status", "실행 중인 서버 없음", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "열기", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "종료 (실행 중인 서버 저장 후 정지)", true, None::<&str>)?;
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        "종료 (실행 중인 서버 저장 후 정지)",
+        true,
+        None::<&str>,
+    )?;
     let menu = Menu::with_items(
         app,
         &[&status, &PredefinedMenuItem::separator(app)?, &open, &quit],
@@ -221,7 +256,9 @@ fn running_servers(app: &AppHandle) -> usize {
                 .filter(|i| {
                     matches!(
                         i.status,
-                        InstanceStatus::Starting | InstanceStatus::Running | InstanceStatus::Stopping
+                        InstanceStatus::Starting
+                            | InstanceStatus::Running
+                            | InstanceStatus::Stopping
                     ) || i
                         .recovery
                         .as_ref()

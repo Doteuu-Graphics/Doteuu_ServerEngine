@@ -6,6 +6,7 @@
   import InstanceView from './components/InstanceView.svelte';
   import ServerList from './components/ServerList.svelte';
   import Sidebar from './components/Sidebar.svelte';
+  import TopBar from './components/TopBar.svelte';
   import { href, router } from './lib/router.svelte';
   import { store } from './lib/store.svelte';
 
@@ -27,6 +28,8 @@
   store.load();
 </script>
 
+<div class="app">
+<TopBar {route} />
 <div class="layout">
   <Sidebar {route} {instance} />
 
@@ -72,20 +75,30 @@
     {/if}
   </main>
 </div>
+</div>
 
 <ConfirmDialog />
 
 <style>
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
   .layout {
+    flex: 1;
+    min-height: 0;
     display: grid;
     grid-template-columns: 240px minmax(0, 1fr);
-    height: 100%;
+    gap: 14px;
+    padding: 0 14px 14px;
   }
 
   .content {
     display: flex;
     flex-direction: column;
-    padding: 28px 32px;
+    padding: 6px 18px 28px 6px;
     min-width: 0;
     min-height: 0;
     overflow: auto;
@@ -129,6 +142,8 @@
     .layout {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr);
+      gap: 8px;
+      padding: 0 8px 8px;
     }
 
     .content {
