@@ -670,6 +670,28 @@ export interface CreateJavaRequest {
   acceptEula: boolean;
 }
 
+export interface JavaPlayerEntry {
+  name: string;
+  uuid: string | null;
+  online: boolean;
+  whitelisted: boolean;
+  opLevel: number | null;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  onlineSince: string | null;
+  playSeconds: number;
+  sessionCount: number;
+}
+
+export interface JavaPlayersView {
+  players: JavaPlayerEntry[];
+  online: number;
+  whitelistEnabled: boolean;
+  enforceWhitelist: boolean;
+  running: boolean;
+  proxy: boolean;
+}
+
 export type SettingGroup = 'general' | 'players' | 'world' | 'performance' | 'advanced' | 'network';
 export type SettingKind = 'text' | 'bool' | 'integer' | 'choice';
 
@@ -913,6 +935,11 @@ export const api = {
   configureExternal: (i: string, body: { enabled: boolean; access?: ExternalAccess; players?: string[] }) =>
     put<ExternalStatus>(`/instances/${id(i)}/external`, body),
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
+  javaPlayers: (i: string) => request<JavaPlayersView>(`/instances/${id(i)}/java/players`),
+  setJavaWhitelisted: (i: string, name: string, allowed: boolean) =>
+    put<JavaPlayersView>(`/instances/${id(i)}/java/whitelist`, { name, allowed }),
+  setJavaOp: (i: string, name: string, op: boolean) =>
+    put<JavaPlayersView>(`/instances/${id(i)}/java/op`, { name, op }),
   javaDefaults: () => request<JavaDefaults>('/provision/java/defaults'),
   javaLatest: (software: JavaSoftware) => request<JavaRelease>(`/provision/java/latest?software=${software}`),
   create: (req: CreateBedrockRequest | CreateJavaRequest) => post<TaskInfo>('/instances', req),

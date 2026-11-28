@@ -123,6 +123,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
+        .route("/instances/{id}/java/players", get(java_players))
+        .route("/instances/{id}/java/whitelist", put(set_java_whitelisted))
+        .route("/instances/{id}/java/op", put(set_java_op))
         .route("/instances/{id}/players/allowlist", put(set_allowlisted))
         .route("/instances/{id}/players/permission", put(set_player_permission))
         .route("/instances/{id}/players/sessions", get(player_sessions))
@@ -658,6 +661,35 @@ async fn players(
 ) -> ApiResult<Json<PlayersView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.players(&who, &id)?))
+}
+
+async fn java_players(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::JavaPlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.java_players(&who, &id)?))
+}
+
+async fn set_java_whitelisted(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<dse_core::SetJavaWhitelisted>,
+) -> ApiResult<Json<dse_core::JavaPlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_java_whitelisted(&who, &id, body).await?))
+}
+
+async fn set_java_op(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<dse_core::SetJavaOp>,
+) -> ApiResult<Json<dse_core::JavaPlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_java_op(&who, &id, body).await?))
 }
 
 async fn set_allowlisted(

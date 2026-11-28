@@ -63,7 +63,7 @@ fn changed_keys(previous: &str, next: &str) -> Vec<String> {
 impl Engine {
     pub fn server_properties(&self, who: &Principal, id: &InstanceId) -> CoreResult<ServerProperties> {
         authorize(who, Access::Read)?;
-        self.ensure_bedrock(id)?;
+        self.settings_kind(id)?;
         let (_, text, revision) = self.read_server_properties(id)?;
         Ok(self.properties_view(id, text, revision))
     }
@@ -76,7 +76,7 @@ impl Engine {
         req: UpdateProperties,
     ) -> CoreResult<ServerProperties> {
         authorize(who, Access::Manage)?;
-        self.ensure_bedrock(id)?;
+        let kind = self.settings_kind(id)?;
         let _guard = self.external_ops.lock().await;
         let (path, text, revision) = self.read_server_properties(id)?;
         ensure_revision(&req.revision, &revision)?;
@@ -87,8 +87,12 @@ impl Engine {
             let Some(old) = current.get(key.as_str()) else {
                 return Err(CoreError::InvalidInput(format!("unknown setting: {key}")));
             };
+            // 가린 비밀 값을 그대로 돌려보낸 것은 바꾸지 않은 것이다
+            if value == settings::HIDDEN_VALUE {
+                continue;
+            }
             if old != value {
-                settings::validate_change(key, value)?;
+                settings::validate_change_for(kind, key, value)?;
                 changes.push((key, value.clone()));
             }
         }
@@ -107,17 +111,29 @@ impl Engine {
         req: UpdatePropertiesRaw,
     ) -> CoreResult<ServerProperties> {
         authorize(who, Access::Manage)?;
-        self.ensure_bedrock(id)?;
+        let kind = self.settings_kind(id)?;
         let _guard = self.external_ops.lock().await;
         let (path, text, revision) = self.read_server_properties(id)?;
         ensure_revision(&req.revision, &revision)?;
 
-        let next = properties::with_newlines_of(&req.raw, &text);
-        settings::validate_raw(&text, &next)?;
+        let next = settings::restore_secrets(kind, &text, &properties::with_newlines_of(&req.raw, &text));
+        settings::validate_raw_for(kind, &text, &next)?;
         if next == text {
             return Ok(self.properties_view(id, text, revision));
         }
         self.commit_properties(who, id, &path, &text, next)
+    }
+
+    /// 설정 편집기를 쓸 수 있는 서버의 종류 (프록시는 `server.properties`가 없다)
+    fn settings_kind(&self, id: &InstanceId) -> CoreResult<ServerKind> {
+        let instances = self.instances.read().expect("instances lock");
+        let record = instances
+            .get(id)
+            .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
+        if record.manifest.source.software.is_some_and(|s| s.is_proxy()) {
+            return Err(CoreError::Unsupported("a proxy is configured in velocity.toml".into()));
+        }
+        Ok(record.manifest.kind)
     }
 
     pub(super) fn ensure_bedrock(&self, id: &InstanceId) -> CoreResult<()> {
@@ -182,10 +198,17 @@ impl Engine {
         let restart_required = runtime.is_some_and(|r| {
             r.is_active() && r.snapshot().settings_revision.is_some_and(|started| started != revision)
         });
+        let kind = self
+            .instances
+            .read()
+            .expect("instances lock")
+            .get(id)
+            .map_or(ServerKind::Bedrock, |r| r.manifest.kind);
         ServerProperties {
-            settings: settings::describe(&raw),
+            settings: settings::describe_for(kind, &raw),
             revision,
-            raw,
+            // 비밀 값(RCON 비밀번호 등)은 화면·API에 보내지 않는다
+            raw: settings::redact(kind, &raw),
             restart_required,
         }
     }

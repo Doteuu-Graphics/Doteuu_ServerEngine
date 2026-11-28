@@ -3,6 +3,7 @@
 pub mod allowlist;
 pub mod bedrock;
 pub mod java;
+pub mod java_players;
 pub mod permissions;
 pub mod ports;
 pub mod properties;

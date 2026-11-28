@@ -1,8 +1,11 @@
-//! 서버 로그에서 플레이어 접속·퇴장을 읽는다 (M2-3).
+//! 서버 로그에서 플레이어 접속·퇴장을 읽는다 (M2-3, 자바는 M6-b).
 //!
-//! 로그는 **신뢰할 수 없는 입력**이다. 채팅 등이 접속 줄처럼 보이지 않도록 BDS의 줄 형식
-//! `[YYYY-MM-DD HH:MM:SS:mmm INFO] Player connected: 이름, xuid: 숫자`와 정확히 맞는 줄만 받고,
-//! 이름과 XUID를 검사한다.
+//! 로그는 **신뢰할 수 없는 입력**이다. 채팅 등이 접속 줄처럼 보이지 않도록 정해진 줄 형식과
+//! 정확히 맞는 줄만 받고 이름을 검사한다.
+//! - BDS: `[YYYY-MM-DD HH:MM:SS:mmm INFO] Player connected: 이름, xuid: 숫자`
+//! - Paper·Velocity 콘솔: `[HH:MM:SS INFO]: 메시지`, 바닐라 콘솔: `[HH:MM:SS] [Server thread/INFO]: 메시지`
+//!   - 서버: `이름 joined the game`, `이름 left the game` (채팅은 `<이름> …`, `[Server] …`로 시작해 걸리지 않는다)
+//!   - Velocity: `[connected player] 이름 (/주소) has connected`, `… has disconnected` (주소는 버린다)
 
 use serde::Serialize;
 
@@ -27,6 +30,9 @@ pub enum PlayerEvent {
 
 /// 접속·퇴장 줄이면 내용을 돌려준다.
 pub fn parse_line(line: &str) -> Option<PlayerEvent> {
+    if let Some(message) = java_message(line) {
+        return parse_java(message);
+    }
     let (level, message) = super::console::log_message(line)?;
     if level != "INFO" {
         return None;
@@ -51,6 +57,63 @@ fn player_of(text: &str) -> Option<OnlinePlayer> {
         _ => return None,
     };
     Some(OnlinePlayer { name, xuid })
+}
+
+/// 자바 콘솔 줄의 INFO 메시지. `HH:MM:SS`가 정확해야 한다.
+fn java_message(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix('[')?;
+    let is_clock = |t: &str| {
+        let b = t.as_bytes();
+        b.len() == 8
+            && b[2] == b':'
+            && b[5] == b':'
+            && b.iter().enumerate().all(|(i, c)| i == 2 || i == 5 || c.is_ascii_digit())
+    };
+    // Paper·Velocity: `[12:34:56 INFO]: 메시지`
+    if let Some((head, message)) = rest.split_once("]: ")
+        && let Some((clock, level)) = head.split_once(' ')
+        && is_clock(clock)
+        && level == "INFO"
+    {
+        return Some(message);
+    }
+    // 바닐라: `[12:34:56] [Server thread/INFO]: 메시지`
+    let (clock, tail) = rest.split_once("] [")?;
+    let message = tail.strip_prefix("Server thread/INFO]: ")?;
+    is_clock(clock).then_some(message)
+}
+
+fn parse_java(message: &str) -> Option<PlayerEvent> {
+    if let Some(rest) = message.strip_prefix("[connected player] ") {
+        let (name, tail) = rest.split_once(" (")?;
+        let (_address, verb) = tail.split_once(") ")?;
+        let player = java_player(name)?;
+        return match verb {
+            "has connected" => Some(PlayerEvent::Joined(player)),
+            "has disconnected" => Some(PlayerEvent::Left(player)),
+            _ => None,
+        };
+    }
+    if let Some(who) = message.strip_suffix(" joined the game") {
+        // 이름을 바꾼 사람: `새이름 (formerly known as 옛이름) joined the game`
+        let name = who.split_once(" (formerly known as ").map_or(who, |(n, _)| n);
+        return java_player(name).map(PlayerEvent::Joined);
+    }
+    let who = message.strip_suffix(" left the game")?;
+    java_player(who).map(PlayerEvent::Left)
+}
+
+/// 자바 이름(영문·숫자·`_`, 16자)과 Floodgate가 붙이는 접두사(`.` 등)까지 받는다. 공백·괄호·기호는 거부.
+pub fn is_java_player_name(name: &str) -> bool {
+    let n = name.chars().count();
+    (1..=32).contains(&n)
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '*' | '+'))
+}
+
+fn java_player(name: &str) -> Option<OnlinePlayer> {
+    is_java_player_name(name).then(|| OnlinePlayer { name: name.to_owned(), xuid: None })
 }
 
 /// 지금 접속 중인 플레이어
@@ -134,6 +197,42 @@ mod tests {
             "[2026-11-23 22:25:47:027 INFO] Player connected: Bad\"Name, xuid: 1",
             "[2026-11-23 22:25:47:027 INFO] Player connected: Fake, xuid: 12x",
             "[2026-11-23 22:25:47:027 INFO] Player Spawned: Fake xuid: 1, pfid: a",
+        ] {
+            assert_eq!(parse_line(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn parses_java_join_and_leave() {
+        let steve = || OnlinePlayer { name: "Steve_01".into(), xuid: None };
+        for (line, event) in [
+            ("[16:02:45 INFO]: Steve_01 joined the game", PlayerEvent::Joined(steve())),
+            ("[16:02:45 INFO]: Steve_01 left the game", PlayerEvent::Left(steve())),
+            ("[16:02:45] [Server thread/INFO]: Steve_01 joined the game", PlayerEvent::Joined(steve())),
+            ("[16:02:45 INFO]: Steve_01 (formerly known as Old) joined the game", PlayerEvent::Joined(steve())),
+            ("[16:02:45 INFO]: [connected player] Steve_01 (/192.0.2.10:51234) has connected", PlayerEvent::Joined(steve())),
+            ("[16:02:45 INFO]: [connected player] Steve_01 (/192.0.2.10:51234) has disconnected", PlayerEvent::Left(steve())),
+        ] {
+            assert_eq!(parse_line(line), Some(event), "{line}");
+        }
+        assert_eq!(
+            parse_line("[16:02:45 INFO]: .도트친구 joined the game"),
+            Some(PlayerEvent::Joined(OnlinePlayer { name: ".도트친구".into(), xuid: None }))
+        );
+    }
+
+    #[test]
+    fn ignores_java_lines_that_only_look_similar() {
+        for line in [
+            "[16:02:45 INFO]: <Steve> Bob joined the game",
+            "[16:02:45 INFO]: [Server] Bob joined the game",
+            "[16:02:45 INFO]: [Not Secure] <Steve> Bob left the game",
+            "[16:02:45 WARN]: Bob joined the game",
+            "[16:02:45] [User Authenticator #1/INFO]: Bob joined the game",
+            "[1:02:45 INFO]: Bob joined the game",
+            "<Steve> [16:02:45 INFO]: Bob joined the game",
+            "[16:02:45 INFO]: Bob Smith joined the game",
+            "[16:02:45 INFO]: [connected player] Bob (/x) has teleported",
         ] {
             assert_eq!(parse_line(line), None, "{line}");
         }

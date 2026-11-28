@@ -6,6 +6,7 @@ mod collector;
 mod control;
 mod create;
 mod create_java;
+mod java_players;
 mod discord;
 mod encryption;
 pub mod events;
@@ -42,6 +43,7 @@ pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use create_java::{CreateJavaRequest, JavaDefaults};
+pub use java_players::{JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted};
 pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
 pub use events::{
     EventCategoryState, EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ReadEvents,

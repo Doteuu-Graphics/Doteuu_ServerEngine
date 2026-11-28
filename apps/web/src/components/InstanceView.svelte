@@ -2,7 +2,7 @@
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, type InstanceSummary } from '../lib/api';
   import { friendlyError } from '../lib/labels';
-  import { SERVER_MENU, href, router, type ServerSection } from '../lib/router.svelte';
+  import { SERVER_MENU, href, router, sectionAvailable, type ServerSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import ConsoleTab from './ConsoleTab.svelte';
   import EventsTab from './EventsTab.svelte';
@@ -13,6 +13,7 @@
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
   import PlayersTab from './PlayersTab.svelte';
+  import JavaPlayersTab from './JavaPlayersTab.svelte';
   import RecoveryBanner from './RecoveryBanner.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import TuningTab from './TuningTab.svelte';
@@ -101,7 +102,9 @@
   {/if}
 
   <div class="body">
-    {#if section === 'overview'}
+    {#if !sectionAvailable(section, instance)}
+      <p class="muted">이 서버에서는 아직 쓸 수 없는 화면이에요.</p>
+    {:else if section === 'overview'}
       <OverviewTab
         {instance}
         onPublish={openPublish}
@@ -115,6 +118,8 @@
       <LogsTab {instance} bind:live={logsLive} />
     {:else if section === 'world'}
       <WorldTab {instance} />
+    {:else if section === 'players' && instance.kind === 'java'}
+      <JavaPlayersTab {instance} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
     {:else if section === 'tuning'}

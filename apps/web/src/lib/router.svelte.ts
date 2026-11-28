@@ -16,6 +16,21 @@ export type ServerSection =
   | 'manage';
 export type SettingsSection = 'appearance' | 'network' | 'services' | 'about';
 
+/** 베드락 전용 화면 (자바는 M6-c·M6-d에서 연다) */
+const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning', 'network', 'backup'];
+/** 프록시(Velocity)에 없는 화면 */
+const NOT_FOR_PROXY: ServerSection[] = ['properties'];
+
+/** 이 서버에서 쓸 수 있는 화면인지 */
+export function sectionAvailable(
+  section: ServerSection,
+  instance: { kind: 'bedrock' | 'java'; software?: string } | null,
+): boolean {
+  if (!instance || instance.kind === 'bedrock') return true;
+  if (BEDROCK_ONLY.includes(section)) return false;
+  return !(instance.software === 'velocity' && NOT_FOR_PROXY.includes(section));
+}
+
 export type Route =
   | { page: 'dashboard' }
   | { page: 'servers' }

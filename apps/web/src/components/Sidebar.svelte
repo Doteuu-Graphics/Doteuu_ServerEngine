@@ -2,7 +2,7 @@
   import { formatBytes, type InstanceSummary } from '../lib/api';
   import { statusText } from '../lib/labels';
   import type { PixelIconName } from '../lib/pixelArt';
-  import { SERVER_MENU, SETTINGS_MENU, href, router, type Route } from '../lib/router.svelte';
+  import { SERVER_MENU, SETTINGS_MENU, href, router, sectionAvailable, type Route } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import PixelIcon from './PixelIcon.svelte';
@@ -20,7 +20,8 @@
   let items = $derived.by<Item[]>(() => {
     const r = route;
     if (r.page === 'server') {
-      return SERVER_MENU.map((m) => ({
+      const inst = store.instance(r.id);
+      return SERVER_MENU.filter((m) => sectionAvailable(m.id, inst)).map((m) => ({
         key: m.id,
         label: m.label,
         pixel: m.pixel,

@@ -179,14 +179,14 @@
   {@const message = s.protected ? null : fieldError(s, drafts[s.key] ?? '')}
   <div class="row" class:changed={!s.protected && drafts[s.key] !== original.get(s.key)}>
     <div class="info">
-      <label for={fieldId}>{settingLabel(s.key)}</label>
+      <label for={fieldId}>{instance.kind === 'java' && s.key === 'online-mode' ? '정품 계정 인증' : settingLabel(s.key)}</label>
       {#if SETTING_TEXT[s.key]?.help}<p class="muted small">{SETTING_TEXT[s.key].help}</p>{/if}
       <code class="key">{s.key}</code>
     </div>
     <div class="control">
       {#if s.protected}
         <output id={fieldId}><code>{s.value || '(비어 있음)'}</code></output>
-        {#if EXTERNAL_KEYS.has(s.key)}
+        {#if instance.kind === 'bedrock' && EXTERNAL_KEYS.has(s.key)}
           <a class="hint" href={href.server(instance.id, 'network')}>외부 접속에서 변경</a>
         {:else}
           <span class="muted hint">보안을 위해 잠김</span>

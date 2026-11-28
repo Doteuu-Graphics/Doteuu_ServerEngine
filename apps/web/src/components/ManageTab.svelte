@@ -160,7 +160,9 @@
     {/if}
   </form>
 
-  <VersionPanel {instance} />
+  {#if instance.kind === 'bedrock'}
+    <VersionPanel {instance} />
+  {/if}
 
   {#if run}
     <section class="panel">
@@ -193,7 +195,9 @@
     </section>
   {/if}
 
-  <CollectorPanel {instance} />
+  {#if instance.kind === 'bedrock'}
+    <CollectorPanel {instance} />
+  {/if}
 
   {#if store.info?.canOpenFolder}
     <section class="panel">
