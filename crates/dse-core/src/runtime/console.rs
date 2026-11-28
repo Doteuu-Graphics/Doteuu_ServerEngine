@@ -78,9 +78,13 @@ impl ConsoleBuffer {
     }
 }
 
-/// BDS 로그 줄 `[YYYY-MM-DD HH:MM:SS:mmm LEVEL] 메시지`를 (LEVEL, 메시지)로 나눈다.
-/// 형식이 정확히 맞는 줄만 받아 채팅 등이 서버 응답처럼 보이지 않게 한다.
+/// 서버 로그 줄을 (LEVEL, 메시지)로 나눈다. 형식이 정확히 맞는 줄만 받아 채팅 등이 서버 응답처럼 보이지 않게 한다.
+/// - BDS: `[YYYY-MM-DD HH:MM:SS:mmm LEVEL] 메시지`
+/// - Paper·Velocity: `[HH:MM:SS LEVEL]: 메시지`, 바닐라: `[HH:MM:SS] [스레드/LEVEL]: 메시지` (M6-c)
 pub fn log_message(line: &str) -> Option<(&str, &str)> {
+    if let Some(found) = java_log_message(line) {
+        return Some(found);
+    }
     let (head, message) = line.strip_prefix('[')?.split_once("] ")?;
     let (stamp, level) = head.rsplit_once(' ')?;
     let is_stamp = stamp.len() == 23
@@ -88,6 +92,30 @@ pub fn log_message(line: &str) -> Option<(&str, &str)> {
             .chars()
             .all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | ' '));
     (is_stamp && matches!(level, "INFO" | "WARN" | "ERROR")).then_some((level, message))
+}
+
+fn is_level(level: &str) -> bool {
+    matches!(level, "INFO" | "WARN" | "ERROR")
+}
+
+fn is_clock(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() == 8 && b[2] == b':' && b[5] == b':' && b.iter().enumerate().all(|(i, c)| i == 2 || i == 5 || c.is_ascii_digit())
+}
+
+fn java_log_message(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix('[')?;
+    if let Some((head, message)) = rest.split_once("]: ")
+        && let Some((clock, level)) = head.split_once(' ')
+        && is_clock(clock)
+        && is_level(level)
+    {
+        return Some((level, message));
+    }
+    let (clock, tail) = rest.split_once("] [")?;
+    let (thread_level, message) = tail.split_once("]: ")?;
+    let (_thread, level) = thread_level.rsplit_once('/')?;
+    (is_clock(clock) && is_level(level)).then_some((level, message))
 }
 
 fn truncate(s: &str, max: usize) -> &str {
@@ -115,6 +143,19 @@ mod tests {
         assert_eq!(page.lines.len(), CONSOLE_CAPACITY);
         assert_eq!(page.lines[0].text, "10");
         assert_eq!(page.last_seq, (CONSOLE_CAPACITY + 10) as u64);
+    }
+
+    #[test]
+    fn reads_java_log_lines() {
+        assert_eq!(log_message("[16:02:45 INFO]: Saved the game"), Some(("INFO", "Saved the game")));
+        assert_eq!(
+            log_message("[16:02:45] [Server thread/INFO]: Automatic saving is now disabled"),
+            Some(("INFO", "Automatic saving is now disabled"))
+        );
+        assert_eq!(log_message("[16:02:45 WARN]: x"), Some(("WARN", "x")));
+        for line in ["[1:02:45 INFO]: x", "[16:02:45 DEBUG]: x", "<a> [16:02:45 INFO]: x", "[16:02:45] INFO: x"] {
+            assert_eq!(log_message(line), None, "{line}");
+        }
     }
 
     #[test]

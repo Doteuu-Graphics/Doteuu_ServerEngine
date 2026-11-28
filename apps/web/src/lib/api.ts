@@ -496,7 +496,7 @@ export type TaskStep =
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -529,6 +529,18 @@ export interface UpdateCheck {
   channel: 'release' | 'preview';
   updateAvailable: boolean;
   cached: boolean;
+  /** 자바(Paper·Velocity) 빌드 번호 */
+  currentBuild?: string;
+  latestBuild?: string;
+}
+
+export interface JavaRuntimeStatus {
+  major: number;
+  installed: boolean;
+  version: string | null;
+  memoryMb: number;
+  minMemoryMb: number;
+  maxMemoryMb: number;
 }
 
 export interface GoogleStatus {
@@ -935,6 +947,10 @@ export const api = {
   configureExternal: (i: string, body: { enabled: boolean; access?: ExternalAccess; players?: string[] }) =>
     put<ExternalStatus>(`/instances/${id(i)}/external`, body),
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
+  javaRuntime: (i: string) => request<JavaRuntimeStatus>(`/instances/${id(i)}/java/runtime`),
+  updateJavaRuntime: (i: string, memoryMb: number) =>
+    put<JavaRuntimeStatus>(`/instances/${id(i)}/java/runtime`, { memoryMb }),
+  installJavaRuntime: (i: string) => post<TaskInfo>(`/instances/${id(i)}/java/runtime/install`),
   javaPlayers: (i: string) => request<JavaPlayersView>(`/instances/${id(i)}/java/players`),
   setJavaWhitelisted: (i: string, name: string, allowed: boolean) =>
     put<JavaPlayersView>(`/instances/${id(i)}/java/whitelist`, { name, allowed }),

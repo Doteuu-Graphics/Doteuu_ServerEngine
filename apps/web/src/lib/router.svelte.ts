@@ -16,8 +16,8 @@ export type ServerSection =
   | 'manage';
 export type SettingsSection = 'appearance' | 'network' | 'services' | 'about';
 
-/** 베드락 전용 화면 (자바는 M6-c·M6-d에서 연다) */
-const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning', 'network', 'backup'];
+/** 베드락 전용 화면 (자바는 M6-d 이후) */
+const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning', 'network'];
 /** 프록시(Velocity)에 없는 화면 */
 const NOT_FOR_PROXY: ServerSection[] = ['properties'];
 

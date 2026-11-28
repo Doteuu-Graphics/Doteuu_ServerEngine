@@ -126,6 +126,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/java/players", get(java_players))
         .route("/instances/{id}/java/whitelist", put(set_java_whitelisted))
         .route("/instances/{id}/java/op", put(set_java_op))
+        .route("/instances/{id}/java/runtime", get(java_runtime).put(update_java_runtime))
+        .route("/instances/{id}/java/runtime/install", post(install_java_runtime))
         .route("/instances/{id}/players/allowlist", put(set_allowlisted))
         .route("/instances/{id}/players/permission", put(set_player_permission))
         .route("/instances/{id}/players/sessions", get(player_sessions))
@@ -680,6 +682,34 @@ async fn set_java_whitelisted(
 ) -> ApiResult<Json<dse_core::JavaPlayersView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.set_java_whitelisted(&who, &id, body).await?))
+}
+
+async fn java_runtime(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::JavaRuntimeStatus>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.java_runtime(&who, &id)?))
+}
+
+async fn update_java_runtime(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<dse_core::UpdateJavaRuntime>,
+) -> ApiResult<Json<dse_core::JavaRuntimeStatus>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_java_runtime(&who, &id, body)?))
+}
+
+async fn install_java_runtime(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.install_java_runtime(&who, &id)?)))
 }
 
 async fn set_java_op(

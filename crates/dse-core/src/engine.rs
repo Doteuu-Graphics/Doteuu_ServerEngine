@@ -1,4 +1,5 @@
 mod backup;
+mod backup_java;
 mod backup_schedule;
 mod bans;
 mod cloud;
@@ -22,6 +23,7 @@ mod restore;
 mod skins;
 mod tuning;
 mod update;
+mod update_java;
 mod world;
 
 use std::{
@@ -42,7 +44,7 @@ pub use restore::{RestoreBackup, RestoreTarget};
 pub use bans::{BanInfo, BanPlayer, UnbanPlayer};
 pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
-pub use create_java::{CreateJavaRequest, JavaDefaults};
+pub use create_java::{CreateJavaRequest, JavaDefaults, JavaRuntimeStatus, UpdateJavaRuntime};
 pub use java_players::{JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted};
 pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
 pub use events::{

@@ -5,6 +5,7 @@
   import { store } from '../lib/store.svelte';
   import CollectorPanel from './CollectorPanel.svelte';
   import VersionPanel from './VersionPanel.svelte';
+  import JavaRuntimePanel from './JavaRuntimePanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -160,8 +161,9 @@
     {/if}
   </form>
 
-  {#if instance.kind === 'bedrock'}
-    <VersionPanel {instance} />
+  <VersionPanel {instance} />
+  {#if instance.kind === 'java'}
+    <JavaRuntimePanel {instance} />
   {/if}
 
   {#if run}

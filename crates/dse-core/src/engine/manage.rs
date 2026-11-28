@@ -100,6 +100,13 @@ impl Engine {
         req: RenameInstance,
     ) -> CoreResult<RenamedInstance> {
         authorize(who, Access::Manage)?;
+        if self.java_source(id).is_some() {
+            // 자바는 앱의 이름만 바꾼다 (서버 목록 문구는 설정의 motd)
+            let name = validate_name(&req.name)?;
+            self.save_manifest_name(id, &name)?;
+            self.admin_log(who, id, "server.rename", serde_json::json!({ "name": name }));
+            return Ok(RenamedInstance { instance: self.get_instance(who, id)?, restart_required: false });
+        }
         self.ensure_bedrock(id)?;
         let name = validate_name(&req.name)?;
         settings::validate_change("server-name", &name)?;

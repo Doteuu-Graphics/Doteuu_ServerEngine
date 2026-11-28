@@ -55,10 +55,7 @@ pub struct JavaRelease {
 impl JavaRelease {
     /// 다운로드 캐시의 파일 이름 (`downloads/java/` 아래)
     pub fn cache_file_name(&self) -> String {
-        match &self.build {
-            Some(b) => format!("{}-{}-{b}.jar", self.software.as_str(), self.version),
-            None => format!("{}-{}.jar", self.software.as_str(), self.version),
-        }
+        cache_file_name(self.software, &self.version, self.build.as_deref())
     }
 
     /// 화면·작업 상세에 보이는 이름 (예: `paper 26.3 #263`)
@@ -236,8 +233,14 @@ pub fn parse_fill_builds(json: &Value) -> CoreResult<Option<(String, String, Str
     else {
         return Ok(None);
     };
-    let id = best["id"].as_u64().ok_or_else(|| bad_response(what))?;
-    let file = &best["downloads"]["server:default"];
+    parse_fill_build(best).map(Some)
+}
+
+/// 빌드 하나의 (빌드 번호, 주소, sha256, 크기)
+pub fn parse_fill_build(build: &Value) -> CoreResult<(String, String, String, Option<u64>)> {
+    let what = "PaperMC build";
+    let id = build["id"].as_u64().ok_or_else(|| bad_response(what))?;
+    let file = &build["downloads"]["server:default"];
     let url = file["url"].as_str().ok_or_else(|| bad_response(what))?;
     let sha256 = file["checksums"]["sha256"]
         .as_str()
@@ -246,7 +249,45 @@ pub fn parse_fill_builds(json: &Value) -> CoreResult<Option<(String, String, Str
     if !is_official_url(url, &[".papermc.io"]) {
         return Err(bad_response(what));
     }
-    Ok(Some((id.to_string(), url.to_owned(), sha256.to_ascii_lowercase(), file["size"].as_u64())))
+    Ok((id.to_string(), url.to_owned(), sha256.to_ascii_lowercase(), file["size"].as_u64()))
+}
+
+/// 정해진 버전(과 빌드)의 서버 jar (복원·되돌리기용, 네트워크). 빌드가 없으면 그 버전의 최신 STABLE 빌드.
+pub async fn resolve_exact(
+    client: &reqwest::Client,
+    software: JavaSoftware,
+    version: &str,
+    build: Option<&str>,
+) -> CoreResult<JavaRelease> {
+    let Some(build) = build.filter(|_| software != JavaSoftware::Vanilla) else {
+        return resolve(client, software, Some(version)).await;
+    };
+    if !is_valid_version(version) || !build.bytes().all(|b| b.is_ascii_digit()) || build.is_empty() || build.len() > 9 {
+        return Err(CoreError::InvalidInput(format!("invalid version: {version} #{build}")));
+    }
+    let project = software.as_str();
+    let vbase = format!("{FILL_API}/{project}/versions/{version}");
+    let (major, flags) = parse_fill_version(&get_json(client, &vbase, "PaperMC").await?)?;
+    let info = get_json(client, &format!("{vbase}/builds/{build}"), "PaperMC build").await?;
+    let (build, url, sha256, size) = parse_fill_build(&info)?;
+    Ok(JavaRelease {
+        software,
+        version: version.to_owned(),
+        build: Some(build),
+        url,
+        hash: FileHash::Sha256(sha256),
+        size,
+        java_major: major,
+        flags: if software == JavaSoftware::Paper { flags } else { Vec::new() },
+    })
+}
+
+/// 다운로드 캐시의 jar 이름 (`downloads/java/` 아래)
+pub fn cache_file_name(software: JavaSoftware, version: &str, build: Option<&str>) -> String {
+    match build {
+        Some(b) => format!("{}-{version}-{b}.jar", software.as_str()),
+        None => format!("{}-{version}.jar", software.as_str()),
+    }
 }
 
 /// 설치할 서버 jar를 정한다 (네트워크). `version`이 없으면 최신 정식 버전.

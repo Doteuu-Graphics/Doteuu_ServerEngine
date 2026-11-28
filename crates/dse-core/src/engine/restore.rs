@@ -7,6 +7,7 @@
 //!   바꿔 넣지 못하면 원래 폴더를 되돌린다. 엔진이 그 사이에 멈추면 다음 시작 때 되돌린다.
 //!
 //! 공식 서버 파일을 뺀 백업은 같은 버전의 공식 zip(캐시, 없으면 공식 주소에서 받음)을 함께 푼다.
+//! 자바(M6-c)는 같은 빌드의 공식 jar를 받아 넣고, 자바 런타임이 없으면 설치한다.
 
 use std::{path::Path, sync::Arc};
 
@@ -16,6 +17,7 @@ use serde_json::json;
 use super::{
     Engine, InstanceRecord,
     backup::CreateBackup,
+    backup_java,
     create::STAGING_PREFIX,
     manage::move_with_retry,
 };
@@ -77,8 +79,6 @@ impl Engine {
         if !who.is_human() {
             return Err(CoreError::PermissionDenied);
         }
-        let platform = BedrockPlatform::current()
-            .ok_or_else(|| CoreError::Unsupported("Bedrock Dedicated Server cannot run on this platform".into()))?;
         if !backup::is_backup_name(name) {
             return Err(CoreError::InvalidInput("invalid backup name".into()));
         }
@@ -87,9 +87,13 @@ impl Engine {
             return Err(CoreError::InvalidInput("backup not found".into()));
         }
         let header = backup::read_manifest(&path)?;
-        if header.instance.kind != ServerKind::Bedrock {
-            return Err(CoreError::Unsupported("only Bedrock backups can be restored for now".into()));
-        }
+        // 베드락 서버는 BDS가 도는 기기에서만, 자바는 어디서나 (런타임은 복원하며 설치한다)
+        let platform = match header.instance.kind {
+            ServerKind::Bedrock => Some(BedrockPlatform::current().ok_or_else(|| {
+                CoreError::Unsupported("Bedrock Dedicated Server cannot run on this platform".into())
+            })?),
+            ServerKind::Java => None,
+        };
 
         match req.target {
             RestoreTarget::NewServer => {
@@ -196,7 +200,7 @@ impl Engine {
         new_id: &InstanceId,
         new_name: &str,
         ports: (u16, u16),
-        platform: BedrockPlatform,
+        platform: Option<BedrockPlatform>,
     ) -> CoreResult<()> {
         let staging = self
             .data_root
@@ -215,19 +219,38 @@ impl Engine {
                 accepted: true,
                 accepted_at: now_rfc3339(),
             });
+            if let Some(java) = manifest.java.as_mut()
+                && java.port.is_some()
+            {
+                // 프록시는 실행 인자로 포트를 준다
+                java.port = Some(ports.0);
+            }
             manifest.save(&staging.join(INSTANCE_FILE))?;
             let props = staging.join(SERVER_DIR).join("server.properties");
-            let text = std::fs::read_to_string(&props).map_err(|e| CoreError::io(&props, e))?;
-            let next = properties::apply(
-                &text,
-                &[
-                    ("server-name", new_name.to_owned()),
-                    ("server-port", ports.0.to_string()),
-                    ("server-portv6", ports.1.to_string()),
-                    ("server-udp-ports", ports.0.to_string()),
-                ],
-            );
-            write_atomic(&props, next.as_bytes()).map_err(|e| CoreError::io(&props, e))?;
+            if manifest.kind == ServerKind::Bedrock {
+                let text = std::fs::read_to_string(&props).map_err(|e| CoreError::io(&props, e))?;
+                let next = properties::apply(
+                    &text,
+                    &[
+                        ("server-name", new_name.to_owned()),
+                        ("server-port", ports.0.to_string()),
+                        ("server-portv6", ports.1.to_string()),
+                        ("server-udp-ports", ports.0.to_string()),
+                    ],
+                );
+                write_atomic(&props, next.as_bytes()).map_err(|e| CoreError::io(&props, e))?;
+            } else if props.is_file() {
+                let text = std::fs::read_to_string(&props).map_err(|e| CoreError::io(&props, e))?;
+                let next = properties::apply(&text, &[("server-port", ports.0.to_string())]);
+                write_atomic(&props, next.as_bytes()).map_err(|e| CoreError::io(&props, e))?;
+                // 이 기기의 사용자가 방금 동의했다 (요청에서 확인)
+                let eula = staging.join(SERVER_DIR).join("eula.txt");
+                let text = format!(
+                    "# Accepted by the user in Doteuu Server Engine at {}\n# https://aka.ms/MinecraftEULA\neula=true\n",
+                    now_rfc3339()
+                );
+                write_atomic(&eula, text.as_bytes()).map_err(|e| CoreError::io(&eula, e))?;
+            }
 
             self.tasks.set_step(task_id, TaskStep::Register);
             let dir = self.instance_dir(new_id);
@@ -255,7 +278,7 @@ impl Engine {
         id: &InstanceId,
         path: &Path,
         runtime: &Arc<InstanceRuntime>,
-        platform: BedrockPlatform,
+        platform: Option<BedrockPlatform>,
     ) -> CoreResult<String> {
         let instances_dir = self.data_root.instances_dir();
         let dir = self.instance_dir(id);
@@ -285,16 +308,22 @@ impl Engine {
             manifest.created_at = current.created_at.clone();
             manifest.discord = current.discord.clone();
             manifest.eula = current.eula.clone().or(manifest.eula);
+            if let (Some(java), Some(now)) = (manifest.java.as_mut(), current.java.as_ref()) {
+                java.port = now.port;
+            }
             manifest.save(&restoring.join(INSTANCE_FILE))?;
-            let (_, current_props, _) = self.read_server_properties(id)?;
             let props = restoring.join(SERVER_DIR).join("server.properties");
-            let text = std::fs::read_to_string(&props).map_err(|e| CoreError::io(&props, e))?;
-            let keep: Vec<(&str, String)> = PORT_KEYS
-                .iter()
-                .filter_map(|k| properties::get(&current_props, k).map(|v| (*k, v.to_owned())))
-                .collect();
-            let next = properties::apply(&text, &keep);
-            write_atomic(&props, next.as_bytes()).map_err(|e| CoreError::io(&props, e))?;
+            if props.is_file()
+                && let Ok((_, current_props, _)) = self.read_server_properties(id)
+            {
+                let text = std::fs::read_to_string(&props).map_err(|e| CoreError::io(&props, e))?;
+                let keep: Vec<(&str, String)> = PORT_KEYS
+                    .iter()
+                    .filter_map(|k| properties::get(&current_props, k).map(|v| (*k, v.to_owned())))
+                    .collect();
+                let next = properties::apply(&text, &keep);
+                write_atomic(&props, next.as_bytes()).map_err(|e| CoreError::io(&props, e))?;
+            }
 
             // 4. 바꿔 넣는다
             self.tasks.set_step(task_id, TaskStep::Register);
@@ -363,7 +392,7 @@ impl Engine {
         task_id: &str,
         path: &Path,
         dest: &Path,
-        platform: BedrockPlatform,
+        platform: Option<BedrockPlatform>,
     ) -> CoreResult<(BackupManifest, InstanceManifest)> {
         if dest.exists() {
             remove_dir_low(dest.to_owned()).await.map_err(|e| CoreError::io(dest, e))?;
@@ -387,6 +416,21 @@ impl Engine {
                 .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))??
         };
         let manifest = InstanceManifest::load(&dest.join(INSTANCE_FILE))?;
+        if manifest.kind == ServerKind::Java {
+            // 서버 jar: 뺀 백업이면 같은 빌드를 받아 넣는다
+            let server = dest.join(SERVER_DIR);
+            if header.server_software == ServerSoftware::Excluded || !server.join("server.jar").is_file() {
+                backup_java::restore_server_jar(self, task_id, &manifest.source, &server).await?;
+            }
+            // 자바 런타임이 이 기기에 없으면 설치한다 (다른 PC로 옮긴 백업)
+            if let Some(java) = &manifest.java {
+                self.ensure_java_runtime(task_id, http_client()?, java.major).await?;
+            }
+            return Ok((header, manifest));
+        }
+        let platform = platform.ok_or_else(|| {
+            CoreError::Unsupported("Bedrock Dedicated Server cannot run on this platform".into())
+        })?;
         if header.server_software == ServerSoftware::Excluded {
             let version = manifest
                 .source

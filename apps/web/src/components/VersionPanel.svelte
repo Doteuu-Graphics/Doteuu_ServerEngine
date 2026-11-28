@@ -18,6 +18,10 @@
   let running = $derived(task?.state === 'running');
   let stopped = $derived(instance.status === 'stopped' || instance.status === 'crashed');
   let vanilla = $derived(instance.sourceType === 'vanilla');
+  let java = $derived(instance.kind === 'java');
+  /** `26.3 (빌드 263)` */
+  const withBuild = (v: string | null | undefined, b: string | null | undefined) =>
+    v ? (b ? `${v} (빌드 ${b})` : v) : '알 수 없음';
   let percent = $derived(
     task?.progress?.total ? Math.min(100, Math.floor((task.progress.done / task.progress.total) * 100)) : null,
   );
@@ -72,9 +76,10 @@
   async function update() {
     if (!check) return;
     const ok = await askConfirm({
-      title: `${check.latest}으로 업데이트할까요?`,
-      message:
-        '먼저 지금 상태를 자동으로 백업해요. 새 버전으로 한 번 연 월드는 이전 버전에서 열리지 않을 수 있어서, 되돌릴 때는 그 백업으로 복원해야 해요. 월드·설정·허용 목록·권한·직접 넣은 애드온은 그대로 옮겨요.',
+      title: `${withBuild(check.latest, check.latestBuild)}으로 업데이트할까요?`,
+      message: java
+        ? '먼저 지금 상태를 자동으로 백업하고 서버 프로그램(server.jar)만 바꿔요. 월드·플러그인·설정은 그대로이고, 다음 시작 때 서버가 월드를 새 버전으로 바꿔요. 플러그인이 새 버전을 지원하는지 먼저 확인하세요. 되돌릴 때는 그 백업으로 복원해야 해요.'
+        : '먼저 지금 상태를 자동으로 백업해요. 새 버전으로 한 번 연 월드는 이전 버전에서 열리지 않을 수 있어서, 되돌릴 때는 그 백업으로 복원해야 해요. 월드·설정·허용 목록·권한·직접 넣은 애드온은 그대로 옮겨요.',
       confirmLabel: '업데이트',
     });
     if (!ok) return;
@@ -93,9 +98,9 @@
 <section class="panel">
   <h2>서버 버전</h2>
   <p class="small">
-    지금 버전 <strong>{instance.version ?? '알 수 없음'}</strong>
+    지금 버전 <strong>{withBuild(instance.version, instance.build)}</strong>
     {#if check}
-      · 최신 {check.channel === 'preview' ? '미리 보기' : '정식'} <strong>{check.latest}</strong>
+      · 최신 {check.channel === 'preview' ? '미리 보기' : '정식'} <strong>{withBuild(check.latest, check.latestBuild)}</strong>
     {/if}
   </p>
 
@@ -111,9 +116,15 @@
     </div>
   {:else if check?.updateAvailable}
     {#if stopped}
-      <p class="muted small">업데이트하면 먼저 지금 상태를 백업하고, 월드와 설정·애드온을 새 버전으로 옮겨요.{check.cached ? '' : ' 공식 사이트에서 서버 파일(약 90MB)을 받아요.'}</p>
+      <p class="muted small">
+        {#if java}
+          업데이트하면 먼저 지금 상태를 백업하고 server.jar를 새 빌드로 바꿔요.{check.cached ? '' : ' 공식 배포처에서 서버 파일을 받아요.'}
+        {:else}
+          업데이트하면 먼저 지금 상태를 백업하고, 월드와 설정·애드온을 새 버전으로 옮겨요.{check.cached ? '' : ' 공식 사이트에서 서버 파일(약 90MB)을 받아요.'}
+        {/if}
+      </p>
       <div class="actions">
-        <button class="primary" onclick={update}>{check.latest}으로 업데이트</button>
+        <button class="primary" onclick={update}>{withBuild(check.latest, check.latestBuild)}으로 업데이트</button>
       </div>
     {:else}
       <p class="warn small">새 버전이 있어요. 업데이트하려면 먼저 서버를 정지해 주세요.</p>

@@ -44,6 +44,11 @@ pub struct UpdateCheck {
     pub update_available: bool,
     /// 이 기기에 이미 받아 둔 버전이라 다시 받지 않는다
     pub cached: bool,
+    /// 자바(Paper·Velocity): 지금 빌드와 최신 빌드. 업데이트 요청에는 `latest`(버전)만 보낸다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_build: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_build: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -58,6 +63,9 @@ impl Engine {
     /// 공식 최신 버전과 비교한다 (사용자가 요청할 때만 네트워크를 쓴다)
     pub async fn check_update(&self, who: &Principal, id: &InstanceId) -> CoreResult<UpdateCheck> {
         authorize(who, Access::Read)?;
+        if let Some(source) = self.java_source(id) {
+            return self.check_java_update(source).await;
+        }
         self.ensure_bedrock(id)?;
         let (current, channel) = self.updatable(id)?;
         let platform = platform()?;
@@ -69,17 +77,22 @@ impl Engine {
             latest: latest.version,
             channel,
             cached,
+            current_build: None,
+            latest_build: None,
         })
     }
 
     /// 업데이트를 시작한다. 서버가 정지해 있어야 한다.
     pub fn update_instance(self: &Arc<Self>, who: &Principal, id: &InstanceId, req: UpdateInstance) -> CoreResult<TaskInfo> {
         authorize(who, Access::Admin)?;
-        self.ensure_bedrock(id)?;
         // 월드가 새 버전으로 바뀌면 되돌리기 어렵다. 에이전트는 사람 승인(M5) 전까지 할 수 없다.
         if !who.is_human() {
             return Err(CoreError::PermissionDenied);
         }
+        if let Some(source) = self.java_source(id) {
+            return self.start_java_update(who, id, source, req);
+        }
+        self.ensure_bedrock(id)?;
         let (current, channel) = self.updatable(id)?;
         if let Some(v) = &req.version
             && !bedrock::is_valid_version(v)

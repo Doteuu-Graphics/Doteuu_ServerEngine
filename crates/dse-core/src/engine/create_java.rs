@@ -296,25 +296,7 @@ impl Engine {
         manifest.source.build = release.build.clone();
 
         // 2–3. 서버 jar (캐시에 맞는 파일이 있으면 그대로)
-        self.tasks.set_step(task_id, TaskStep::Download);
-        let cache_dir = self.data_root.downloads_dir().join("java");
-        tokio::fs::create_dir_all(&cache_dir)
-            .await
-            .map_err(|e| CoreError::io(&cache_dir, e))?;
-        let jar = cache_dir.join(release.cache_file_name());
-        if !self.verified(&jar, &release).await? {
-            download_to(client, &release.url, &jar, task_id, |done, total| {
-                self.tasks.update(task_id, |t| t.progress = Some(Progress { done, total }));
-            })
-            .await?;
-            self.tasks.set_step(task_id, TaskStep::Verify);
-            if !self.verified(&jar, &release).await? {
-                let _ = tokio::fs::remove_file(&jar).await;
-                return Err(CoreError::Network(
-                    "downloaded server file does not match the official checksum".into(),
-                ));
-            }
-        }
+        let jar = self.java_jar(task_id, &release).await?;
 
         // 자바 런타임 (없을 때만 받아 설치)
         self.ensure_java_runtime(task_id, client, release.java_major).await?;
@@ -376,13 +358,40 @@ impl Engine {
         Ok(())
     }
 
+    /// 공식 jar를 다운로드 캐시(`downloads/java/`)에 준비한다. 캐시 파일도 해시가 맞을 때만 쓴다.
+    pub(super) async fn java_jar(&self, task_id: &str, release: &JavaRelease) -> CoreResult<std::path::PathBuf> {
+        let client = http_client()?;
+        let cache_dir = self.data_root.downloads_dir().join("java");
+        tokio::fs::create_dir_all(&cache_dir)
+            .await
+            .map_err(|e| CoreError::io(&cache_dir, e))?;
+        let jar = cache_dir.join(release.cache_file_name());
+        if self.verified(&jar, release).await? {
+            return Ok(jar);
+        }
+        self.tasks.set_step(task_id, TaskStep::Download);
+        self.tasks.update(task_id, |t| t.detail = Some(release.label()));
+        download_to(client, &release.url, &jar, task_id, |done, total| {
+            self.tasks.update(task_id, |t| t.progress = Some(Progress { done, total }));
+        })
+        .await?;
+        self.tasks.set_step(task_id, TaskStep::Verify);
+        if !self.verified(&jar, release).await? {
+            let _ = tokio::fs::remove_file(&jar).await;
+            return Err(CoreError::Network(
+                "downloaded server file does not match the official checksum".into(),
+            ));
+        }
+        Ok(jar)
+    }
+
     async fn verified(&self, path: &Path, release: &JavaRelease) -> CoreResult<bool> {
         let (p, hash, size) = (path.to_owned(), release.hash.clone(), release.size);
         blocking(move || java::file_matches(&p, &hash, size)).await
     }
 
     /// `runtimes/java/<major>`이 없으면 Temurin JRE를 받아 설치한다
-    async fn ensure_java_runtime(
+    pub(super) async fn ensure_java_runtime(
         &self,
         task_id: &str,
         client: &reqwest::Client,
@@ -426,6 +435,109 @@ impl Engine {
         blocking(move || java::install_jre(&a, &p, &r)).await?;
         tracing::info!("installed Java runtime {} ({})", major, pkg.version);
         Ok(())
+    }
+}
+
+/// 자바 서버의 런타임·메모리 상태 (관리 화면)
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaRuntimeStatus {
+    pub major: u32,
+    /// `runtimes/java/<major>`에 설치를 마쳤는지
+    pub installed: bool,
+    /// 설치된 Temurin 버전
+    pub version: Option<String>,
+    pub memory_mb: u32,
+    pub min_memory_mb: u32,
+    pub max_memory_mb: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateJavaRuntime {
+    pub memory_mb: u32,
+}
+
+impl Engine {
+    fn java_config(&self, id: &crate::InstanceId) -> CoreResult<JavaConfig> {
+        let instances = self.instances.read().expect("instances lock");
+        let record = instances.get(id).ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
+        record
+            .manifest
+            .java
+            .clone()
+            .ok_or_else(|| CoreError::Unsupported("this is not a Java server".into()))
+    }
+
+    pub fn java_runtime(&self, who: &Principal, id: &crate::InstanceId) -> CoreResult<JavaRuntimeStatus> {
+        authorize(who, Access::Read)?;
+        let java = self.java_config(id)?;
+        let home = java::java_home(&self.data_root.java_runtimes_dir(), java.major);
+        let installed = java::runtime_installed(&home);
+        let version = installed
+            .then(|| std::fs::read(home.join(java::RUNTIME_MARKER)).ok())
+            .flatten()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["version"].as_str().map(str::to_owned));
+        Ok(JavaRuntimeStatus {
+            major: java.major,
+            installed,
+            version,
+            memory_mb: java.memory_mb,
+            min_memory_mb: MIN_MEMORY_MB,
+            max_memory_mb: memory_limit_mb(),
+        })
+    }
+
+    /// 메모리(힙) 크기를 바꾼다. 다음 시작부터 적용된다.
+    pub fn update_java_runtime(
+        &self,
+        who: &Principal,
+        id: &crate::InstanceId,
+        req: UpdateJavaRuntime,
+    ) -> CoreResult<JavaRuntimeStatus> {
+        authorize(who, Access::Manage)?;
+        let limit = memory_limit_mb();
+        if !(MIN_MEMORY_MB..=limit).contains(&req.memory_mb) {
+            return Err(CoreError::InvalidInput(format!("memory must be {MIN_MEMORY_MB}-{limit} MiB")));
+        }
+        {
+            let mut instances = self.instances.write().expect("instances lock");
+            let record = instances.get_mut(id).ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
+            let mut manifest = record.manifest.clone();
+            let java = manifest
+                .java
+                .as_mut()
+                .ok_or_else(|| CoreError::Unsupported("this is not a Java server".into()))?;
+            java.memory_mb = req.memory_mb;
+            manifest.save(&self.instance_dir(id).join(INSTANCE_FILE))?;
+            record.manifest = manifest;
+        }
+        self.admin_log(who, id, "server.memory", serde_json::json!({ "memoryMb": req.memory_mb }));
+        self.java_runtime(who, id)
+    }
+
+    /// 이 서버가 쓰는 자바 런타임을 (다시) 설치한다 — 다른 PC로 옮겼거나 런타임 폴더를 지웠을 때
+    pub fn install_java_runtime(self: &Arc<Self>, who: &Principal, id: &crate::InstanceId) -> CoreResult<TaskInfo> {
+        authorize(who, Access::Manage)?;
+        let java = self.java_config(id)?;
+        let task = self.tasks.start(TaskKind::InstallRuntime, Some(id.clone()));
+        let (engine, task_id, by) = (Arc::clone(self), task.id.clone(), super::logs::actor(who));
+        let id = id.clone();
+        tokio::spawn(async move {
+            let result = async { engine.ensure_java_runtime(&task_id, http_client()?, java.major).await }.await;
+            match result {
+                Ok(()) => {
+                    engine.tasks.succeed(&task_id);
+                    engine.admin_log_by(&by, &id, "runtime.install", serde_json::json!({ "major": java.major }));
+                }
+                Err(e) => {
+                    tracing::warn!("installing Java {} failed: {e}", java.major);
+                    engine.tasks.fail(&task_id, &e);
+                }
+            }
+        });
+        Ok(task)
     }
 }
 

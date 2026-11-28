@@ -17,7 +17,7 @@ use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
     backup::BackupReason,
-    instance::{BackupPolicy, INSTANCE_FILE, SERVER_DIR, ServerKind},
+    instance::{BackupPolicy, INSTANCE_FILE, SERVER_DIR},
     provision::properties,
     schedule,
     util::format_rfc3339_utc,
@@ -128,7 +128,7 @@ impl Engine {
         req: UpdateBackupSchedule,
     ) -> CoreResult<BackupScheduleView> {
         authorize(who, Access::Manage)?;
-        self.ensure_bedrock(id)?;
+        self.ensure_exists(id)?;
         let now = now_secs();
         let saved = self.update_backup_policy(id, |p| {
             let timing_changed = p.schedule != req.schedule
@@ -248,20 +248,16 @@ impl Engine {
     /// 예약 백업 한 번. 어떤 결과든 실행 기록을 남겨 같은 예약이 되풀이되지 않게 한다
     /// (서버가 바쁘면 기록하지 않고 5분 뒤 다시 시도).
     async fn scheduled_backup(self: &Arc<Self>, id: &InstanceId, now: u64) {
-        let Some((policy, kind)) = self
+        let Some(policy) = self
             .instances
             .read()
             .expect("instances lock")
             .get(id)
-            .map(|r| (r.manifest.backup.clone(), r.manifest.kind))
+            .map(|r| r.manifest.backup.clone())
         else {
             return;
         };
         self.backup_retry.lock().expect("retry lock").remove(id);
-        if kind != ServerKind::Bedrock {
-            self.record_run(id, now, "failed", None);
-            return;
-        }
 
         let signature = self.world_signature(id).await;
         if policy.skip_unchanged
@@ -323,6 +319,31 @@ impl Engine {
 
     /// 월드 `db` 폴더의 파일 이름·크기·수정 시각 지문
     async fn world_signature(&self, id: &InstanceId) -> Option<u64> {
+        if let Some(source) = self.java_source(id) {
+            // 자바: 월드 폴더 파일의 (경로, 크기, 수정 시각). 프록시는 월드가 없어 늘 백업한다.
+            let server = self.instance_dir(id).join(SERVER_DIR);
+            let text = std::fs::read_to_string(server.join("server.properties")).ok()?;
+            let plan = super::backup_java::JavaBackupPlan::new(&server, Some(&text), &source, true);
+            if plan.worlds.is_empty() {
+                return None;
+            }
+            return tokio::task::spawn_blocking(move || {
+                let mut files = Vec::new();
+                for w in &plan.worlds {
+                    crate::backup::collect_files(&server.join(w), &format!("{w}/"), &mut |_, _, _| Ok(true), &mut files)
+                        .ok()?;
+                }
+                let mut h = std::hash::DefaultHasher::new();
+                for f in &files {
+                    let modified = std::fs::metadata(&f.path).ok().and_then(|m| m.modified().ok());
+                    std::hash::Hash::hash(&(&f.name, f.limit, modified), &mut h);
+                }
+                Some(std::hash::Hasher::finish(&h))
+            })
+            .await
+            .ok()
+            .flatten();
+        }
         let (_, text, _) = self.read_server_properties(id).ok()?;
         let level = properties::get(&text, "level-name").unwrap_or("Bedrock level").to_owned();
         let world = self.instance_dir(id).join(SERVER_DIR).join("worlds").join(level);

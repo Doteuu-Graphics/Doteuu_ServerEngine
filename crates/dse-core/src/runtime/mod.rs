@@ -196,6 +196,8 @@ pub struct RuntimeSnapshot {
 #[derive(Debug, Default)]
 struct RunState {
     ascii_only_input: bool,
+    /// 응답이 늦으면 조회 명령으로 콘솔 입력을 밀어 준다 (BDS 콘솔 입력 전용, 자바는 파이프라 필요 없다)
+    nudge_input: bool,
     /// 실행 회차 (지연 강제 종료 타이머가 다른 회차를 죽이지 않도록)
     run: u64,
     pid: Option<u32>,
@@ -417,6 +419,7 @@ impl InstanceRuntime {
         state.stop_requested = false;
         // 콘솔 입력(ConPTY)이면 한글 등 유니코드 명령도 정상 전달된다
         state.ascii_only_input = spec.ascii_only_input && !spawned.unicode_input;
+        state.nudge_input = spec.console_input;
         let (tx, rx) = mpsc::unbounded_channel();
         state.stdin = Some(tx);
         let kill = Arc::new(Notify::new());
@@ -674,7 +677,8 @@ impl InstanceRuntime {
             Err(_) => {
                 // 콘솔 입력은 드물게 다음 Enter가 올 때까지 처리되지 않는다 (부하 시 실측).
                 // 빈 줄은 BDS가 오류로 처리하므로 값을 바꾸지 않는 조회 명령으로 밀어 준다.
-                if self.write_command(INPUT_NUDGE, false).is_ok() {
+                let nudge = self.state.lock().expect("run state").nudge_input;
+                if nudge && self.write_command(INPUT_NUDGE, false).is_ok() {
                     *self.nudge_replies.lock().expect("nudge replies") += 1;
                 }
                 tokio::time::timeout(timeout.saturating_sub(REPLY_NUDGE_AFTER), &mut rx).await

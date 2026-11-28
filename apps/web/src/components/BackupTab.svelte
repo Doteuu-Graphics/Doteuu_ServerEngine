@@ -249,7 +249,7 @@
       {#if list.canExcludeSoftware}
         <label class="check">
           <input type="checkbox" bind:checked={includeSoftware} disabled={running || starting} />
-          <span>서버 프로그램도 넣기 <span class="muted">(백업이 약 200MB 커져요. 인터넷 없이 복원해야 할 때만)</span></span>
+          <span>서버 프로그램도 넣기 <span class="muted">({instance.kind === 'java' ? 'server.jar와 라이브러리만큼' : '약 200MB'} 커져요. 인터넷 없이 복원해야 할 때만)</span></span>
         </label>
       {:else}
         <p class="muted small">이 서버를 설치한 공식 파일이 기기에 없어 서버 폴더 전체를 백업해요.</p>

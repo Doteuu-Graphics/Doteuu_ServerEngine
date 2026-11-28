@@ -23,6 +23,8 @@ pub enum TaskKind {
     CloudUpload,
     CloudDownload,
     Update,
+    /// 자바 런타임 설치 (M6-c)
+    InstallRuntime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

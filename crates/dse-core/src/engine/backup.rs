@@ -17,7 +17,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Engine, logs::actor};
+use super::{Engine, backup_java, logs::actor};
 use crate::{
     CoreError, CoreResult, ENGINE_VERSION, InstanceId, Principal,
     authz::{Access, authorize},
@@ -97,7 +97,9 @@ impl Engine {
             backups,
             unreadable,
             running_task: self.backups_running.lock().expect("backups lock").get(id).cloned(),
-            can_exclude_software: self.official_archive(id).is_some_and(|p| p.is_file()),
+            // 자바는 같은 빌드를 공식 출처에서 다시 받을 수 있어 늘 뺄 수 있다
+            can_exclude_software: self.java_source(id).is_some_and(|s| backup_java::jar_cache_name(&s).is_some())
+                || self.official_archive(id).is_some_and(|p| p.is_file()),
             can_open_folder: self.can_open_folder(who),
             schedule: self.backup_schedule(who, id)?,
         })
@@ -111,7 +113,6 @@ impl Engine {
         req: CreateBackup,
     ) -> CoreResult<TaskInfo> {
         authorize(who, Access::Operate)?;
-        self.ensure_bedrock(id)?;
         let (task, _) = self.spawn_backup(actor(who), id, req, BackupReason::Manual)?;
         Ok(task)
     }
@@ -217,6 +218,13 @@ impl Engine {
         (opener.0)(&dir).map_err(|e| CoreError::io(&dir, e))
     }
 
+    /// 자바 인스턴스면 설치 출처 (베드락이면 없음)
+    pub(super) fn java_source(&self, id: &InstanceId) -> Option<crate::instance::Source> {
+        let instances = self.instances.read().expect("instances lock");
+        let m = &instances.get(id)?.manifest;
+        (m.kind == crate::instance::ServerKind::Java).then(|| m.source.clone())
+    }
+
     pub(super) fn backup_dir(&self, id: &InstanceId) -> PathBuf {
         self.data_root.backups_dir().join(id.as_str())
     }
@@ -252,10 +260,21 @@ impl Engine {
         let instance_dir = self.instance_dir(id);
         let dir = self.backup_dir(id);
         std::fs::create_dir_all(&dir).map_err(|e| CoreError::io(&dir, e))?;
-        let (_, properties_text, _) = self.read_server_properties(id)?;
-        let level = properties::get(&properties_text, "level-name")
-            .unwrap_or("Bedrock level")
-            .to_owned();
+        let java_plan = self.java_source(id).map(|source| {
+            let server = instance_dir.join(SERVER_DIR);
+            let text = std::fs::read_to_string(server.join("server.properties")).ok();
+            let is_proxy = source.software.is_some_and(|s| s.is_proxy());
+            backup_java::JavaBackupPlan::new(&server, text.as_deref().filter(|_| !is_proxy), &source, req.include_server_software)
+        });
+        let level = match &java_plan {
+            Some(plan) => plan.worlds.first().cloned().unwrap_or_default(),
+            None => {
+                let (_, properties_text, _) = self.read_server_properties(id)?;
+                properties::get(&properties_text, "level-name")
+                    .unwrap_or("Bedrock level")
+                    .to_owned()
+            }
+        };
 
         let stamp = now_rfc3339().replace(':', "-");
         let name = unique_name(&dir, &stamp);
@@ -284,7 +303,7 @@ impl Engine {
                 server_software: ServerSoftware::Included,
                 official_archive: None,
                 excluded_files: 0,
-                world: Some(level.clone()),
+                world: (!level.is_empty()).then(|| level.clone()),
                 paused_ms: None,
                 total_bytes: 0,
                 files: Vec::new(),
@@ -294,6 +313,24 @@ impl Engine {
 
         let result = async {
             let mut header = header;
+            if let Some(plan) = java_plan {
+                let held = if live && !plan.worlds.is_empty() {
+                    self.tasks.set_step(task_id, TaskStep::Snapshot);
+                    let server = instance_dir.join(SERVER_DIR);
+                    let (held, paused) = backup_java::snapshot_java(runtime, &server, &plan.worlds, &staging).await?;
+                    header.paused_ms = Some(paused.as_millis() as u64);
+                    Some(held)
+                } else {
+                    None
+                };
+                self.tasks.set_step(task_id, TaskStep::Archive);
+                let (plan_dir, plan_staging) = (instance_dir.clone(), staging.clone());
+                let (sources, header) = run_blocking(move || {
+                    backup_java::plan_java_sources(&plan_dir, &plan_staging, &plan, held, header)
+                })
+                .await?;
+                return self.archive_and_verify(task_id, sources, header, &partial, &done, &name).await;
+            }
             let held = if live {
                 self.tasks.set_step(task_id, TaskStep::Snapshot);
                 let (held, paused) = snapshot_world(runtime, &instance_dir, &staging).await?;
@@ -304,13 +341,6 @@ impl Engine {
             };
 
             self.tasks.set_step(task_id, TaskStep::Archive);
-            let tasks = &self.tasks;
-            let progress_id = task_id.to_owned();
-            let report = move |done: u64, total: u64| {
-                tasks.update(&progress_id, |t| {
-                    t.progress = Some(Progress { done, total: Some(total) });
-                });
-            };
             let plan_dir = instance_dir.clone();
             let plan_staging = staging.clone();
             let plan_level = level.clone();
@@ -328,50 +358,7 @@ impl Engine {
                 )
             })
             .await?;
-            let total: u64 = sources.iter().map(|s| s.limit).sum();
-            report(0, total);
-
-            let written = {
-                let out = partial.clone();
-                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-                let job = tokio::task::spawn_blocking(move || {
-                    let _low = BackgroundPriority::enter();
-                    backup::write_archive(&sources, header, &out, &mut |n| {
-                        let _ = tx.send(n);
-                    })
-                });
-                while let Some(n) = rx.recv().await {
-                    report(n, total);
-                }
-                job.await
-                    .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))??
-            };
-
-            self.tasks.set_step(task_id, TaskStep::Verify);
-            report(0, total);
-            let verified = {
-                let out = partial.clone();
-                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-                let job = tokio::task::spawn_blocking(move || {
-                    let _low = BackgroundPriority::enter();
-                    backup::verify_archive(&out, &mut |n| {
-                        let _ = tx.send(n);
-                    })
-                });
-                while let Some(n) = rx.recv().await {
-                    report(n, total);
-                }
-                job.await
-                    .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))??
-            };
-            if verified != written {
-                return Err(CoreError::Internal("backup does not match what was written".into()));
-            }
-            tokio::fs::rename(&partial, &done)
-                .await
-                .map_err(|e| CoreError::io(&done, e))?;
-            let bytes = tokio::fs::metadata(&done).await.map(|m| m.len()).unwrap_or(0);
-            Ok((name.clone(), written, bytes))
+            self.archive_and_verify(task_id, sources, header, &partial, &done, &name).await
         }
         .await;
 
@@ -386,6 +373,69 @@ impl Engine {
         })
         .await;
         result
+    }
+
+    /// 파일 목록을 백업 파일로 묶고 다시 읽어 검증한 뒤 이름을 바꿔 확정한다
+    async fn archive_and_verify(
+        &self,
+        task_id: &str,
+        sources: Vec<SourceFile>,
+        header: BackupManifest,
+        partial: &Path,
+        done: &Path,
+        name: &str,
+    ) -> CoreResult<(String, BackupManifest, u64)> {
+        let tasks = &self.tasks;
+        let progress_id = task_id.to_owned();
+        let report = move |done: u64, total: u64| {
+            tasks.update(&progress_id, |t| {
+                t.progress = Some(Progress { done, total: Some(total) });
+            });
+        };
+        let total: u64 = sources.iter().map(|s| s.limit).sum();
+        report(0, total);
+
+        let written = {
+            let out = partial.to_owned();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let job = tokio::task::spawn_blocking(move || {
+                let _low = BackgroundPriority::enter();
+                backup::write_archive(&sources, header, &out, &mut |n| {
+                    let _ = tx.send(n);
+                })
+            });
+            while let Some(n) = rx.recv().await {
+                report(n, total);
+            }
+            job.await
+                .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))??
+        };
+
+        self.tasks.set_step(task_id, TaskStep::Verify);
+        report(0, total);
+        let verified = {
+            let out = partial.to_owned();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let job = tokio::task::spawn_blocking(move || {
+                let _low = BackgroundPriority::enter();
+                backup::verify_archive(&out, &mut |n| {
+                    let _ = tx.send(n);
+                })
+            });
+            while let Some(n) = rx.recv().await {
+                report(n, total);
+            }
+            job.await
+                .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))??
+        };
+        if verified != written {
+            return Err(CoreError::Internal("backup does not match what was written".into()));
+        }
+        tokio::fs::rename(partial, done)
+            .await
+            .map_err(|e| CoreError::io(done, e))?;
+        let bytes = tokio::fs::metadata(done).await.map(|m| m.len()).unwrap_or(0);
+        Ok((name.to_owned(), written, bytes))
     }
 }
 
