@@ -91,7 +91,8 @@ fn weekday_of(day: i64) -> i64 {
 /// 예약 백업 목록(이름, 만든 시각)에서 보관 정책으로 지울 이름. 가장 최근 것은 항상 남는다.
 pub fn to_delete(backups: &[(String, u64)], p: &BackupPolicy) -> Vec<String> {
     let mut sorted: Vec<&(String, u64)> = backups.iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    // 같은 초에 만든 백업은 이름 끝 번호(`-2`, `-3`)가 클수록 나중 것이다
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| same_second_seq(&b.0).cmp(&same_second_seq(&a.0))).then_with(|| b.0.cmp(&a.0)));
     let offset = i64::from(p.utc_offset_minutes) * 60;
     let day_of = |t: u64| (t as i64 + offset).div_euclid(DAY);
     let mut keep: HashSet<&str> = sorted.iter().take(p.keep_last.max(1) as usize).map(|b| b.0.as_str()).collect();
@@ -113,6 +114,15 @@ pub fn to_delete(backups: &[(String, u64)], p: &BackupPolicy) -> Vec<String> {
         .filter(|b| !keep.contains(b.0.as_str()))
         .map(|b| b.0.clone())
         .collect()
+}
+
+/// 백업 이름 `<시각>-<번호>.dsebak`의 번호 (없으면 1)
+fn same_second_seq(name: &str) -> u32 {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    stem.rsplit_once('-')
+        .filter(|(head, _)| head.ends_with('Z'))
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or(1)
 }
 
 /// RFC 3339 UTC(`2026-11-25T07-27-07Z` 형식이 아닌 `2026-11-25T07:27:07Z`) → 유닉스 초
@@ -151,6 +161,18 @@ mod tests {
 
     /// 2026-11-25(수) 00:00:00 UTC
     const WED: u64 = 1_795_564_800;
+
+    #[test]
+    fn same_second_backups_keep_the_later_one() {
+        let p = BackupPolicy { keep_last: 1, ..BackupPolicy::default() };
+        let list = vec![
+            ("2026-11-28T07-38-49Z.dsebak".to_owned(), 100),
+            ("2026-11-28T07-38-49Z-2.dsebak".to_owned(), 100),
+        ];
+        assert_eq!(to_delete(&list, &p), vec!["2026-11-28T07-38-49Z.dsebak".to_owned()]);
+        assert_eq!(same_second_seq("2026-11-28T07-38-49Z-12.dsebak"), 12);
+        assert_eq!(same_second_seq("2026-11-28T07-38-49Z.dsebak"), 1);
+    }
 
     #[test]
     fn parses_utc_times() {
