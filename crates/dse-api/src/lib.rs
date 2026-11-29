@@ -24,6 +24,7 @@ use axum::{
     routing::{post, put},
 };
 use dse_core::{
+    LinkRequest, ManifestCheck,
     AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
@@ -117,6 +118,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/delete", post(delete_instance))
         .route("/instances/{id}/open-folder", post(open_server_folder))
         .route("/instances/{id}/update", get(check_update).post(update_instance))
+        .route("/instances/{id}/publisher", axum::routing::put(set_publisher))
+        .route("/instances/{id}/publisher/check", get(check_publisher))
+        .route("/instances/{id}/publisher/apply", post(apply_publisher))
+        .route("/distribution/inspect", post(inspect_distribution))
         .route("/instances/{id}/backups", get(list_backups).post(create_backup))
         .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
         .route("/instances/{id}/backups/schedule", get(backup_schedule).put(update_backup_schedule))
@@ -502,6 +507,60 @@ async fn open_data_folder(
 ) -> ApiResult<StatusCode> {
     state.engine.open_data_folder(&who)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct InspectDistribution {
+    url: String,
+}
+
+/// 배포 파일의 서버·채널·대상 목록 (M7 연결 화면)
+async fn inspect_distribution(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<InspectDistribution>,
+) -> ApiResult<Json<Vec<dse_core::provision::manifest::DistServer>>> {
+    Ok(Json(state.engine.inspect_distribution(&who, &body.url).await?))
+}
+
+/// 배포에 연결(본문 객체)하거나 끊는다(본문 null) (M7)
+async fn set_publisher(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<Option<LinkRequest>>,
+) -> ApiResult<StatusCode> {
+    let id = InstanceId::parse(&id)?;
+    state.engine.set_publisher_link(&who, &id, body).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 연결한 배포를 받아 미리 보기 (읽기만)
+async fn check_publisher(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ManifestCheck>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.check_publisher(&who, &id).await?))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplyPublisher {
+    #[serde(default)]
+    allow_hosts: Vec<String>,
+}
+
+/// 배포 적용 작업 (정지 상태, 사람만)
+async fn apply_publisher(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<ApplyPublisher>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.apply_publisher(&who, &id, body.allow_hosts)?)))
 }
 
 /// 공식 최신 버전 확인 (네트워크, 사용자가 요청할 때만)

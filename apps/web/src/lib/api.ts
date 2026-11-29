@@ -129,6 +129,45 @@ export interface NetworkView {
   servers: [string, string][];
 }
 
+// ---- 배포 연결 (M7, docs/specs/M7_MANIFEST.md) ----
+export interface PublisherLink {
+  distribution: string;
+  server: string;
+  target?: string;
+  channel?: string;
+  trustedHosts?: string[];
+  applied?: { key: string; version: string; at: string };
+}
+export interface DistReference {
+  url: string;
+  size: number;
+}
+export interface DistServer {
+  id: string;
+  name: string;
+  edition: string;
+  defaultChannel?: string;
+  channels: {
+    id: string;
+    name: string;
+    serverManifest?: DistReference;
+    targets: { id: string; name: string; role?: string; serverManifest: DistReference }[];
+  }[];
+}
+export interface ManifestCheck {
+  link: PublisherLink;
+  manifestId: string;
+  manifestVersion: string;
+  manifestKey: string;
+  upToDate: boolean;
+  fetch: { path: string; name?: string; size: number; archive: boolean; source: string }[];
+  keep: number;
+  remove: string[];
+  leftChanged: string[];
+  unknownHosts: string[];
+  warnings: string[];
+}
+
 export interface CreateNetworkRequest {
   name: string;
   servers: { name: string; key: string; memoryMb?: number }[];
@@ -153,6 +192,8 @@ export interface InstanceSummary {
   build?: string;
   /** 속한 네트워크 (M6-d) */
   network?: NetworkMember;
+  /** 연결한 배포 (M7) */
+  publisher?: PublisherLink;
   createdAt: string;
   status: InstanceStatus;
   pid: number | null;
@@ -524,7 +565,7 @@ export type TaskStep =
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork' | 'applyManifest';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -977,6 +1018,11 @@ export const api = {
   bedrockDefaults: () => request<BedrockDefaults>('/provision/bedrock/defaults'),
   networks: () => request<NetworkView[]>('/networks'),
   createNetwork: (req: CreateNetworkRequest) => post<TaskInfo>('/networks', req),
+  inspectDistribution: (url: string) => post<DistServer[]>('/distribution/inspect', { url }),
+  setPublisher: (i: string, link: { distribution: string; server: string; target?: string; channel?: string } | null) =>
+    put<void>(`/instances/${id(i)}/publisher`, link),
+  checkPublisher: (i: string) => request<ManifestCheck>(`/instances/${id(i)}/publisher/check`),
+  applyPublisher: (i: string, allowHosts: string[]) => post<TaskInfo>(`/instances/${id(i)}/publisher/apply`, { allowHosts }),
   startNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/start`),
   stopNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/stop`),
   javaRuntime: (i: string) => request<JavaRuntimeStatus>(`/instances/${id(i)}/java/runtime`),

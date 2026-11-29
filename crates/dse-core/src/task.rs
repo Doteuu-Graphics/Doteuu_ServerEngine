@@ -27,6 +27,8 @@ pub enum TaskKind {
     InstallRuntime,
     /// 자바 네트워크 만들기 (M6-d)
     CreateNetwork,
+    /// 연결한 배포의 서버 명세 적용 (M7)
+    ApplyManifest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

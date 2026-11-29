@@ -393,6 +393,39 @@ pub struct InstanceManifest {
     /// 속한 네트워크 (M6-d)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkMember>,
+    /// 연결한 배포 (M7, docs/specs/M7_MANIFEST.md §2)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<PublisherLink>,
+}
+
+/// 퍼블리셔(또는 아무) 배포의 이 서버 자리 (M7)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublisherLink {
+    /// `distribution.json` 주소 (https)
+    pub distribution: String,
+    /// `servers[].id`
+    pub server: String,
+    /// 네트워크면 `channels[].targets[].id` (C-6)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// 없으면 기본 채널
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// 사람이 허락한 받을 곳 호스트 (MANIFEST_V1 §2.8)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted_hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied: Option<AppliedManifest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedManifest {
+    /// 적용한 서버 명세 파일의 대표 해시
+    pub key: String,
+    pub version: String,
+    pub at: String,
 }
 
 impl InstanceManifest {
@@ -415,6 +448,7 @@ impl InstanceManifest {
             bans: Vec::new(),
             java: None,
             network: None,
+            publisher: None,
         })
     }
 

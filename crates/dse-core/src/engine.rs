@@ -19,6 +19,7 @@ mod player_actions;
 mod players;
 mod preferences;
 mod properties;
+mod publisher;
 mod recovery;
 mod restore;
 mod skins;
@@ -47,6 +48,7 @@ pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use create_java::{CreateJavaRequest, JavaDefaults, JavaRuntimeStatus, UpdateJavaRuntime};
 pub use network::{CreateNetworkRequest, NetworkServerSpec, NetworkView};
+pub use publisher::{LinkRequest, ManifestCheck, PlannedFile};
 pub use java_players::{JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted};
 pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
 pub use events::{
@@ -198,6 +200,9 @@ pub struct InstanceSummary {
     /// 속한 네트워크
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<crate::instance::NetworkMember>,
+    /// 연결한 배포 (M7)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<crate::instance::PublisherLink>,
     pub created_at: String,
     pub status: InstanceStatus,
     pub pid: Option<u32>,
@@ -361,6 +366,7 @@ fn summarize(record: &InstanceRecord, runtime: Option<&InstanceRuntime>) -> Inst
         software: m.source.software,
         build: m.source.build.clone(),
         network: m.network.clone(),
+        publisher: m.publisher.clone(),
         created_at: m.created_at.clone(),
         status,
         pid: snap.pid,

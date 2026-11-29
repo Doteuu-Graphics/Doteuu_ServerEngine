@@ -6,6 +6,7 @@
   import CollectorPanel from './CollectorPanel.svelte';
   import VersionPanel from './VersionPanel.svelte';
   import JavaRuntimePanel from './JavaRuntimePanel.svelte';
+  import DistributionPanel from './DistributionPanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -164,6 +165,7 @@
   <VersionPanel {instance} />
   {#if instance.kind === 'java'}
     <JavaRuntimePanel {instance} />
+    <DistributionPanel {instance} />
   {/if}
 
   {#if run}
