@@ -1,0 +1,123 @@
+# Windows release: installer + portable zip, signed through SignPath when it is set up.
+#
+# - Push a tag `v*` (e.g. v0.1.0) → builds, signs (if configured) and makes a DRAFT GitHub
+#   release with the files. Publishing the draft stays a manual step.
+# - Run it by hand (Actions → release → Run workflow) → same build, files as a workflow artifact.
+#
+# Repository settings (Settings → Secrets and variables → Actions):
+#   vars.SIGNPATH_ORGANIZATION_ID SignPath organization; signing is skipped while this is empty
+#   vars.SIGNPATH_PROJECT_SLUG    SignPath project (e.g. Doteuu_ServerEngine)
+#   vars.SIGNPATH_POLICY_SLUG     signing policy (default: release-signing)
+#   secrets.SIGNPATH_API_TOKEN    SignPath API token of a submitter
+# The SignPath artifact configuration to use is in .signpath/artifact-configuration.xml.
+#
+# Only the files people download are signed (installer and portable exe). Tauri patches the app
+# exe while it bundles, so the copy inside the installer stays unsigned; installed files do not
+# carry the downloaded-file mark, so Windows does not check them like a download.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write # draft release
+  actions: read # SignPath reads the unsigned artifact
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: npm install
+        run: |
+          npm ci --prefix apps/web
+          npm ci --prefix apps/desktop
+
+      - name: Build installer (Tauri + NSIS)
+        working-directory: apps/desktop
+        run: npx tauri build
+
+      - name: Portable zip
+        run: ./scripts/package-portable.ps1
+
+      - name: Version
+        id: version
+        run: |
+          $v = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ('${{ github.ref_type }}' -eq 'tag' -and '${{ github.ref_name }}' -ne "v$v") {
+            throw "Tag ${{ github.ref_name }} does not match the version in tauri.conf.json ($v)"
+          }
+
+      - name: Files to sign
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        run: |
+          New-Item -ItemType Directory -Force dist/unsigned | Out-Null
+          Copy-Item target/release/doteuu-server-engine.exe dist/unsigned/DoteuuServerEngine.exe
+          Copy-Item (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName dist/unsigned/DoteuuServerEngine-setup.exe
+
+      - name: Upload unsigned
+        id: unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: dist/unsigned/*
+
+      - name: Sign (SignPath; approve the request in SignPath)
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed
+
+      - name: Repackage with the signed files
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        run: |
+          Copy-Item -Force dist/signed/DoteuuServerEngine.exe target/release/doteuu-server-engine.exe
+          ./scripts/package-portable.ps1
+          Copy-Item -Force dist/signed/DoteuuServerEngine-setup.exe (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+
+      - name: Collect
+        run: |
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+          $v = '${{ steps.version.outputs.version }}'
+          Copy-Item (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName "dist/release/DoteuuServerEngine_${v}_x64-setup.exe"
+          Copy-Item target/release/bundle/portable/*.zip dist/release/
+          Get-ChildItem dist/release | ForEach-Object { "{0}  {1:N1} MB  {2}" -f $_.Name, ($_.Length / 1MB), (Get-AuthenticodeSignature $_.FullName).Status }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DoteuuServerEngine-windows
+          path: dist/release/*
+
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create '${{ github.ref_name }}' (Get-ChildItem dist/release).FullName --draft --generate-notes --notes "Code signing policy: https://github.com/Doteuu-Graphics/Doteuu_ServerEngine/blob/main/CODE_SIGNING_POLICY.md" --title "Dot Server Engine ${{ github.ref_name }}"

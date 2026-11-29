@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration for the release workflow (.github/workflows/release.yml).
+     Paste it into the SignPath project as the default artifact configuration.
+     The artifact is a zip with the portable exe and the installer; both get Authenticode. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="DoteuuServerEngine.exe" product-name="Doteuu Server Engine" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="DoteuuServerEngine-setup.exe" product-name="Doteuu Server Engine" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
