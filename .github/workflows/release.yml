@@ -120,4 +120,5 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create '${{ github.ref_name }}' (Get-ChildItem dist/release).FullName --draft --generate-notes --notes "Code signing policy: https://github.com/Doteuu-Graphics/Doteuu_ServerEngine/blob/main/CODE_SIGNING_POLICY.md" --title "Dot Server Engine ${{ github.ref_name }}"
+        run: |
+          gh release create '${{ github.ref_name }}' (Get-ChildItem dist/release).FullName --draft --generate-notes --notes "Code signing policy: https://github.com/Doteuu-Graphics/Doteuu_ServerEngine/blob/main/CODE_SIGNING_POLICY.md" --title "Dot Server Engine ${{ github.ref_name }}"
