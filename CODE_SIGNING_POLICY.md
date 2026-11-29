@@ -32,6 +32,8 @@ What it connects to, and when:
 - **Optional services the administrator turns on**, off by default: Google Drive backup (with
   the administrator's own Google client), Discord webhooks, player skin lookup (GeyserMC or
   mc-api.io; the player's XUID is sent to the chosen service, as the settings screen says).
+- **Network check** — when a server is opened to the internet (or the administrator runs the check):
+  one request to Cloudflare (1.1.1.1) to learn this PC's public IP. The router is not changed.
 - **Remote access and the AI agent endpoint** are off by default and need authentication.
 
 No analytics, telemetry or advertising. No data is sent to Doteuu.
