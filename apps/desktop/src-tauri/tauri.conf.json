@@ -16,6 +16,7 @@
     }
   },
   "bundle": {
+    "licenseFile": "../../../LICENSE",
     "active": true,
     "targets": ["nsis"],
     "category": "Utility",

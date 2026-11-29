@@ -131,6 +131,10 @@
             <button class="small-btn" onclick={openDataFolder} disabled={opening}>{opening ? '여는 중…' : '폴더 열기'}</button>
           {/if}
         </dd>
+        <dt>만든 곳</dt>
+        <dd>Powered by Dot. Server Engine &amp; Dot. Core</dd>
+        <dt>라이선스</dt>
+        <dd>GNU GPL v3.0 (추가 조항 포함) · 보증 없음 · github.com/Doteuu-Graphics/Doteuu_ServerEngine</dd>
         {#if store.host}
           <dt>이 기기</dt>
           <dd>

@@ -20,6 +20,8 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 Copy-Item $exe (Join-Path $stage 'DoteuuServerEngine.exe')
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
+Copy-Item (Join-Path $root 'NOTICE') (Join-Path $stage 'NOTICE.txt')
 # 이 파일이 exe 옆에 있으면 포터블 모드 (데이터를 exe 옆 data\ 에 저장)
 [System.IO.File]::WriteAllBytes((Join-Path $stage 'portable'), [byte[]]@())
 
