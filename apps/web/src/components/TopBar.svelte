@@ -5,6 +5,7 @@
   import { desktop, inDesktop } from '../lib/desktop';
   import { href, router, type Route } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
+  import Wordmark from './Wordmark.svelte';
 
   let { route }: { route: Route } = $props();
   let maximized = $state(false);
@@ -25,8 +26,7 @@
 
 <header class="topbar" data-tauri-drag-region>
   <a class="brand" href={href.dashboard} aria-label="도트 서버 엔진 대시보드">
-    <span class="logo">dot<span class="logo-dot"></span></span>
-    <span class="product">Server Engine</span>
+    <Wordmark height={26} />
   </a>
 
   <div class="spacer" data-tauri-drag-region></div>
@@ -82,31 +82,9 @@
   }
   .brand {
     display: flex;
-    align-items: flex-end;
-    gap: 10px;
-    color: inherit;
+    align-items: center;
+    color: var(--text);
     text-decoration: none;
-    padding-bottom: 4px;
-  }
-  .logo {
-    font-size: 24px;
-    font-weight: 800;
-    letter-spacing: -0.04em;
-    line-height: 1;
-    display: inline-flex;
-    align-items: flex-end;
-  }
-  .logo-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 4px;
-    background: var(--accent);
-    margin: 0 0 3px 2px;
-  }
-  .product {
-    font-size: 13px;
-    color: var(--muted);
-    white-space: nowrap;
   }
   .spacer {
     flex: 1;
@@ -199,7 +177,10 @@
       height: 50px;
       padding: 0 10px 0 14px;
     }
-    .product,
+    .brand :global(.wordmark) {
+      height: 20px;
+      width: auto;
+    }
     .account span:last-child {
       display: none;
     }
