@@ -104,9 +104,7 @@
 
 <section class="panel">
   <h2>Google Drive 백업</h2>
-  <p class="muted small">
-    백업을 백업 암호로 암호화해 Google Drive의 전용 폴더에 올려요. 엔진은 자기가 만든 파일만 볼 수 있고(drive.file), Drive의 다른 파일은 보지 못해요.
-  </p>
+  <p class="desc" title="엔진은 자기가 만든 파일만 볼 수 있고(drive.file), Drive의 다른 파일은 보지 못해요.">백업을 암호화해 Drive 전용 폴더에 올려요</p>
 
   {#if !status}
     <p class="muted small">불러오는 중…</p>

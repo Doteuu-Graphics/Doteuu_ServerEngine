@@ -4,7 +4,7 @@
   import { friendlyError } from '../lib/labels';
 
   const PROVIDERS: { id: SkinProvider; label: string; destination?: string; help: string }[] = [
-    { id: 'none', label: '사용 안 함', help: '외부로 아무것도 보내지 않아요. 직접 올린 스킨과 이름으로 만든 얼굴만 보여 줘요.' },
+    { id: 'none', label: '사용 안 함', help: '외부로 아무것도 보내지 않아요.' },
     {
       id: 'geyser',
       label: 'GeyserMC',
@@ -15,7 +15,7 @@
       id: 'mcApi',
       label: 'mc-api.io',
       destination: 'mc-api.io',
-      help: 'Interwebmedia GmbH가 운영하는 비공식 서비스예요. 개인정보 처리 방침을 찾지 못해 요청한 XUID의 보관 여부를 확인할 수 없어요.',
+      help: '비공식 서비스예요. XUID 보관 여부를 확인할 수 없어요.',
     },
   ];
 
@@ -96,11 +96,12 @@
     {/each}
   </div>
 
-  <ul class="muted small">
-    <li>서비스를 켜면 플레이어의 <strong>XUID</strong>가 선택한 제3자 서비스로 전송되고, 스킨 이미지는 textures.minecraft.net에서 받아요.</li>
-    <li>서비스가 모르는 플레이어는 이름으로 만든 얼굴을 보여 줘요.</li>
-    <li>끄거나 바꾸면 받아 둔 외부 스킨을 지워요. 직접 올린 스킨은 그대로 남아요.</li>
-  </ul>
+  <p
+    class="desc foot"
+    title="스킨 이미지는 textures.minecraft.net에서 받아요. 서비스가 모르는 플레이어는 이름으로 만든 얼굴을 보여 줘요. 끄거나 바꾸면 받아 둔 외부 스킨을 지워요(직접 올린 스킨은 남아요). mc-api.io는 Interwebmedia GmbH가 운영해요."
+  >
+    켜면 플레이어의 XUID가 고른 서비스로 전송돼요.
+  </p>
 </section>
 
 <style>
@@ -114,6 +115,10 @@
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--ok);
+  }
+
+  .foot {
+    margin: 10px 2px 0;
   }
 
   .options {
@@ -152,10 +157,4 @@
     accent-color: var(--accent);
   }
 
-  ul {
-    display: grid;
-    gap: 4px;
-    margin: 10px 0 0;
-    padding-left: 18px;
-  }
 </style>

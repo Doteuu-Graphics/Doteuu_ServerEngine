@@ -236,14 +236,12 @@
 
   <section class="panel now">
     <h2>지금 백업</h2>
-    {#if live}
-      <p class="muted small">
-        서버를 끄지 않고 백업해요. 월드 파일을 복사하는 동안만 저장을 잠깐 멈추고, 플레이는 그대로 이어져요.
-      </p>
-    {:else}
-      <p class="muted small">서버가 꺼져 있어 바로 백업해요. 백업하는 동안에는 서버를 시작할 수 없어요.</p>
-    {/if}
-    <p class="muted small">월드, 서버 설정, 플레이어 기록, 로그, 올린 스킨을 담아요. 디스코드 웹훅 같은 비밀값은 넣지 않아요.</p>
+    <p
+      class="desc"
+      title={`${live ? '월드 파일을 복사하는 동안만 저장을 잠깐 멈추고, 플레이는 그대로 이어져요.' : '백업하는 동안에는 서버를 시작할 수 없어요.'}\n월드, 서버 설정, 플레이어 기록, 로그, 올린 스킨을 담아요. 디스코드 웹훅 같은 비밀값은 넣지 않아요.`}
+    >
+      {live ? '서버를 끄지 않고 백업해요' : '월드와 설정을 바로 백업해요'}
+    </p>
 
     {#if list}
       {#if list.canExcludeSoftware}
@@ -251,8 +249,6 @@
           <input type="checkbox" bind:checked={includeSoftware} disabled={running || starting} />
           <span>서버 프로그램도 넣기 <span class="muted">({instance.kind === 'java' ? 'server.jar와 라이브러리만큼' : '약 200MB'} 커져요. 인터넷 없이 복원해야 할 때만)</span></span>
         </label>
-      {:else}
-        <p class="muted small">이 서버를 설치한 공식 파일이 기기에 없어 서버 폴더 전체를 백업해요.</p>
       {/if}
     {/if}
 
@@ -405,7 +401,6 @@
       <p class="warn small">읽을 수 없는 백업 파일이 있어요: {list.unreadable.join(', ')}</p>
     {/if}
 
-    <p class="muted small">백업 파일은 데이터 폴더의 <code>backups</code>에 있어요.</p>
     {#if list?.canOpenFolder}
       <div>
         <button onclick={openFolder} disabled={opening}>{opening ? '여는 중…' : '백업 폴더 열기'}</button>
@@ -604,11 +599,6 @@
     flex-wrap: wrap;
     gap: 4px 12px;
     overflow-wrap: anywhere;
-  }
-
-  code {
-    font-family: var(--mono);
-    font-size: 0.85em;
   }
 
   @media (prefers-reduced-motion: reduce) {

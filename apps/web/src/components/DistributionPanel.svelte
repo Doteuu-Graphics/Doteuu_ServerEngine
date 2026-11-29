@@ -149,9 +149,8 @@
 
 <section class="panel">
   <h2>배포 연결</h2>
-  <p class="muted small">
-    도트 퍼블리셔가 게시한 배포 주소(<code>distribution.json</code>)를 연결하면, 이 서버의 플러그인·설정 파일을 배포대로 맞춰요. 받는 파일은 크기와 해시를 모두
-    확인하고, 처음 보는 주소는 허락을 받아요.
+  <p class="desc" title="받는 파일은 크기와 해시를 모두 확인하고, 처음 보는 주소는 허락을 받아요.">
+    퍼블리셔가 게시한 배포대로 플러그인·설정 파일을 맞춰요
   </p>
 
   {#if link && !editing}

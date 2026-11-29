@@ -114,7 +114,6 @@
       </p>
     {:else if !status.installed}
       <div><button class="primary" onclick={install}>자바 {status.major} 설치</button></div>
-      <p class="muted small">Eclipse Adoptium 공식 배포처에서 받아 해시를 확인한 뒤 설치해요.</p>
     {/if}
   {:else if !error}
     <p class="muted small">불러오는 중…</p>

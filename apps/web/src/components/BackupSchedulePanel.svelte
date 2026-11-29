@@ -112,7 +112,7 @@
 
 <form class="panel" onsubmit={save}>
   <h2>자동 백업</h2>
-  <p class="muted small">정한 주기마다 백업하고, 오래된 자동 백업은 아래 보관 규칙대로 지워요. 직접 만든 백업은 지우지 않아요.</p>
+  <p class="desc" title="오래된 자동 백업은 보관 규칙대로 지워요. 직접 만든 백업은 지우지 않아요. 앱(또는 엔진)이 켜져 있어야 돌아요.">정한 주기마다 백업해요</p>
 
   <div class="grid">
     <label class="field">
@@ -202,7 +202,6 @@
       {/if}
     </p>
   {/if}
-  <p class="muted small">앱(또는 엔진)이 켜져 있어야 자동 백업이 돌아요.</p>
 
   {#if problem}
     <p class="problem small">{problem}</p>

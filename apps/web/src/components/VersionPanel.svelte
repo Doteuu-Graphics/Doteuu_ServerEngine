@@ -136,7 +136,6 @@
     <div class="actions">
       <button onclick={checkNow} disabled={checking}>{checking ? '확인하는 중…' : '새 버전 확인'}</button>
     </div>
-    <p class="muted small">새 버전 확인은 누를 때만 공식 사이트에 물어봐요.</p>
   {/if}
 
   {#if error}

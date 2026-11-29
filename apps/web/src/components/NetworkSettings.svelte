@@ -54,9 +54,11 @@
   {/if}
 
   {#if settings}
-    <p class="muted small">
-      공유기에서 이 PC로 포워딩한 범위를 입력하세요 (TCP/UDP, 외부·내부 같은 번호).
-      비공개 서버는 {settings.localBlock.start}–{settings.localBlock.end}를 쓰므로 이 범위는 포워딩하지 마세요.
+    <p
+      class="desc"
+      title={`TCP/UDP, 외부·내부 같은 번호. 비공개 서버는 ${settings.localBlock.start}–${settings.localBlock.end}를 쓰므로 그 범위는 포워딩하지 마세요.`}
+    >
+      공유기에서 이 PC로 포워딩한 범위예요
     </p>
     <form onsubmit={(e) => { e.preventDefault(); save(); }}>
       <div class="row">

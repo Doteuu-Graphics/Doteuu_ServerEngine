@@ -102,8 +102,6 @@
     </div>
     <button onclick={onOpenConsole}>콘솔 보기</button>
   </section>
-{:else}
-  <p class="muted small stopped">서버가 꺼져 있어요. 시작하면 위 주소로 접속할 수 있어요.</p>
 {/if}
 
 <details class="panel">

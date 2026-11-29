@@ -138,7 +138,6 @@
 
   <form class="panel" onsubmit={rename}>
     <h2>서버 이름</h2>
-    <p class="muted small">앱과 게임 서버 목록에 함께 표시돼요.</p>
     <div class="row">
       <input
         aria-label="서버 이름"
@@ -170,20 +169,23 @@
 
   {#if run}
     <section class="panel">
-      <h2>자동 재시작</h2>
-      <p class="muted small">
-        서버가 비정상 종료되면 5초, 15초, 45초처럼 간격을 늘려 다시 시작해요. 직접 정지한 경우에는 시작하지 않아요.
-      </p>
-      <label class="check">
+      <div class="panel-head">
+        <div class="grow">
+          <h2>자동 재시작</h2>
+          <p class="desc" title="5초, 15초, 45초처럼 간격을 늘려 다시 시작해요. 직접 정지한 경우에는 시작하지 않아요.">
+            비정상 종료되면 다시 시작해요
+          </p>
+        </div>
         <input
           type="checkbox"
+          class="switch"
+          aria-label="비정상 종료 시 자동으로 다시 시작"
           checked={run.restartOnCrash}
           disabled={savingRun}
           onchange={(e) => saveRun({ ...run!, restartOnCrash: e.currentTarget.checked })}
         />
-        <span>비정상 종료 시 자동으로 다시 시작</span>
-      </label>
-      <label class="count">
+      </div>
+      <label class="count" title="10분 이상 정상으로 실행된 뒤의 종료는 새 문제로 보고 횟수를 처음부터 세요.">
         <span class="small">연속 재시작 최대 횟수</span>
         <select
           value={run.maxRestarts}
@@ -195,7 +197,6 @@
           {/each}
         </select>
       </label>
-      <p class="muted small">10분 이상 정상으로 실행된 뒤의 종료는 새 문제로 보고 횟수를 처음부터 세요.</p>
     </section>
   {/if}
 
@@ -205,24 +206,24 @@
 
   {#if store.info?.canOpenFolder}
     <section class="panel">
-      <h2>서버 폴더</h2>
-      <p class="muted small">월드, 설정, 애드온 파일을 파일 탐색기에서 직접 볼 수 있어요.</p>
-      <div>
+      <div class="panel-head">
+        <h2 class="grow">서버 폴더</h2>
         <button onclick={openFolder} disabled={opening}>{opening ? '여는 중…' : '폴더 열기'}</button>
       </div>
     </section>
   {/if}
 
   <section class="panel danger-zone">
-    <h2>서버 삭제</h2>
-    {#if !stopped}
-      <p class="muted small">실행 중인 서버는 삭제할 수 없어요. 먼저 서버를 정지해 주세요.</p>
-    {:else if !deleteOpen}
-      <p class="muted small">서버 파일과 월드를 이 기기에서 지워요.</p>
-      <div>
-        <button class="danger-text" onclick={() => (deleteOpen = true)}>서버 삭제…</button>
+    {#if !stopped || !deleteOpen}
+      <div class="panel-head">
+        <div class="grow">
+          <h2>서버 삭제</h2>
+          <p class="desc">{stopped ? '서버 파일과 월드를 이 기기에서 지워요' : '먼저 서버를 정지해 주세요'}</p>
+        </div>
+        <button class="danger-text" disabled={!stopped} onclick={() => (deleteOpen = true)}>삭제…</button>
       </div>
     {:else}
+      <h2>서버 삭제</h2>
       <form class="confirm" onsubmit={remove}>
         <label class="check">
           <input type="checkbox" bind:checked={keepWorld} disabled={deleting} />
@@ -263,6 +264,11 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  /* 안에 든 패널 컴포넌트도 같은 간격으로 */
+  .manage > :global(.panel) {
+    margin-top: 0;
   }
 
   .banner {
