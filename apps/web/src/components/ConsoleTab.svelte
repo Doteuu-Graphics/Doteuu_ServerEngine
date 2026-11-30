@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { api, ApiError, type ConsoleLine, type InstanceSummary } from '../lib/api';
   import { friendlyError } from '../lib/labels';
+  import { isHarmlessWarning, isStackLine } from '../lib/logLine';
   import { store } from '../lib/store.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
@@ -24,11 +25,40 @@
   /** 콘솔에서 찾기: 입력하면 그 글자가 든 줄만 보여 준다 (대소문자 무시) */
   let query = $state('');
   let needle = $derived(query.trim().toLowerCase());
-  let lines = $derived.by(() => {
+  /** 알려진 무해한 경고와 그 스택을 펼쳐 보기 */
+  let showHarmless = $state(false);
+
+  interface Shown {
+    line: ConsoleLine;
+    /** 무해한 경고 머리 줄이면 접은 줄 수 */
+    folded?: number;
+  }
+
+  /** 무해한 경고의 스택 줄을 머리 줄 하나로 접는다 */
+  let folding = $derived.by(() => {
     void store.consoleVersion;
     const all = store.consoleLines(instance.id);
-    return needle ? all.filter((l) => l.text.toLowerCase().includes(needle)) : all;
+    const shown: Shown[] = [];
+    let harmless = 0;
+    let head: Shown | null = null;
+    for (const line of all) {
+      if (head && isStackLine(line.text)) {
+        head.folded = (head.folded ?? 0) + 1;
+        if (showHarmless) shown.push({ line });
+        continue;
+      }
+      head = null;
+      if (line.stream === 'stdout' && isHarmlessWarning(line.text)) {
+        harmless += 1;
+        head = { line, folded: 0 };
+        shown.push(head);
+        continue;
+      }
+      shown.push({ line });
+    }
+    return { shown, harmless };
   });
+  let lines = $derived(needle ? folding.shown.filter((l) => l.line.text.toLowerCase().includes(needle)) : folding.shown);
   let total = $derived(lines.length);
   let first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN));
   let last = $derived(Math.min(total, Math.ceil((scrollTop + height) / ROW) + OVERSCAN));
@@ -67,6 +97,7 @@
   }
 
   function lineClass(l: ConsoleLine): string {
+    if (l.stream === 'stdout' && isHarmlessWarning(l.text)) return 'harmless';
     if (l.stream !== 'stdout') return l.stream;
     if (l.text.includes(' ERROR]')) return 'error';
     if (l.text.includes(' WARN]')) return 'warn';
@@ -75,7 +106,8 @@
 
   async function send() {
     const command = input.trim();
-    if (!command || !canSend) return;
+    // 한글 입력 중 Enter는 입력 확정과 보내기가 겹쳐 두 번 올 수 있다
+    if (!command || !canSend || sending) return;
     sending = true;
     sendError = null;
     try {
@@ -123,6 +155,16 @@
     {#if needle}
       <span class="muted small" role="status">{total.toLocaleString('ko-KR')}줄 찾음</span>
     {/if}
+    {#if folding.harmless > 0}
+      <button
+        class="small-btn harmless-toggle"
+        aria-pressed={showHarmless}
+        title="일부 Windows에서 늘 나오는 시스템 정보 경고예요. 서버 동작에는 영향이 없어요."
+        onclick={() => (showHarmless = !showHarmless)}
+      >
+        {showHarmless ? '무해한 경고 접기' : `무해한 경고 ${folding.harmless}개 접힘`}
+      </button>
+    {/if}
   </div>
 
   <div
@@ -135,9 +177,9 @@
   >
     <div class="spacer" style:height="{total * ROW}px">
       <div class="rows" style:transform="translateY({first * ROW}px)">
-        {#each visible as line (line.seq)}
+        {#each visible as { line, folded } (line.seq)}
           <div class="row {lineClass(line)}" style:height="{ROW}px" title={line.time}>
-            {line.stream === 'command' ? `> ${line.text}` : line.text}
+            {line.stream === 'command' ? `> ${line.text}` : line.text}{#if folded && !showHarmless}<span class="fold"> · 무해한 경고, 자세한 내용 {folded}줄 접음</span>{/if}
           </div>
         {/each}
       </div>
@@ -231,6 +273,13 @@
   .row.warn {
     color: var(--console-warn);
   }
+  .row.harmless {
+    color: var(--console-text);
+    opacity: 0.5;
+  }
+  .fold {
+    font-style: italic;
+  }
 
   .empty {
     position: absolute;
@@ -253,6 +302,10 @@
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+
+  .harmless-toggle {
+    margin-left: auto;
   }
 
   .find input {

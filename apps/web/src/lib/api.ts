@@ -412,6 +412,8 @@ export interface LogQuery {
   player?: string;
   /** 쉼표로 구분, 점으로 끝나면 앞부분이 같은 종류 */
   action?: string;
+  /** 서버 로그 분류 (쉼표로 구분): chat, connection, death, command, advancement, server, problem, other */
+  topic?: string;
   x?: number | null;
   z?: number | null;
   radius?: number | null;

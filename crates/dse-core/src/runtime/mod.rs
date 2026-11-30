@@ -12,6 +12,7 @@ mod conpty;
 pub mod history;
 #[cfg(windows)]
 mod job;
+pub mod logline;
 pub mod players;
 mod process;
 pub mod recovery;

@@ -20,6 +20,7 @@ use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
     events::EngineEvent,
+    runtime::logline,
     logstore::{DEFAULT_SCAN_BUDGET, LogEntry, LogKind, LogPage, LogRange, LogScan, LogSink, LogWatch},
     util::BackgroundPriority,
 };
@@ -49,6 +50,9 @@ pub struct ReadLogs {
     /// 쉼표로 구분한 종류(`block.break,item.`). 점으로 끝나면 그 이름으로 시작하는 종류 전부.
     #[serde(default)]
     pub action: Option<String>,
+    /// 서버 로그 분류(쉼표로 구분): `chat`, `connection`, `death`, `command`, `advancement`, `server`, `problem`, `other`
+    #[serde(default)]
+    pub topic: Option<String>,
     /// 좌표 필터 (활동 로그). x·z를 중심으로 `radius` 블록 안.
     #[serde(default)]
     pub x: Option<i64>,
@@ -70,6 +74,7 @@ impl ReadLogs {
             q: None,
             player: None,
             action: None,
+            topic: None,
             x: None,
             z: None,
             radius: None,
@@ -89,6 +94,8 @@ struct Matcher {
     q: Option<String>,
     player: Option<String>,
     actions: Vec<String>,
+    /// 서버 로그 분류
+    topics: Vec<&'static str>,
     near: Option<(i64, i64, i64)>,
 }
 
@@ -124,6 +131,16 @@ impl Matcher {
         if actions.len() > MAX_ACTIONS || actions.iter().any(|a| a.len() > 64) {
             return Err(CoreError::InvalidInput("too many or too long actions".into()));
         }
+        let mut topics = Vec::new();
+        for topic in trimmed(req.topic.as_ref()).map(|list| list.split(',').map(str::trim)).into_iter().flatten() {
+            if topic.is_empty() {
+                continue;
+            }
+            match logline::TOPICS.iter().find(|t| **t == topic) {
+                Some(t) => topics.push(*t),
+                None => return Err(CoreError::InvalidInput(format!("unknown log topic: {topic}"))),
+            }
+        }
         let near = match (req.x, req.z) {
             (Some(x), Some(z)) => {
                 let radius = req.radius.unwrap_or(DEFAULT_RADIUS);
@@ -145,6 +162,7 @@ impl Matcher {
             q: q.map(str::to_lowercase),
             player: player.map(str::to_lowercase),
             actions,
+            topics,
             near,
         })
     }
@@ -163,6 +181,12 @@ impl Matcher {
             && !self.actions.iter().any(|a| entry.s == *a || (a.ends_with('.') && entry.s.starts_with(a.as_str())))
         {
             return false;
+        }
+        if !self.topics.is_empty() && self.kind == LogKind::Server {
+            let topic = logline::read(&entry.s, entry.m.as_deref().unwrap_or("")).topic;
+            if !self.topics.contains(&topic) {
+                return false;
+            }
         }
         if let Some((x, z, radius)) = self.near {
             let at = entry.d.as_ref().and_then(|d| d.get("at")).and_then(Value::as_array);
@@ -470,7 +494,7 @@ impl Engine {
                 "format": if req.format == ExportFormat::Text { "text" } else { "jsonl" },
                 "since": req.filter.since,
                 "until": req.filter.until,
-                "filtered": matcher.q.is_some() || matcher.player.is_some() || !matcher.actions.is_empty() || matcher.near.is_some(),
+                "filtered": matcher.q.is_some() || matcher.player.is_some() || !matcher.actions.is_empty() || !matcher.topics.is_empty() || matcher.near.is_some(),
             }),
         );
         Ok(ExportTicket { ticket, file_name })
@@ -593,6 +617,19 @@ mod tests {
         let m = Matcher::new(&s).unwrap();
         assert!(m.keep(&entry("stdout", None, Some("Player connected: ALEX, xuid: 1"), None)));
         assert!(!m.keep(&entry("stdout", None, Some("Server started."), None)));
+    }
+
+    #[test]
+    fn server_lines_filter_by_topic() {
+        let mut r = req(LogKind::Server);
+        r.topic = Some("chat, death".into());
+        let m = Matcher::new(&r).unwrap();
+        assert!(m.keep(&entry("stdout", None, Some("[12:00:00 INFO]: <Steve> hi"), None)));
+        assert!(m.keep(&entry("stdout", None, Some("[12:00:00 INFO]: Steve was slain by Zombie"), None)));
+        assert!(!m.keep(&entry("stdout", None, Some("[12:00:00 INFO]: Steve joined the game"), None)));
+        assert!(!m.keep(&entry("engine", None, Some("서버를 시작했어요"), None)));
+        r.topic = Some("chat,nope".into());
+        assert!(Matcher::new(&r).is_err());
     }
 
     #[test]
