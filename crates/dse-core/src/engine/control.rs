@@ -137,6 +137,7 @@ impl Engine {
         if active.is_empty() {
             self.histories.flush();
             self.logs.flush();
+            self.stop_database_quietly().await;
             return;
         }
         tracing::info!("stopping {} running server(s)", active.len());
@@ -156,6 +157,8 @@ impl Engine {
         }
         self.histories.flush();
         self.logs.flush();
+        // 서버들이 DB에 쓸 것을 다 쓴 뒤에 끈다
+        self.stop_database_quietly().await;
     }
 
     /// 외부 접속 진단. 공인 IP 조회로 외부 요청이 나가므로 사용자가 요청할 때만 실행한다.
@@ -220,6 +223,10 @@ impl Engine {
 
     /// 인스턴스 종류에 맞는 실행 방법
     pub(super) fn launch_spec(&self, id: &InstanceId) -> CoreResult<LaunchSpec> {
+        // 공유 DB에 연결한 플러그인 설정을 지금 값으로 맞춘다 (실패해도 서버는 시작한다)
+        if let Err(e) = self.apply_database_links(id) {
+            tracing::warn!("database settings for {id} were not applied: {e}");
+        }
         let (kind, restart, software, java) = self
             .instances
             .read()

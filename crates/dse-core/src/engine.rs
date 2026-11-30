@@ -7,6 +7,8 @@ mod collector;
 mod control;
 mod create;
 mod create_java;
+mod database;
+mod database_links;
 mod java_players;
 mod network;
 mod discord;
@@ -54,6 +56,8 @@ pub use collector::{CollectorCategory, CollectorStatus, UpdateCollector};
 pub use control::{CONSOLE_PAGE_MAX, STOP_GRACE};
 pub use create_java::{CreateJavaRequest, JavaDefaults, JavaRuntimeStatus, UpdateJavaRuntime};
 pub use network::{CreateNetworkRequest, NetworkServerSpec, NetworkView};
+pub use database::{DatabaseInfo, DatabaseStatus, DbCredentials, QueryResult, RunQuery};
+pub use database_links::{DatabaseLinks, SetDatabaseLink};
 pub use publisher::{LinkRequest, ManifestCheck, PlannedFile};
 pub use java_players::{JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted};
 pub use discord::{AddDiscordWebhook, DiscordTestResult, DiscordWebhookView, UpdateDiscordWebhook};
@@ -164,6 +168,8 @@ pub struct Engine {
     /// 예약 재시작 실행기를 깨운다
     restart_wake: Arc<tokio::sync::Notify>,
     restart_state: Mutex<restart_schedule::RestartState>,
+    /// 공유 데이터베이스(MariaDB) 프로세스
+    database: tokio::sync::Mutex<database::DbProcess>,
     /// Google Drive 연결 (로그인 대기, 접근 토큰, 폴더)
     google: cloud::GoogleState,
 }
@@ -291,6 +297,7 @@ impl Engine {
             reset_state: Mutex::default(),
             restart_wake: Arc::default(),
             restart_state: Mutex::default(),
+            database: tokio::sync::Mutex::default(),
             google: cloud::GoogleState::default(),
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),

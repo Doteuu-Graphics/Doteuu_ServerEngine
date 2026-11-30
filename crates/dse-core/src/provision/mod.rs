@@ -5,6 +5,7 @@ pub mod bedrock;
 pub mod java;
 pub mod java_players;
 pub mod manifest;
+pub mod mariadb;
 pub mod network;
 pub mod permissions;
 pub mod ports;

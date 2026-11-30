@@ -26,7 +26,7 @@ use axum::{
 use dse_core::{
     LinkRequest, ManifestCheck,
     AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, SaveServerFile, ServerFile, ServerFileEntry, InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
-    UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
+    UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, DatabaseInfo, DatabaseLinks, DatabaseStatus, DbCredentials, QueryResult, RunQuery, SetDatabaseLink, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
     InstanceId, InstanceSummary, NetworkSettings, PlayerActionRequest, PlayerActionResult,
@@ -129,6 +129,24 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/world-reset/run", post(run_world_reset))
         .route("/instances/{id}/restart-schedule", get(restart_schedule).put(update_restart_schedule))
         .route("/instances/{id}/files", get(server_files))
+        .route("/database", get(database_status))
+        .route("/database/install", post(install_database))
+        .route("/database/start", post(start_database))
+        .route("/database/stop", post(stop_database))
+        .route("/database/auto-start", put(database_auto_start))
+        .route("/database/credentials", get(database_credentials))
+        .route("/database/db/{db}", axum::routing::delete(drop_database))
+        .route("/database/db/{db}/password", post(database_password))
+        .route("/database/db/{db}/tables", get(database_tables))
+        .route("/database/db/{db}/query", post(database_query))
+        .route("/database/db/{db}/dump", post(database_dump))
+        .route("/database/db/{db}/dumps", get(database_dumps))
+        .route("/database/db/{db}/restore", post(database_restore))
+        .route("/instances/{id}/database", post(create_server_database))
+        .route(
+            "/instances/{id}/database/links",
+            get(database_links).put(set_database_link),
+        )
         .route("/instances/{id}/plugin-store/search", get(search_plugins))
         .route("/instances/{id}/plugin-store/projects/{project}/versions", get(plugin_versions))
         .route("/instances/{id}/plugin-store/install", post(install_plugin))
@@ -757,6 +775,167 @@ async fn update_restart_schedule(
 ) -> ApiResult<Json<RestartScheduleView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_restart_schedule(&who, &id, body)?))
+}
+
+#[derive(serde::Deserialize)]
+struct DbQuery {
+    #[serde(default)]
+    db: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct DumpFile {
+    file: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Toggle {
+    enabled: bool,
+}
+
+async fn database_status(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<DatabaseStatus>> {
+    Ok(Json(state.engine.database_status(&who).await?))
+}
+
+async fn install_database(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(state.engine.install_database(&who)?),
+    ))
+}
+
+async fn start_database(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<DatabaseStatus>> {
+    Ok(Json(state.engine.start_database(&who).await?))
+}
+
+async fn stop_database(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<DatabaseStatus>> {
+    Ok(Json(state.engine.stop_database(&who).await?))
+}
+
+async fn database_auto_start(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<Toggle>,
+) -> ApiResult<StatusCode> {
+    state.engine.set_database_auto_start(&who, body.enabled)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn database_credentials(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Query(q): Query<DbQuery>,
+) -> ApiResult<Json<DbCredentials>> {
+    Ok(Json(
+        state.engine.database_credentials(&who, q.db.as_deref())?,
+    ))
+}
+
+async fn database_password(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+) -> ApiResult<StatusCode> {
+    state.engine.reset_database_password(&who, &db).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn drop_database(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+) -> ApiResult<StatusCode> {
+    state.engine.drop_database(&who, &db).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn database_tables(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+) -> ApiResult<Json<QueryResult>> {
+    Ok(Json(state.engine.database_tables(&who, &db).await?))
+}
+
+async fn database_query(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+    Json(body): Json<RunQuery>,
+) -> ApiResult<Json<QueryResult>> {
+    Ok(Json(
+        state.engine.run_database_query(&who, &db, body).await?,
+    ))
+}
+
+async fn database_dump(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let file = state.engine.dump_database(&who, &db).await?;
+    Ok(Json(serde_json::json!({ "file": file })))
+}
+
+async fn database_dumps(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+) -> ApiResult<Json<Vec<(String, u64)>>> {
+    Ok(Json(state.engine.database_dumps(&who, &db)?))
+}
+
+async fn database_restore(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(db): Path<String>,
+    Json(body): Json<DumpFile>,
+) -> ApiResult<StatusCode> {
+    state
+        .engine
+        .restore_database_dump(&who, &db, &body.file)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_server_database(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<DatabaseInfo>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.create_server_database(&who, &id).await?))
+}
+
+async fn database_links(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<DatabaseLinks>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.database_links(&who, &id)?))
+}
+
+async fn set_database_link(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<SetDatabaseLink>,
+) -> ApiResult<Json<DatabaseLinks>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_database_link(&who, &id, body)?))
 }
 
 #[derive(serde::Deserialize)]

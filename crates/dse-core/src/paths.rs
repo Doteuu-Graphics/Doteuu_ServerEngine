@@ -114,6 +114,15 @@ impl DataRoot {
         self.root.join("runtimes").join("java")
     }
 
+    /// 공유 데이터베이스(MariaDB)의 데이터·설정·덤프
+    pub fn database_dir(&self) -> PathBuf {
+        self.root.join("database")
+    }
+
+    pub fn mariadb_runtimes_dir(&self) -> PathBuf {
+        self.root.join("runtimes").join("mariadb")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join("logs")
     }

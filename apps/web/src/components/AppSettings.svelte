@@ -9,6 +9,7 @@
   import BackupEncryptionPanel from './BackupEncryptionPanel.svelte';
   import GoogleDrivePanel from './GoogleDrivePanel.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
+  import DatabaseSettings from './DatabaseSettings.svelte';
 
   let { section }: { section: SettingsSection } = $props();
 
@@ -112,6 +113,8 @@
     {/if}
   {:else if section === 'network'}
     <NetworkSettings />
+  {:else if section === 'database'}
+    <DatabaseSettings />
   {:else if section === 'services'}
     <ExternalServices />
     <GoogleDrivePanel />

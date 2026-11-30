@@ -683,6 +683,51 @@ export interface BackupSchedule {
   cloudKeepLast: number;
 }
 
+/** 공유 데이터베이스 (MariaDB) */
+export interface DatabaseInfo {
+  name: string;
+  ownerKind: 'network' | 'server';
+  ownerId: string;
+  ownerName: string;
+  user: string;
+  sizeBytes: number;
+  tables: number;
+}
+
+export interface DatabaseStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  running: boolean;
+  host: string;
+  port: number | null;
+  adminUser: string;
+  autoStart: boolean;
+  databases: DatabaseInfo[];
+}
+
+export interface DbCredentials {
+  host: string;
+  port: number;
+  database: string | null;
+  user: string;
+  password: string;
+  jdbcUrl: string;
+}
+
+export interface QueryResult {
+  columns: string[];
+  rows: string[][];
+  truncated: boolean;
+}
+
+export interface DatabaseLinks {
+  database: string;
+  ownerKind: 'network' | 'server';
+  ownerName: string;
+  plugins: { id: string; name: string; servers: { instanceId: string; name: string; present: boolean; linked: boolean }[] }[];
+}
+
 /** Modrinth 플러그인 찾기 */
 export interface PluginHit {
   projectId: string;
@@ -1043,6 +1088,23 @@ export const api = {
   setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
   verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),
   clearBackupPassword: () => request<BackupEncryptionStatus>('/backup/encryption', { method: 'DELETE' }),
+  databaseStatus: () => request<DatabaseStatus>('/database'),
+  installDatabase: () => post<TaskInfo>('/database/install'),
+  startDatabase: () => post<DatabaseStatus>('/database/start'),
+  stopDatabase: () => post<DatabaseStatus>('/database/stop'),
+  setDatabaseAutoStart: (enabled: boolean) => put<void>('/database/auto-start', { enabled }),
+  databaseCredentials: (db?: string) => request<DbCredentials>(`/database/credentials${db ? `?db=${encodeURIComponent(db)}` : ''}`),
+  resetDatabasePassword: (db: string) => post<void>(`/database/db/${encodeURIComponent(db)}/password`),
+  dropDatabase: (db: string) => request<void>(`/database/db/${encodeURIComponent(db)}`, { method: 'DELETE' }),
+  databaseTables: (db: string) => request<QueryResult>(`/database/db/${encodeURIComponent(db)}/tables`),
+  databaseQuery: (db: string, sql: string) => post<QueryResult>(`/database/db/${encodeURIComponent(db)}/query`, { sql }),
+  dumpDatabase: (db: string) => post<{ file: string }>(`/database/db/${encodeURIComponent(db)}/dump`),
+  databaseDumps: (db: string) => request<[string, number][]>(`/database/db/${encodeURIComponent(db)}/dumps`),
+  restoreDatabase: (db: string, file: string) => post<void>(`/database/db/${encodeURIComponent(db)}/restore`, { file }),
+  createServerDatabase: (i: string) => post<DatabaseInfo>(`/instances/${id(i)}/database`),
+  databaseLinks: (i: string) => request<DatabaseLinks>(`/instances/${id(i)}/database/links`),
+  setDatabaseLink: (i: string, plugin: string, enabled: boolean) =>
+    put<DatabaseLinks>(`/instances/${id(i)}/database/links`, { plugin, enabled }),
   searchPlugins: (i: string, q: string) =>
     request<{ hits: PluginHit[]; total: number }>(`/instances/${id(i)}/plugin-store/search?q=${encodeURIComponent(q)}`),
   pluginVersions: (i: string, project: string) =>

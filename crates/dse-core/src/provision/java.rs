@@ -509,7 +509,7 @@ fn invalid_archive(path: &Path, e: impl std::fmt::Display) -> CoreError {
     CoreError::InvalidFile { path: path.to_owned(), message: format!("invalid Java runtime archive: {e}") }
 }
 
-fn extract_zip_stripped(archive: &Path, dest: &Path) -> CoreResult<()> {
+pub(crate) fn extract_zip_stripped(archive: &Path, dest: &Path) -> CoreResult<()> {
     let file = fs::File::open(archive).map_err(|e| CoreError::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| invalid_archive(archive, e))?;
     fs::create_dir_all(dest).map_err(|e| CoreError::io(dest, e))?;
@@ -563,7 +563,7 @@ fn link_stays_inside(link: &Path, target: &Path) -> bool {
     true
 }
 
-fn extract_tar_gz_stripped(archive: &Path, dest: &Path) -> CoreResult<()> {
+pub(crate) fn extract_tar_gz_stripped(archive: &Path, dest: &Path) -> CoreResult<()> {
     let file = fs::File::open(archive).map_err(|e| CoreError::io(archive, e))?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
     fs::create_dir_all(dest).map_err(|e| CoreError::io(dest, e))?;

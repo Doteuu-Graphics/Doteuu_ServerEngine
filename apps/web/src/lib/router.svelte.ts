@@ -16,7 +16,7 @@ export type ServerSection =
   | 'network'
   | 'backup'
   | 'manage';
-export type SettingsSection = 'appearance' | 'network' | 'services' | 'about';
+export type SettingsSection = 'appearance' | 'network' | 'database' | 'services' | 'about';
 
 /** 베드락 전용 화면 (자바는 M6-d 이후) */
 const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning'];
@@ -62,6 +62,7 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixe
 export const SETTINGS_MENU: { id: SettingsSection; label: string; icon: string; pixel: PixelIconName }[] = [
   { id: 'appearance', label: '화면', icon: 'appearance', pixel: 'sun' },
   { id: 'network', label: '네트워크', icon: 'network', pixel: 'globe' },
+  { id: 'database', label: '데이터베이스', icon: 'archive', pixel: 'chest' },
   { id: 'services', label: '외부 서비스', icon: 'link', pixel: 'bell' },
   { id: 'about', label: '정보', icon: 'info', pixel: 'scroll' },
 ];
