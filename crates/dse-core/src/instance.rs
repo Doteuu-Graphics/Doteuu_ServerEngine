@@ -262,6 +262,102 @@ pub struct BackupPolicy {
     pub last_signature: Option<u64>,
 }
 
+/// 월드 주기 초기화 예약 (야생 서버). 시각은 유닉스 초, 예약 시각은 `utc_offset_minutes` 기준 지역 시각.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct WorldResetPolicy {
+    /// `off`, `weekly`(`every_weeks`주마다 `weekday`), `monthly`(매달 `day_of_month`)
+    #[serde(default = "default_schedule")]
+    pub schedule: String,
+    /// 0=월요일 … 6=일요일
+    #[serde(default)]
+    pub weekday: u8,
+    #[serde(default = "default_every_weeks")]
+    pub every_weeks: u32,
+    /// 1~28일 (모든 달에 있는 날)
+    #[serde(default = "default_day_of_month")]
+    pub day_of_month: u8,
+    #[serde(default = "default_reset_at")]
+    pub at_minutes: u32,
+    #[serde(default)]
+    pub utc_offset_minutes: i32,
+    /// `random`(새 시드), `keep`(같은 시드로 새로 생성), `fixed`(`fixed_seed`)
+    #[serde(default = "default_seed_mode")]
+    pub seed: String,
+    #[serde(default)]
+    pub fixed_seed: String,
+    /// 실행 중이면 초기화 몇 분 전에 게임 안에 알릴지 (큰 것부터)
+    #[serde(default = "default_warn_minutes")]
+    pub warn_minutes: Vec<u32>,
+    /// 치운 예전 월드를 몇 개까지 남길지 (0이면 백업만 남기고 지운다)
+    #[serde(default = "default_keep_old_worlds")]
+    pub keep_old_worlds: u32,
+    /// 예약을 켜거나 바꾼 시각 — 첫 실행의 기준
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// 마지막 초기화 시각 (예약·직접 실행 모두)
+    #[serde(default)]
+    pub last_run: Option<u64>,
+    /// `ok`, `failed`
+    #[serde(default)]
+    pub last_result: Option<String>,
+    /// 마지막 초기화에 쓴 시드
+    #[serde(default)]
+    pub last_seed: Option<String>,
+}
+
+fn default_every_weeks() -> u32 {
+    1
+}
+
+fn default_day_of_month() -> u8 {
+    1
+}
+
+fn default_reset_at() -> u32 {
+    6 * 60
+}
+
+fn default_seed_mode() -> String {
+    "random".into()
+}
+
+fn default_warn_minutes() -> Vec<u32> {
+    vec![10, 5, 1]
+}
+
+fn default_keep_old_worlds() -> u32 {
+    1
+}
+
+impl Default for WorldResetPolicy {
+    fn default() -> Self {
+        Self {
+            schedule: default_schedule(),
+            weekday: 0,
+            every_weeks: default_every_weeks(),
+            day_of_month: default_day_of_month(),
+            at_minutes: default_reset_at(),
+            utc_offset_minutes: 0,
+            seed: default_seed_mode(),
+            fixed_seed: String::new(),
+            warn_minutes: default_warn_minutes(),
+            keep_old_worlds: default_keep_old_worlds(),
+            since: None,
+            last_run: None,
+            last_result: None,
+            last_seed: None,
+        }
+    }
+}
+
+impl WorldResetPolicy {
+    /// 한 번도 쓰지 않았으면 `instance.toml`에 적지 않는다
+    pub fn is_unused(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl Default for BackupPolicy {
     fn default() -> Self {
         Self {
@@ -377,6 +473,9 @@ pub struct InstanceManifest {
     pub eula: Option<EulaConsent>,
     #[serde(default)]
     pub backup: BackupPolicy,
+    /// 월드 주기 초기화 (야생 서버)
+    #[serde(default, skip_serializing_if = "WorldResetPolicy::is_unused")]
+    pub world_reset: WorldResetPolicy,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_players: Vec<KnownPlayer>,
     #[serde(default, skip_serializing_if = "CollectorConfig::is_unset")]
@@ -441,6 +540,7 @@ impl InstanceManifest {
             run: RunConfig::default(),
             eula: None,
             backup: BackupPolicy::default(),
+            world_reset: WorldResetPolicy::default(),
             known_players: Vec::new(),
             collector: CollectorConfig::default(),
             events: None,

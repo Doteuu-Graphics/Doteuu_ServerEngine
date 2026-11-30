@@ -29,6 +29,8 @@ pub enum TaskKind {
     CreateNetwork,
     /// 연결한 배포의 서버 명세 적용 (M7)
     ApplyManifest,
+    /// 월드 주기 초기화
+    WorldReset,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -61,6 +63,10 @@ pub enum TaskStep {
     Upload,
     /// 받은 백업의 암호를 푼다
     Decrypt,
+    /// 게임 안에 미리 알리고 기다린다
+    Countdown,
+    /// 저장하고 서버를 멈춘다
+    StopServer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

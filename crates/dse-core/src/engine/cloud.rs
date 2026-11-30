@@ -295,6 +295,7 @@ impl Engine {
                     Some("scheduled") => BackupReason::Scheduled,
                     Some("beforeRestore") => BackupReason::BeforeRestore,
                     Some("beforeUpdate") => BackupReason::BeforeUpdate,
+                    Some("beforeReset") => BackupReason::BeforeReset,
                     _ => BackupReason::Manual,
                 };
                 Some(CloudBackup {

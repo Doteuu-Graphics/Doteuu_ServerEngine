@@ -63,6 +63,8 @@ pub enum BackupReason {
     Scheduled,
     /// 서버 버전 업데이트 직전의 현재 상태
     BeforeUpdate,
+    /// 월드 초기화 직전의 월드
+    BeforeReset,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -194,8 +194,10 @@ impl Engine {
         Ok(record.manifest.backup.clone())
     }
 
-    /// 예약 백업 실행기. 셸이 엔진을 연 뒤 한 번 띄운다 (끝나지 않는다).
+    /// 예약 백업 실행기(와 월드 초기화 실행기). 셸이 엔진을 연 뒤 한 번 띄운다 (끝나지 않는다).
     pub async fn run_backup_scheduler(self: Arc<Self>) {
+        // 월드 초기화 예약도 같은 때 띄운다 (셸은 이 함수 하나만 부른다)
+        tokio::spawn(Arc::clone(&self).run_reset_scheduler());
         loop {
             let now = now_secs();
             let mut due = Vec::new();

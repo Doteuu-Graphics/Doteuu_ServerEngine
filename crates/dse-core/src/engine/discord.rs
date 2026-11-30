@@ -150,6 +150,9 @@ fn admin_label(kind: &str) -> &'static str {
         "server.updateFail" => "⚠ 서버 업데이트 실패",
         "cloud.upload" => "Google Drive에 백업 올림",
         "cloud.uploadFail" => "⚠ Google Drive 업로드 실패",
+        "world.reset" => "월드 초기화",
+        "world.resetFail" => "⚠ 월드 초기화 실패",
+        "world.resetSchedule" => "월드 초기화 예약 설정",
         _ => "관리 작업",
     }
 }
@@ -164,7 +167,7 @@ pub fn event_line(e: &EventItem) -> String {
     let (action, target): (String, Option<String>) = if e.admin {
         let target = match e.kind.as_str() {
             "console.command" => get("command").and_then(Value::as_str).map(str::to_owned),
-            "backup.fail" | "backup.restoreFail" | "server.updateFail" | "cloud.uploadFail" => get("error").and_then(Value::as_str).map(str::to_owned),
+            "backup.fail" | "backup.restoreFail" | "server.updateFail" | "cloud.uploadFail" | "world.resetFail" => get("error").and_then(Value::as_str).map(str::to_owned),
             "player.ban" | "player.unban" | "player.allowlist" => {
                 get("name").or_else(|| get("xuid")).and_then(Value::as_str).map(str::to_owned)
             }

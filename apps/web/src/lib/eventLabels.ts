@@ -95,6 +95,9 @@ export const ADMIN: Record<string, string> = {
   'skin.remove': '스킨 지우기',
   'skin.model': '스킨 팔 모양 변경',
   'logs.export': '로그 내보내기',
+  'world.reset': '월드 초기화',
+  'world.resetFail': '월드 초기화 실패',
+  'world.resetSchedule': '월드 초기화 예약 설정',
 };
 
 export interface EventText {

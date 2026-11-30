@@ -596,3 +596,59 @@ async fn backups_need_the_right_access() {
         Err(CoreError::Unsupported(_))
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn world_reset_backs_up_moves_the_world_and_restarts() {
+    let f = fixture(1024);
+    f.start().await;
+    let task = f
+        .engine
+        .run_world_reset(&Principal::LocalUi, &f.id, dse_core::RunWorldReset { warn: false })
+        .unwrap();
+    let done = f.finish(&task).await;
+    assert_eq!(done.state, TaskState::Succeeded, "{done:?}");
+    // the server was running, so it runs again
+    f.wait_status(InstanceStatus::Running).await;
+
+    // the old world sits aside, the server folder has no old level data
+    let aside_root = f.root.instances_dir().join(f.id.as_str()).join("world-reset");
+    let stamps: Vec<_> = std::fs::read_dir(&aside_root).unwrap().flatten().collect();
+    assert_eq!(stamps.len(), 1);
+    let moved = stamps[0].path().join("worlds").join(WORLD);
+    assert_eq!(std::fs::read(moved.join("level.dat")).unwrap(), b"level data");
+    assert!(!f.server.join("worlds").join(WORLD).join("level.dat").exists());
+
+    // a random seed was written and remembered, and a backup was made first
+    let props = std::fs::read_to_string(f.server.join("server.properties")).unwrap();
+    let seed = props.lines().find_map(|l| l.strip_prefix("level-seed=")).unwrap().trim().to_owned();
+    assert!(seed.parse::<i64>().is_ok(), "{props}");
+    let view = f.engine.world_reset(&Principal::LocalUi, &f.id).unwrap();
+    assert_eq!(view.last_seed.as_deref(), Some(seed.as_str()));
+    assert_eq!(view.last_result.as_deref(), Some("ok"));
+    let list = f.engine.list_backups(&Principal::LocalUi, &f.id).await.unwrap();
+    assert!(list.backups.iter().any(|b| b.reason == BackupReason::BeforeReset));
+
+    // agents may not reset worlds, and bad schedules are refused
+    let agent = Principal::Agent { token_id: "t".into() };
+    assert!(f.engine.run_world_reset(&agent, &f.id, dse_core::RunWorldReset { warn: false }).is_err());
+    let bad = dse_core::UpdateWorldReset {
+        schedule: "weekly".into(),
+        weekday: 9,
+        every_weeks: 1,
+        day_of_month: 1,
+        at_minutes: 360,
+        utc_offset_minutes: 540,
+        seed: "random".into(),
+        fixed_seed: String::new(),
+        warn_minutes: vec![10, 1],
+        keep_old_worlds: 1,
+    };
+    assert!(f.engine.update_world_reset(&Principal::LocalUi, &f.id, bad.clone()).is_err());
+    let view = f
+        .engine
+        .update_world_reset(&Principal::LocalUi, &f.id, dse_core::UpdateWorldReset { weekday: 2, ..bad })
+        .unwrap();
+    assert!(view.next_run_at.is_some());
+    assert_eq!(view.warn_minutes, [10, 1]);
+    assert_eq!(view.old_worlds.len(), 1);
+}

@@ -584,11 +584,13 @@ export type TaskStep =
   | 'safetyBackup'
   | 'encrypt'
   | 'upload'
-  | 'decrypt';
+  | 'decrypt'
+  | 'countdown'
+  | 'stopServer';
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork' | 'applyManifest';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork' | 'applyManifest' | 'worldReset';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -605,7 +607,7 @@ export interface BackupEntry {
   bytes: number;
   createdAt: string;
   mode: 'live' | 'stopped';
-  reason: 'manual' | 'beforeRestore' | 'scheduled' | 'beforeUpdate';
+  reason: 'manual' | 'beforeRestore' | 'scheduled' | 'beforeUpdate' | 'beforeReset';
   serverSoftware: 'included' | 'excluded';
   world: string | null;
   version: string | null;
@@ -653,7 +655,7 @@ export interface CloudBackup {
   backup: string;
   bytes: number | null;
   uploadedAt: string | null;
-  reason: 'manual' | 'beforeRestore' | 'scheduled' | 'beforeUpdate';
+  reason: 'manual' | 'beforeRestore' | 'scheduled' | 'beforeUpdate' | 'beforeReset';
   local: boolean;
 }
 
@@ -679,6 +681,35 @@ export interface BackupSchedule {
   includeServerSoftware: boolean;
   cloudUpload: boolean;
   cloudKeepLast: number;
+}
+
+/** 월드 주기 초기화 예약 (야생 서버) */
+export interface WorldResetSettings {
+  schedule: 'off' | 'weekly' | 'monthly';
+  /** 0=월요일 … 6=일요일 */
+  weekday: number;
+  everyWeeks: number;
+  /** 1~28 */
+  dayOfMonth: number;
+  atMinutes: number;
+  utcOffsetMinutes: number;
+  seed: 'random' | 'keep' | 'fixed';
+  fixedSeed: string;
+  /** 게임 안 예고 (분 전, 큰 것부터) */
+  warnMinutes: number[];
+  keepOldWorlds: number;
+}
+
+export interface WorldResetView extends WorldResetSettings {
+  supported: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastResult: 'ok' | 'failed' | null;
+  lastSeed: string | null;
+  /** 초기화할 월드 폴더 */
+  worlds: string[];
+  /** 남아 있는 예전 월드 */
+  oldWorlds: string[];
 }
 
 export interface BackupScheduleView extends BackupSchedule {
@@ -955,6 +986,9 @@ export const api = {
   setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
   verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),
   clearBackupPassword: () => request<BackupEncryptionStatus>('/backup/encryption', { method: 'DELETE' }),
+  worldReset: (i: string) => request<WorldResetView>(`/instances/${id(i)}/world-reset`),
+  updateWorldReset: (i: string, body: WorldResetSettings) => put<WorldResetView>(`/instances/${id(i)}/world-reset`, body),
+  runWorldReset: (i: string, warn: boolean) => post<TaskInfo>(`/instances/${id(i)}/world-reset/run`, { warn }),
   updateBackupSchedule: (i: string, body: BackupSchedule) =>
     put<BackupScheduleView>(`/instances/${id(i)}/backups/schedule`, body),
   restoreBackup: (

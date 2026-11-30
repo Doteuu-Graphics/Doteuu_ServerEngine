@@ -6,7 +6,10 @@
 
 use std::collections::HashSet;
 
-use crate::{CoreError, CoreResult, instance::BackupPolicy};
+use crate::{
+    CoreError, CoreResult,
+    instance::{BackupPolicy, WorldResetPolicy},
+};
 
 pub const SCHEDULES: [&str; 4] = ["off", "hourly", "daily", "weekly"];
 pub const EVERY_HOURS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
@@ -86,6 +89,105 @@ fn occurrence_after(p: &BackupPolicy, t: u64) -> Option<u64> {
 /// 1970-01-01(목요일)부터의 날 수 → 0=월요일 … 6=일요일
 fn weekday_of(day: i64) -> i64 {
     (day + 3).rem_euclid(7)
+}
+
+// ---------- 월드 주기 초기화 ----------
+
+pub const RESET_SCHEDULES: [&str; 3] = ["off", "weekly", "monthly"];
+pub const SEED_MODES: [&str; 3] = ["random", "keep", "fixed"];
+/// 게임 안 알림은 1시간 전까지, 여섯 번까지
+pub const MAX_WARN_MINUTES: u32 = 60;
+pub const MAX_WARNINGS: usize = 6;
+
+/// 초기화 예약 값이 올바른지
+pub fn validate_reset(p: &WorldResetPolicy) -> CoreResult<()> {
+    let bad = |m: &str| Err(CoreError::InvalidInput(m.into()));
+    if !RESET_SCHEDULES.contains(&p.schedule.as_str()) {
+        return bad("schedule must be off, weekly or monthly");
+    }
+    if p.weekday > 6 {
+        return bad("weekday must be 0 (Monday) to 6 (Sunday)");
+    }
+    if !(1..=8).contains(&p.every_weeks) {
+        return bad("every_weeks must be 1 to 8");
+    }
+    if !(1..=28).contains(&p.day_of_month) {
+        return bad("day of month must be 1 to 28");
+    }
+    if p.at_minutes >= 24 * 60 {
+        return bad("time of day is out of range");
+    }
+    if !(-14 * 60..=14 * 60).contains(&p.utc_offset_minutes) {
+        return bad("time zone offset is out of range");
+    }
+    if !SEED_MODES.contains(&p.seed.as_str()) {
+        return bad("seed must be random, keep or fixed");
+    }
+    if p.seed == "fixed" && !valid_seed(&p.fixed_seed) {
+        return bad("give a seed of 1 to 32 letters or digits");
+    }
+    if p.warn_minutes.len() > MAX_WARNINGS || p.warn_minutes.iter().any(|m| !(1..=MAX_WARN_MINUTES).contains(m)) {
+        return bad("warnings are 1 to 60 minutes before, at most 6");
+    }
+    if p.keep_old_worlds > 5 {
+        return bad("keep at most 5 old worlds");
+    }
+    Ok(())
+}
+
+/// `server.properties`에 그대로 넣을 수 있는 시드 (숫자나 글자, 줄바꿈·특수 문자 없음)
+pub fn valid_seed(seed: &str) -> bool {
+    let n = seed.chars().count();
+    (1..=32).contains(&n) && seed.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// 다음 초기화 시각. 꺼져 있으면 `None`. 엔진이 꺼져 있어 놓친 초기화는 늦게 하지 않고 다음 예약으로 넘긴다
+/// (예고 없이 엉뚱한 시각에 월드가 사라지지 않게).
+pub fn next_reset(p: &WorldResetPolicy, now: u64) -> Option<u64> {
+    if p.schedule == "off" {
+        return None;
+    }
+    let anchor = match (p.last_run, p.since) {
+        (Some(a), Some(b)) => a.max(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => now,
+    };
+    let mut next = reset_after(p, anchor)?;
+    // 격주 이상은 마지막 초기화 뒤 그만큼 건너뛴다
+    if p.schedule == "weekly" && p.last_run.is_some_and(|l| l >= p.since.unwrap_or(0)) {
+        next += u64::from(p.every_weeks.max(1) - 1) * 7 * DAY as u64;
+    }
+    if next + LATE_GRACE_SECS < now {
+        return reset_after(p, now);
+    }
+    Some(next)
+}
+
+/// `t` 다음(같은 시각 제외)의 첫 예약 시각
+fn reset_after(p: &WorldResetPolicy, t: u64) -> Option<u64> {
+    let offset = i64::from(p.utc_offset_minutes) * 60;
+    let local = t as i64 + offset;
+    let day = local.div_euclid(DAY);
+    let at = i64::from(p.at_minutes) * 60;
+    let candidate = match p.schedule.as_str() {
+        "weekly" => {
+            let ahead = (i64::from(p.weekday) - weekday_of(day)).rem_euclid(7);
+            let c = (day + ahead) * DAY + at;
+            if c <= local { c + 7 * DAY } else { c }
+        }
+        "monthly" => {
+            let (y, m, _) = crate::util::civil_from_days(day);
+            let this = crate::util::days_from_civil(y, m, u32::from(p.day_of_month)) * DAY + at;
+            if this > local {
+                this
+            } else {
+                let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+                crate::util::days_from_civil(ny, nm, u32::from(p.day_of_month)) * DAY + at
+            }
+        }
+        _ => return None,
+    };
+    u64::try_from(candidate - offset).ok()
 }
 
 /// 예약 백업 목록(이름, 만든 시각)에서 보관 정책으로 지울 이름. 가장 최근 것은 항상 남는다.
@@ -273,5 +375,57 @@ mod tests {
         assert!(kept.len() >= 4 + 6 && kept.len() <= 4 + 6 + 3, "{kept:?}");
         // 빈 목록
         assert!(to_delete(&[], &p).is_empty());
+    }
+    fn reset(schedule: &str) -> WorldResetPolicy {
+        WorldResetPolicy { schedule: schedule.into(), ..WorldResetPolicy::default() }
+    }
+
+    #[test]
+    fn weekly_reset_lands_on_the_weekday_and_time() {
+        // 2026-11-30 is a Monday; 06:00 UTC+9 that day
+        let monday = crate::util::days_from_civil(2026, 11, 30) as u64 * 86_400;
+        let mut p = reset("weekly");
+        p.weekday = 2; // Wednesday
+        p.at_minutes = 6 * 60;
+        p.utc_offset_minutes = 540;
+        p.since = Some(monday);
+        let next = next_reset(&p, monday).unwrap();
+        let wednesday_6_kst = monday + 2 * 86_400 + 6 * 3600 - 9 * 3600;
+        assert_eq!(next, wednesday_6_kst);
+        // every two weeks after a reset
+        p.every_weeks = 2;
+        p.last_run = Some(wednesday_6_kst);
+        assert_eq!(next_reset(&p, wednesday_6_kst + 60).unwrap(), wednesday_6_kst + 14 * 86_400);
+    }
+
+    #[test]
+    fn monthly_reset_rolls_into_next_month_and_year() {
+        let p = WorldResetPolicy { day_of_month: 1, at_minutes: 0, ..reset("monthly") };
+        let dec_15 = crate::util::days_from_civil(2026, 12, 15) as u64 * 86_400;
+        let jan_1 = crate::util::days_from_civil(2027, 1, 1) as u64 * 86_400;
+        assert_eq!(next_reset(&WorldResetPolicy { since: Some(dec_15), ..p.clone() }, dec_15), Some(jan_1));
+    }
+
+    #[test]
+    fn missed_resets_wait_for_the_next_one() {
+        let start = crate::util::days_from_civil(2026, 11, 30) as u64 * 86_400;
+        let p = WorldResetPolicy { weekday: 0, at_minutes: 60, since: Some(start), ..reset("weekly") };
+        // the engine was off for ten days
+        let now = start + 10 * 86_400;
+        let next = next_reset(&p, now).unwrap();
+        assert!(next > now);
+        assert!(next - now <= 7 * 86_400);
+    }
+
+    #[test]
+    fn reset_values_are_checked() {
+        assert!(validate_reset(&reset("weekly")).is_ok());
+        assert!(validate_reset(&reset("daily")).is_err());
+        assert!(validate_reset(&WorldResetPolicy { seed: "fixed".into(), fixed_seed: "a b".into(), ..reset("weekly") }).is_err());
+        assert!(validate_reset(&WorldResetPolicy { seed: "fixed".into(), fixed_seed: "-12345".into(), ..reset("weekly") }).is_ok());
+        assert!(validate_reset(&WorldResetPolicy { warn_minutes: vec![90], ..reset("weekly") }).is_err());
+        assert!(validate_reset(&WorldResetPolicy { day_of_month: 31, ..reset("monthly") }).is_err());
+        assert_eq!(crate::util::days_from_civil(1970, 1, 1), 0);
+        assert_eq!(crate::util::civil_from_days(crate::util::days_from_civil(2024, 2, 29)), (2024, 2, 29));
     }
 }

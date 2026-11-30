@@ -25,7 +25,7 @@ use axum::{
 };
 use dse_core::{
     LinkRequest, ManifestCheck,
-    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -125,6 +125,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/backups", get(list_backups).post(create_backup))
         .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
         .route("/instances/{id}/backups/schedule", get(backup_schedule).put(update_backup_schedule))
+        .route("/instances/{id}/world-reset", get(world_reset).put(update_world_reset))
+        .route("/instances/{id}/world-reset/run", post(run_world_reset))
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
@@ -711,6 +713,35 @@ async fn update_backup_schedule(
 ) -> ApiResult<Json<BackupScheduleView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_backup_schedule(&who, &id, body)?))
+}
+
+async fn world_reset(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<WorldResetView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.world_reset(&who, &id)?))
+}
+
+async fn update_world_reset(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateWorldReset>,
+) -> ApiResult<Json<WorldResetView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_world_reset(&who, &id, body)?))
+}
+
+async fn run_world_reset(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<RunWorldReset>,
+) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
+    let id = InstanceId::parse(&id)?;
+    Ok((StatusCode::ACCEPTED, Json(state.engine.run_world_reset(&who, &id, body)?)))
 }
 
 async fn open_backup_folder(

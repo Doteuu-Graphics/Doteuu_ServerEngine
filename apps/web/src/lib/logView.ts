@@ -47,6 +47,7 @@ export const LOG_CATEGORIES: Record<LogKind, LogCategory[]> = {
   ],
   admin: [
     { id: 'server', label: '서버 제어', icon: 'power', tone: 't-accent', value: 'server.' },
+    { id: 'world', label: '월드 초기화', icon: 'network', tone: 't-red', value: 'world.' },
     { id: 'console', label: '콘솔 명령', icon: 'console', tone: 't-amber', value: 'console.command' },
     { id: 'tuning', label: '조정', icon: 'tune', tone: 't-teal', value: 'tuning.apply' },
     { id: 'player', label: '플레이어 관리', icon: 'person', tone: 't-purple', value: 'player.' },
