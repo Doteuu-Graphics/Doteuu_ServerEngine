@@ -759,11 +759,43 @@ export interface ServerFileEntry {
   managed: boolean;
 }
 
+/** 문법 문제 (줄은 1부터) */
+export interface SyntaxProblem {
+  line: number;
+  message: string;
+}
+
+/** 다른 서버에 같은 수정을 적용한 결과 */
+export interface SiblingSave {
+  instanceId: string;
+  name: string;
+  result: 'applied' | 'unchanged' | 'conflict' | 'invalid' | 'missing';
+}
+
 export interface ServerFile {
   path: string;
   text: string;
   revision: string;
   managed: boolean;
+  problem?: SyntaxProblem;
+  others?: SiblingSave[];
+}
+
+/** 같은 네트워크의 다른 서버에 있는 같은 파일 */
+export interface FileSibling {
+  instanceId: string;
+  name: string;
+  present: boolean;
+  same: boolean;
+  running: boolean;
+  software?: JavaSoftware;
+}
+
+/** 저장하기 전에 남긴 내용 */
+export interface FileVersion {
+  version: string;
+  at: string;
+  size: number;
 }
 
 /** 예약 재시작 */
@@ -1113,8 +1145,19 @@ export const api = {
     post<{ file: string; afterRestart: boolean }>(`/instances/${id(i)}/plugin-store/install`, { versionId }),
   serverFiles: (i: string) => request<ServerFileEntry[]>(`/instances/${id(i)}/files`),
   serverFile: (i: string, path: string) => request<ServerFile>(`/instances/${id(i)}/files/content?path=${encodeURIComponent(path)}`),
-  saveServerFile: (i: string, body: { path: string; text: string; revision: string }) =>
+  saveServerFile: (i: string, body: { path: string; text: string; revision: string; force?: boolean; alsoTo?: string[] }) =>
     put<ServerFile>(`/instances/${id(i)}/files/content`, body),
+  checkServerFile: (i: string, path: string, text: string) =>
+    post<SyntaxProblem | null>(`/instances/${id(i)}/files/check`, { path, text }),
+  createServerFile: (i: string, path: string) => post<ServerFile>(`/instances/${id(i)}/files/new`, { path }),
+  serverFileSiblings: (i: string, path: string) =>
+    request<FileSibling[]>(`/instances/${id(i)}/files/siblings?path=${encodeURIComponent(path)}`),
+  serverFileHistory: (i: string, path: string) =>
+    request<FileVersion[]>(`/instances/${id(i)}/files/history?path=${encodeURIComponent(path)}`),
+  serverFileVersion: (i: string, path: string, version: string) =>
+    request<{ version: string; text: string }>(
+      `/instances/${id(i)}/files/history/content?path=${encodeURIComponent(path)}&version=${encodeURIComponent(version)}`,
+    ),
   restartSchedule: (i: string) => request<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`),
   updateRestartSchedule: (i: string, body: RestartSchedule) => put<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`, body),
   worldReset: (i: string) => request<WorldResetView>(`/instances/${id(i)}/world-reset`),

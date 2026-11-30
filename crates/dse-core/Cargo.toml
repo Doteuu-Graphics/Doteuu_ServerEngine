@@ -30,6 +30,8 @@ zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2
 tar = { version = "0.4.46", default-features = false }
 # velocity.toml 편집 (주석·순서 보존, M6-d). toml이 이미 쓰는 크레이트라 추가 부담이 작다
 toml_edit = "0.25.21"
+# 설정 파일 편집기의 yml 문법 검사 (파서만, 의존성 작음)
+saphyr-parser = "0.4.1"
 
 [dev-dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }

@@ -69,7 +69,10 @@ pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
-pub use server_files::{SaveServerFile, ServerFile, ServerFileEntry};
+pub use server_files::{
+    CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SaveServerFile, ServerFile, ServerFileEntry, SiblingSave,
+    SyntaxProblem,
+};
 pub use plugin_store::{InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{

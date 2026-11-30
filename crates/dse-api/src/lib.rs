@@ -25,7 +25,7 @@ use axum::{
 };
 use dse_core::{
     LinkRequest, ManifestCheck,
-    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, SaveServerFile, ServerFile, ServerFileEntry, InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, SaveServerFile, ServerFile, ServerFileEntry, CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SyntaxProblem, InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, DatabaseInfo, DatabaseLinks, DatabaseStatus, DbCredentials, QueryResult, RunQuery, SetDatabaseLink, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -151,6 +151,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/plugin-store/projects/{project}/versions", get(plugin_versions))
         .route("/instances/{id}/plugin-store/install", post(install_plugin))
         .route("/instances/{id}/files/content", get(server_file).put(save_server_file))
+        .route("/instances/{id}/files/check", post(check_server_file))
+        .route("/instances/{id}/files/new", post(create_server_file))
+        .route("/instances/{id}/files/siblings", get(server_file_siblings))
+        .route("/instances/{id}/files/history", get(server_file_history))
+        .route("/instances/{id}/files/history/content", get(server_file_version))
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
@@ -997,6 +1002,62 @@ async fn server_file(
 ) -> ApiResult<Json<ServerFile>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.server_file(&who, &id, &q.path)?))
+}
+
+#[derive(serde::Deserialize)]
+struct FileVersionQuery {
+    path: String,
+    version: String,
+}
+
+async fn check_server_file(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<CheckServerFile>,
+) -> ApiResult<Json<Option<SyntaxProblem>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.check_server_file(&who, &id, &body)?))
+}
+
+async fn create_server_file(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<NewServerFile>,
+) -> ApiResult<Json<ServerFile>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.create_server_file(&who, &id, body)?))
+}
+
+async fn server_file_siblings(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Json<Vec<FileSibling>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.server_file_siblings(&who, &id, &q.path)?))
+}
+
+async fn server_file_history(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Json<Vec<FileVersion>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.server_file_history(&who, &id, &q.path)?))
+}
+
+async fn server_file_version(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<FileVersionQuery>,
+) -> ApiResult<Json<FileVersionText>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.server_file_version(&who, &id, &q.path, &q.version)?))
 }
 
 async fn save_server_file(

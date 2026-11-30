@@ -97,6 +97,7 @@ export const ADMIN: Record<string, string> = {
   'logs.export': '로그 내보내기',
   'world.reset': '월드 초기화',
   'files.save': '설정 파일 저장',
+  'files.create': '설정 파일 만들기',
   'plugin.install': '플러그인 설치',
   'database.install': '데이터베이스 설치',
   'database.start': '데이터베이스 시작',
