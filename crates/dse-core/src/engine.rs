@@ -31,6 +31,7 @@ mod update_java;
 mod world;
 mod world_reset;
 mod restart_schedule;
+mod server_files;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -63,6 +64,7 @@ pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
+pub use server_files::{SaveServerFile, ServerFile, ServerFileEntry};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,

@@ -96,6 +96,7 @@ export const ADMIN: Record<string, string> = {
   'skin.model': '스킨 팔 모양 변경',
   'logs.export': '로그 내보내기',
   'world.reset': '월드 초기화',
+  'files.save': '설정 파일 저장',
   'server.restartFail': '예약 재시작 실패',
   'server.restartSchedule': '예약 재시작 설정',
   'world.resetFail': '월드 초기화 실패',

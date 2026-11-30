@@ -12,6 +12,7 @@ export type ServerSection =
   | 'plugins'
   | 'tuning'
   | 'properties'
+  | 'files'
   | 'network'
   | 'backup'
   | 'manage';
@@ -52,6 +53,7 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixe
   { id: 'plugins', label: '플러그인', icon: 'list', pixel: 'pickaxe' },
   { id: 'tuning', label: '조정', icon: 'tune', pixel: 'clock' },
   { id: 'properties', label: '서버 설정', icon: 'sliders', pixel: 'anvil' },
+  { id: 'files', label: '설정 파일', icon: 'list', pixel: 'book' },
   { id: 'network', label: '외부 접속', icon: 'network', pixel: 'globe' },
   { id: 'backup', label: '백업', icon: 'archive', pixel: 'vault' },
   { id: 'manage', label: '관리', icon: 'wrench', pixel: 'chest' },

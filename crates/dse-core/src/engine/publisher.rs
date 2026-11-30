@@ -263,6 +263,11 @@ impl Engine {
         self.instance_dir(id).join(STATE_FILE)
     }
 
+    /// 연결한 배포가 놓은 파일 경로 (설정 파일 편집기 표시용)
+    pub(super) fn manifest_state_paths(&self, id: &InstanceId) -> Vec<String> {
+        self.read_state(id).files.into_keys().collect()
+    }
+
     fn read_state(&self, id: &InstanceId) -> State {
         std::fs::read(self.state_path(id))
             .ok()

@@ -683,6 +683,21 @@ export interface BackupSchedule {
   cloudKeepLast: number;
 }
 
+/** 서버 설정 파일 (편집기) */
+export interface ServerFileEntry {
+  path: string;
+  size: number;
+  /** 연결한 배포가 놓은 파일 */
+  managed: boolean;
+}
+
+export interface ServerFile {
+  path: string;
+  text: string;
+  revision: string;
+  managed: boolean;
+}
+
 /** 예약 재시작 */
 export interface RestartSchedule {
   schedule: 'off' | 'daily' | 'weekly';
@@ -1005,6 +1020,10 @@ export const api = {
   setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
   verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),
   clearBackupPassword: () => request<BackupEncryptionStatus>('/backup/encryption', { method: 'DELETE' }),
+  serverFiles: (i: string) => request<ServerFileEntry[]>(`/instances/${id(i)}/files`),
+  serverFile: (i: string, path: string) => request<ServerFile>(`/instances/${id(i)}/files/content?path=${encodeURIComponent(path)}`),
+  saveServerFile: (i: string, body: { path: string; text: string; revision: string }) =>
+    put<ServerFile>(`/instances/${id(i)}/files/content`, body),
   restartSchedule: (i: string) => request<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`),
   updateRestartSchedule: (i: string, body: RestartSchedule) => put<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`, body),
   worldReset: (i: string) => request<WorldResetView>(`/instances/${id(i)}/world-reset`),

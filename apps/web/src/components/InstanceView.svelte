@@ -10,6 +10,7 @@
   import WorldTab from './WorldTab.svelte';
   import BackupTab from './BackupTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
+  import FilesTab from './FilesTab.svelte';
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
   import PlayersTab from './PlayersTab.svelte';
@@ -123,6 +124,8 @@
       <JavaPlayersTab {instance} />
     {:else if section === 'plugins'}
       <PluginsTab {instance} />
+    {:else if section === 'files'}
+      <FilesTab {instance} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
     {:else if section === 'tuning'}

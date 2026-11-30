@@ -151,6 +151,7 @@ fn admin_label(kind: &str) -> &'static str {
         "cloud.upload" => "Google Drive에 백업 올림",
         "cloud.uploadFail" => "⚠ Google Drive 업로드 실패",
         "world.reset" => "월드 초기화",
+        "files.save" => "설정 파일 저장",
         "server.restartFail" => "⚠ 예약 재시작 실패",
         "server.restartSchedule" => "예약 재시작 설정",
         "world.resetFail" => "⚠ 월드 초기화 실패",

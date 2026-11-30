@@ -25,7 +25,7 @@ use axum::{
 };
 use dse_core::{
     LinkRequest, ManifestCheck,
-    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, SaveServerFile, ServerFile, ServerFileEntry, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -128,6 +128,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/world-reset", get(world_reset).put(update_world_reset))
         .route("/instances/{id}/world-reset/run", post(run_world_reset))
         .route("/instances/{id}/restart-schedule", get(restart_schedule).put(update_restart_schedule))
+        .route("/instances/{id}/files", get(server_files))
+        .route("/instances/{id}/files/content", get(server_file).put(save_server_file))
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
@@ -752,6 +754,40 @@ async fn update_restart_schedule(
 ) -> ApiResult<Json<RestartScheduleView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_restart_schedule(&who, &id, body)?))
+}
+
+#[derive(serde::Deserialize)]
+struct FileQuery {
+    path: String,
+}
+
+async fn server_files(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<ServerFileEntry>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.server_files(&who, &id)?))
+}
+
+async fn server_file(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Json<ServerFile>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.server_file(&who, &id, &q.path)?))
+}
+
+async fn save_server_file(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<SaveServerFile>,
+) -> ApiResult<Json<ServerFile>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.save_server_file(&who, &id, body)?))
 }
 
 async fn run_world_reset(

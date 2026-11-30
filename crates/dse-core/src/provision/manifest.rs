@@ -359,6 +359,11 @@ const SECRET_NAMES: &[&str] = &[
     "forwarding.secret",
 ];
 
+/// 비밀 파일 이름인지 (`*.pem`, `forwarding.secret` 등)
+pub fn is_secret_name(name: &str) -> bool {
+    SECRET_NAMES.iter().any(|p| pattern_matches(p, name))
+}
+
 /// §5.3 예약 경로 + 엔진 자신의 예약 (명세로 쓸 수 없는 곳이면 이유)
 pub fn reserved(path: &str, software: JavaSoftware) -> Option<&'static str> {
     let name = path.rsplit('/').next().unwrap_or(path);
