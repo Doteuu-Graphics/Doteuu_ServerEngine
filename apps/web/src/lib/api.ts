@@ -164,6 +164,10 @@ export interface ManifestCheck {
   keep: number;
   remove: string[];
   leftChanged: string[];
+  /** 이름·판으로 본 바뀜: 추가, 업데이트(v1 → v2), 다시 맞춤, 치움 */
+  changes: { kind: 'added' | 'updated' | 'repaired' | 'removed'; path: string; name: string; from?: string; to?: string }[];
+  /** 치운 파일을 보관하는 적용 횟수 */
+  keptApplies: number;
   unknownHosts: string[];
   warnings: string[];
 }

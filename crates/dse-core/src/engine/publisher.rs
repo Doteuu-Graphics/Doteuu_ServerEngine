@@ -27,6 +27,8 @@ use crate::{
 
 const STATE_FILE: &str = "manifest-state.json";
 const REMOVED_DIR: &str = "manifest-removed";
+/// `manifest-removed` keeps the files of this many applies (the safety backup holds the rest)
+pub const KEEP_APPLIES: usize = 5;
 
 /// 연결 요청 (화면에서 고른 서버·대상·채널)
 #[derive(Debug, Clone, Deserialize)]
@@ -54,6 +56,10 @@ pub struct ManifestCheck {
     pub keep: usize,
     pub remove: Vec<String>,
     pub left_changed: Vec<String>,
+    /// 이름·판으로 본 바뀜 (추가, 업데이트 v1 → v2, 다시 맞춤, 치움)
+    pub changes: Vec<manifest::Change>,
+    /// 치운 파일을 몇 번의 적용분까지 보관하는지
+    pub kept_applies: usize,
     pub unknown_hosts: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -286,6 +292,8 @@ impl Engine {
             keep: p.keep,
             remove: p.remove,
             left_changed: p.left_changed,
+            changes: p.changes,
+            kept_applies: KEEP_APPLIES,
             manifest_id: m.id,
             manifest_version: m.version,
             manifest_key: key,
@@ -453,10 +461,8 @@ impl Engine {
 
         // 4. 바꾸기 (옮겨 두고 놓기, 묶음은 폴더째)
         self.tasks.set_step(task_id, TaskStep::Install);
-        let removed_dir = self
-            .instance_dir(id)
-            .join(REMOVED_DIR)
-            .join(now_rfc3339().replace(':', "-"));
+        let removed_root = self.instance_dir(id).join(REMOVED_DIR);
+        let removed_dir = removed_root.join(now_rfc3339().replace(':', "-"));
         let state_path = self.state_path(id);
         let key = r.key();
         let (m2, p2) = (m.clone(), p.clone());
@@ -473,6 +479,7 @@ impl Engine {
         })
         .await
         .map_err(|e| CoreError::Internal(e.to_string()))??;
+        prune_removed(&removed_root, KEEP_APPLIES);
 
         // 5. 기록 (허락한 호스트와 적용한 명세)
         self.tasks.set_step(task_id, TaskStep::Register);
@@ -497,6 +504,7 @@ impl Engine {
             removed: p.remove.len(),
             kept: p.keep,
             safety_backup: safety,
+            changes: p.changes,
         })
     }
 }
@@ -509,6 +517,18 @@ struct Applied {
     removed: usize,
     kept: usize,
     safety_backup: String,
+    changes: Vec<manifest::Change>,
+}
+
+/// Keeps the newest `keep` folders of `manifest-removed` (names are times, so they sort)
+fn prune_removed(root: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    let extra = dirs.len().saturating_sub(keep);
+    for old in dirs.into_iter().take(extra) {
+        let _ = std::fs::remove_dir_all(old);
+    }
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> CoreError + '_ {
@@ -577,8 +597,11 @@ fn place(
     state
         .files
         .retain(|k, _| wanted.contains(k.as_str()) || p.left_changed.contains(k));
+    let files = state.files.clone();
+    state.meta.retain(|k, _| files.contains_key(k));
     for f in &m.files {
         if f.sync == manifest::SyncPolicy::Enforce {
+            state.meta.insert(f.path.clone(), manifest::FileMeta::of(f));
             let mark = if f.archive {
                 manifest::ARCHIVE_MARK
             } else {
@@ -658,7 +681,27 @@ mod tests {
         assert_eq!(saved.files.len(), 1, "initial files are not recorded");
         // applying again changes nothing
         let p2 = manifest::plan(&server, &saved, &m);
-        assert!(p2.fetch.is_empty() && p2.remove.is_empty());
+        assert!(p2.fetch.is_empty() && p2.remove.is_empty() && p2.changes.is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn keeps_the_files_of_five_applies() {
+        let tmp = std::env::temp_dir().join(format!("dse-m7-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        for i in 0..8 {
+            let dir = tmp.join(format!("2026-11-30T10-0{i}-00Z"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("old.jar"), b"x").unwrap();
+        }
+        prune_removed(&tmp, KEEP_APPLIES);
+        let mut left: Vec<String> = std::fs::read_dir(&tmp)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), KEEP_APPLIES);
+        assert_eq!(left[0], "2026-11-30T10-03-00Z", "the oldest go first");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

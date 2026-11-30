@@ -272,6 +272,10 @@ pub struct FileEntry {
     pub sync: SyncPolicy,
     pub unpacked_size: Option<u64>,
     pub name: Option<String>,
+    /// `meta.version`: shown as "v1 → v2" (Core E-017)
+    pub version: Option<String>,
+    /// `origin.projectId`: the same project under another file name is an update
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -521,6 +525,8 @@ pub fn parse_server_manifest(
             sync,
             unpacked_size: f["unpackedSize"].as_u64(),
             name: f["meta"]["name"].as_str().map(str::to_owned),
+            version: f["meta"]["version"].as_str().map(str::to_owned),
+            project: f["origin"]["projectId"].as_str().map(str::to_owned),
         });
     }
     // §2.4: 같은 경로 두 번, 다른 경로의 상위 폴더 금지 (대소문자 무시)
@@ -550,6 +556,38 @@ pub struct State {
     /// 경로 → 대표 해시 (묶음 폴더는 `archive:` 앞말)
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// 경로 → 명세의 이름·판 (예전 기록에는 없음)
+    #[serde(default)]
+    pub meta: BTreeMap<String, FileMeta>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FileMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+impl FileMeta {
+    pub fn of(f: &FileEntry) -> Self {
+        Self { name: f.name.clone(), version: f.version.clone(), project: f.project.clone() }
+    }
+}
+
+/// 사람이 읽는 바뀜 하나 (`added`, `updated`, `repaired`, `removed`)
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    pub kind: &'static str,
+    pub path: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -563,6 +601,67 @@ pub struct Plan {
     pub remove: Vec<String>,
     /// 명세에서 빠졌지만 사람이 고쳐서 남겨 둘 것
     pub left_changed: Vec<String>,
+    /// 위 내용을 이름·판으로: 추가, 업데이트(v1 → v2), 다시 맞춤, 치움
+    pub changes: Vec<Change>,
+}
+
+fn display_name(path: &str, name: Option<&String>) -> String {
+    name.cloned().unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path).to_owned())
+}
+
+/// 받을 것·치울 것을 사람이 읽는 바뀜으로 (지난번에 놓은 기록의 이름·판과 비교)
+fn changes(state: &State, fetch: &[FileEntry], remove: &[String]) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut matched: HashSet<&String> = HashSet::new();
+    let placed_gone: Vec<&String> = remove.iter().filter(|p| state.files.contains_key(*p)).collect();
+    for f in fetch {
+        let old = state.meta.get(&f.path);
+        if state.files.contains_key(&f.path) {
+            let from = old.and_then(|m| m.version.clone());
+            let kind = if from.is_some() && from == f.version { "repaired" } else { "updated" };
+            out.push(Change { kind, path: f.path.clone(), name: display_name(&f.path, f.name.as_ref()), from, to: f.version.clone() });
+            continue;
+        }
+        let previous = f.project.as_ref().and_then(|id| {
+            placed_gone
+                .iter()
+                .find(|p| !matched.contains(**p) && state.meta.get(**p).and_then(|m| m.project.as_ref()) == Some(id))
+                .copied()
+        });
+        match previous {
+            Some(old_path) => {
+                matched.insert(old_path);
+                out.push(Change {
+                    kind: "updated",
+                    path: f.path.clone(),
+                    name: display_name(&f.path, f.name.as_ref()),
+                    from: state.meta.get(old_path).and_then(|m| m.version.clone()),
+                    to: f.version.clone(),
+                });
+            }
+            None => out.push(Change {
+                kind: "added",
+                path: f.path.clone(),
+                name: display_name(&f.path, f.name.as_ref()),
+                from: None,
+                to: f.version.clone(),
+            }),
+        }
+    }
+    for r in remove {
+        if matched.contains(r) {
+            continue;
+        }
+        let old = state.meta.get(r);
+        out.push(Change {
+            kind: "removed",
+            path: r.clone(),
+            name: display_name(r, old.and_then(|m| m.name.as_ref())),
+            from: old.and_then(|m| m.version.clone()),
+            to: None,
+        });
+    }
+    out
 }
 
 fn file_key(path: &Path, r: &Reference) -> Option<String> {
@@ -673,6 +772,7 @@ pub fn plan(server_dir: &Path, state: &State, m: &ServerManifest) -> Plan {
         }
     }
     out.remove.sort();
+    out.changes = changes(state, &out.fetch, &out.remove);
     out
 }
 
@@ -925,6 +1025,48 @@ mod tests {
             unknown_hosts(&m.files, &[]),
             vec!["example.github.io".to_string()]
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn tells_updates_from_additions_by_name_and_version() {
+        let tmp = std::env::temp_dir().join(format!("dse-m7-changes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("plugins")).unwrap();
+        std::fs::write(tmp.join("plugins/LuckPerms-5.4.jar"), b"lp-5.4").unwrap();
+        std::fs::write(tmp.join("plugins/gone.jar"), b"gone").unwrap();
+        let mut state = State::default();
+        for (path, bytes, name, version, project) in [
+            ("plugins/LuckPerms-5.4.jar", &b"lp-5.4"[..], "LuckPerms", "5.4", "Vebnzrzj"),
+            ("plugins/gone.jar", b"gone", "Gone", "1.0", "gone"),
+        ] {
+            state.files.insert(path.into(), format!("sha256:{}", sha(bytes)));
+            state.meta.insert(
+                path.into(),
+                FileMeta { name: Some(name.into()), version: Some(version.into()), project: Some(project.into()) },
+            );
+        }
+        let meta = |name: &str, version: &str, project: &str| {
+            format!(r#","meta":{{"name":"{name}","version":"{version}"}},"origin":{{"provider":"modrinth","projectId":"{project}"}}"#)
+        };
+        let j = manifest_json(
+            &format!(
+                "{},{}",
+                file("plugins/LuckPerms-5.5.jar", b"lp-5.5", &meta("LuckPerms", "5.5", "Vebnzrzj")),
+                file("plugins/new.jar", b"new", &meta("New", "2.0", "new"))
+            ),
+            r#","managedDirectories":["plugins"]"#,
+        );
+        let m = parse_server_manifest(j.as_bytes(), &base(), JavaSoftware::Paper).unwrap();
+        let p = plan(&tmp, &state, &m);
+        let c = |kind: &str, name: &str| p.changes.iter().find(|c| c.kind == kind && c.name == name).cloned();
+        let lp = c("updated", "LuckPerms").unwrap();
+        assert_eq!((lp.from.as_deref(), lp.to.as_deref()), (Some("5.4"), Some("5.5")));
+        assert_eq!(c("added", "New").unwrap().to.as_deref(), Some("2.0"));
+        assert_eq!(c("removed", "Gone").unwrap().from.as_deref(), Some("1.0"));
+        // the old LuckPerms file still goes to the holding folder, but is not listed as removed
+        assert!(p.remove.contains(&"plugins/LuckPerms-5.4.jar".to_string()));
+        assert_eq!(p.changes.len(), 3);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

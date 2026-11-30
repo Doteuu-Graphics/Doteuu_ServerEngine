@@ -51,7 +51,7 @@
     if (!t || t.state === 'running' || settled.has(t.id)) return;
     settled.add(t.id);
     if (t.state === 'succeeded') {
-      notice = `배포 ${t.detail ?? ''}를 적용했어요. 적용 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로, 바꾼 파일은 서버 옆 manifest-removed 폴더에 남겼어요.`;
+      notice = `배포 ${t.detail ?? ''}를 적용했어요. 적용 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로, 바꾼 파일은 서버 옆 manifest-removed 폴더에 남겼어요(최근 5번 적용분).`;
       check = null;
     } else {
       error = `적용하지 못했어요. ${t.error ? `${friendlyError(t.error.code)} (${t.error.message})` : ''}`;
@@ -216,15 +216,27 @@
         {#if check.upToDate}— 이미 적용돼 있어요.{/if}
       </p>
       {#each check.warnings as w}<p class="warn small">{w}</p>{/each}
+      {#each [['updated', '업데이트'], ['added', '새로 넣음'], ['repaired', '원래대로 맞춤'], ['removed', '치움']] as [kind, title]}
+        {@const list = check.changes.filter((c) => c.kind === kind)}
+        {#if list.length > 0}
+          <p class="small change-head"><span class="chip-{kind}">{title}</span> {list.length}개</p>
+          <ul>
+            {#each list as c}
+              <li class="small" title={c.path}>
+                {c.name}
+                {#if kind === 'updated'}<code>{c.from ?? '?'} → {c.to ?? '?'}</code>{:else if c.to || c.from}<code>{c.to ?? c.from}</code>{/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/each}
       {#if check.fetch.length > 0}
-        <p class="small">받아서 넣을 파일 {check.fetch.length}개 ({formatBytes(check.fetch.reduce((n, f) => n + f.size, 0))})</p>
-        <ul>
-          {#each check.fetch as f}<li class="small"><code>{f.path}</code>{f.name ? ` — ${f.name}` : ''}{f.archive ? ' (폴더 묶음)' : ''}</li>{/each}
-        </ul>
+        <p class="muted small">받을 크기 {formatBytes(check.fetch.reduce((n, f) => n + f.size, 0))}</p>
       {/if}
       {#if check.remove.length > 0}
-        <p class="small">치울 파일 {check.remove.length}개 (지우지 않고 보관 폴더로 옮겨요)</p>
-        <ul>{#each check.remove as r}<li class="small"><code>{r}</code></li>{/each}</ul>
+        <p class="muted small">
+          바뀌거나 빠진 파일은 지우지 않고 서버 옆 manifest-removed 폴더로 옮겨요. 최근 {check.keptApplies}번 적용분만 남기고, 그보다 오래된 것은 지워요(적용 전 자동 백업은 백업 메뉴에 따로 있어요).
+        </p>
       {/if}
       {#if check.leftChanged.length > 0}
         <p class="muted small">배포에서 빠졌지만 직접 고친 파일이라 그대로 둘 것: {check.leftChanged.join(', ')}</p>
@@ -304,6 +316,23 @@
   ul {
     margin: 2px 0 8px;
     padding-left: 18px;
+  }
+  ul code {
+    margin-left: 6px;
+  }
+  .change-head {
+    font-weight: 600;
+  }
+  .change-head span {
+    padding: 1px 8px;
+    border-radius: 99px;
+    background: var(--surface-3, var(--surface-2));
+  }
+  .chip-updated {
+    color: var(--accent);
+  }
+  .chip-removed {
+    color: var(--warn);
   }
   .hosts {
     margin: 8px 0;
