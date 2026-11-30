@@ -351,6 +351,59 @@ impl Default for WorldResetPolicy {
     }
 }
 
+/// 예약 재시작. 실행 중일 때만 게임 안 예고 뒤 저장·정지·시작한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct RestartSchedule {
+    /// `off`, `daily`, `weekly`
+    #[serde(default = "default_schedule")]
+    pub schedule: String,
+    #[serde(default)]
+    pub weekday: u8,
+    #[serde(default = "default_restart_at")]
+    pub at_minutes: u32,
+    #[serde(default)]
+    pub utc_offset_minutes: i32,
+    #[serde(default = "default_restart_warn")]
+    pub warn_minutes: Vec<u32>,
+    #[serde(default)]
+    pub since: Option<u64>,
+    #[serde(default)]
+    pub last_run: Option<u64>,
+    /// `ok`, `skipped`(꺼져 있었음), `failed`
+    #[serde(default)]
+    pub last_result: Option<String>,
+}
+
+fn default_restart_at() -> u32 {
+    5 * 60
+}
+
+fn default_restart_warn() -> Vec<u32> {
+    vec![5, 1]
+}
+
+impl Default for RestartSchedule {
+    fn default() -> Self {
+        Self {
+            schedule: default_schedule(),
+            weekday: 0,
+            at_minutes: default_restart_at(),
+            utc_offset_minutes: 0,
+            warn_minutes: default_restart_warn(),
+            since: None,
+            last_run: None,
+            last_result: None,
+        }
+    }
+}
+
+impl RestartSchedule {
+    pub fn is_unused(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl WorldResetPolicy {
     /// 한 번도 쓰지 않았으면 `instance.toml`에 적지 않는다
     pub fn is_unused(&self) -> bool {
@@ -476,6 +529,9 @@ pub struct InstanceManifest {
     /// 월드 주기 초기화 (야생 서버)
     #[serde(default, skip_serializing_if = "WorldResetPolicy::is_unused")]
     pub world_reset: WorldResetPolicy,
+    /// 예약 재시작
+    #[serde(default, skip_serializing_if = "RestartSchedule::is_unused")]
+    pub restart_schedule: RestartSchedule,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_players: Vec<KnownPlayer>,
     #[serde(default, skip_serializing_if = "CollectorConfig::is_unset")]
@@ -541,6 +597,7 @@ impl InstanceManifest {
             eula: None,
             backup: BackupPolicy::default(),
             world_reset: WorldResetPolicy::default(),
+            restart_schedule: RestartSchedule::default(),
             known_players: Vec::new(),
             collector: CollectorConfig::default(),
             events: None,

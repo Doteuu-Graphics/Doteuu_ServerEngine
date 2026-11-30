@@ -8,6 +8,7 @@
   import JavaRuntimePanel from './JavaRuntimePanel.svelte';
   import DistributionPanel from './DistributionPanel.svelte';
   import WorldResetPanel from './WorldResetPanel.svelte';
+  import RestartSchedulePanel from './RestartSchedulePanel.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -167,6 +168,7 @@
     <JavaRuntimePanel {instance} />
     <DistributionPanel {instance} />
   {/if}
+  <RestartSchedulePanel {instance} />
   <WorldResetPanel {instance} />
 
   {#if run}

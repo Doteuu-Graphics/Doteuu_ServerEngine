@@ -198,6 +198,7 @@ impl Engine {
     pub async fn run_backup_scheduler(self: Arc<Self>) {
         // 월드 초기화 예약도 같은 때 띄운다 (셸은 이 함수 하나만 부른다)
         tokio::spawn(Arc::clone(&self).run_reset_scheduler());
+        tokio::spawn(Arc::clone(&self).run_restart_scheduler());
         loop {
             let now = now_secs();
             let mut due = Vec::new();

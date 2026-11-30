@@ -30,6 +30,7 @@ mod update;
 mod update_java;
 mod world;
 mod world_reset;
+mod restart_schedule;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -61,6 +62,7 @@ pub use events::{
 pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
+pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
@@ -155,6 +157,9 @@ pub struct Engine {
     reset_wake: Arc<tokio::sync::Notify>,
     /// 예약 초기화의 예약 버전과 진행 중인 것
     reset_state: Mutex<world_reset::ResetState>,
+    /// 예약 재시작 실행기를 깨운다
+    restart_wake: Arc<tokio::sync::Notify>,
+    restart_state: Mutex<restart_schedule::RestartState>,
     /// Google Drive 연결 (로그인 대기, 접근 토큰, 폴더)
     google: cloud::GoogleState,
 }
@@ -280,6 +285,8 @@ impl Engine {
             backup_retry: Mutex::default(),
             reset_wake: Arc::default(),
             reset_state: Mutex::default(),
+            restart_wake: Arc::default(),
+            restart_state: Mutex::default(),
             google: cloud::GoogleState::default(),
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),

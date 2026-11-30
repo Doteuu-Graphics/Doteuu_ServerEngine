@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::{
     CoreError, CoreResult,
-    instance::{BackupPolicy, WorldResetPolicy},
+    instance::{BackupPolicy, RestartSchedule, WorldResetPolicy},
 };
 
 pub const SCHEDULES: [&str; 4] = ["off", "hourly", "daily", "weekly"];
@@ -188,6 +188,52 @@ fn reset_after(p: &WorldResetPolicy, t: u64) -> Option<u64> {
         _ => return None,
     };
     u64::try_from(candidate - offset).ok()
+}
+
+// ---------- 예약 재시작 ----------
+
+pub const RESTART_SCHEDULES: [&str; 3] = ["off", "daily", "weekly"];
+
+pub fn validate_restart(p: &RestartSchedule) -> CoreResult<()> {
+    let bad = |m: &str| Err(CoreError::InvalidInput(m.into()));
+    if !RESTART_SCHEDULES.contains(&p.schedule.as_str()) {
+        return bad("schedule must be off, daily or weekly");
+    }
+    if p.weekday > 6 || p.at_minutes >= 24 * 60 || !(-14 * 60..=14 * 60).contains(&p.utc_offset_minutes) {
+        return bad("day or time is out of range");
+    }
+    if p.warn_minutes.len() > MAX_WARNINGS || p.warn_minutes.iter().any(|m| !(1..=MAX_WARN_MINUTES).contains(m)) {
+        return bad("warnings are 1 to 60 minutes before, at most 6");
+    }
+    Ok(())
+}
+
+/// 다음 재시작 시각. 놓친 것은 건너뛴다 (늦은 재시작은 플레이어에게 예고 없는 끊김이다).
+pub fn next_restart(p: &RestartSchedule, now: u64) -> Option<u64> {
+    if p.schedule == "off" {
+        return None;
+    }
+    let after = |t: u64| -> Option<u64> {
+        let offset = i64::from(p.utc_offset_minutes) * 60;
+        let local = t as i64 + offset;
+        let day = local.div_euclid(DAY);
+        let at = i64::from(p.at_minutes) * 60;
+        let c = match p.schedule.as_str() {
+            "daily" => {
+                let c = day * DAY + at;
+                if c <= local { c + DAY } else { c }
+            }
+            _ => {
+                let ahead = (i64::from(p.weekday) - weekday_of(day)).rem_euclid(7);
+                let c = (day + ahead) * DAY + at;
+                if c <= local { c + 7 * DAY } else { c }
+            }
+        };
+        u64::try_from(c - offset).ok()
+    };
+    let anchor = p.last_run.into_iter().chain(p.since).max().unwrap_or(now);
+    let next = after(anchor)?;
+    if next + LATE_GRACE_SECS < now { after(now) } else { Some(next) }
 }
 
 /// 예약 백업 목록(이름, 만든 시각)에서 보관 정책으로 지울 이름. 가장 최근 것은 항상 남는다.
@@ -415,6 +461,19 @@ mod tests {
         let next = next_reset(&p, now).unwrap();
         assert!(next > now);
         assert!(next - now <= 7 * 86_400);
+    }
+
+    #[test]
+    fn daily_restart_is_the_next_local_time_and_skips_missed() {
+        let day0 = crate::util::days_from_civil(2026, 11, 30) as u64 * 86_400;
+        let p = RestartSchedule { schedule: "daily".into(), at_minutes: 5 * 60, utc_offset_minutes: 540, since: Some(day0), ..RestartSchedule::default() };
+        // 05:00 KST = 20:00 UTC the day before; from midnight UTC the next one is 20:00 UTC the same day
+        assert_eq!(next_restart(&p, day0), Some(day0 + 20 * 3600));
+        let late = day0 + 3 * 86_400;
+        let next = next_restart(&p, late).unwrap();
+        assert!(next > late && next - late <= 86_400);
+        assert!(validate_restart(&RestartSchedule { schedule: "hourly".into(), ..p.clone() }).is_err());
+        assert!(validate_restart(&p).is_ok());
     }
 
     #[test]

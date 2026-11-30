@@ -25,7 +25,7 @@ use axum::{
 };
 use dse_core::{
     LinkRequest, ManifestCheck,
-    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -127,6 +127,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/backups/schedule", get(backup_schedule).put(update_backup_schedule))
         .route("/instances/{id}/world-reset", get(world_reset).put(update_world_reset))
         .route("/instances/{id}/world-reset/run", post(run_world_reset))
+        .route("/instances/{id}/restart-schedule", get(restart_schedule).put(update_restart_schedule))
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
@@ -732,6 +733,25 @@ async fn update_world_reset(
 ) -> ApiResult<Json<WorldResetView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_world_reset(&who, &id, body)?))
+}
+
+async fn restart_schedule(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<RestartScheduleView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.restart_schedule(&who, &id)?))
+}
+
+async fn update_restart_schedule(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateRestartSchedule>,
+) -> ApiResult<Json<RestartScheduleView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_restart_schedule(&who, &id, body)?))
 }
 
 async fn run_world_reset(

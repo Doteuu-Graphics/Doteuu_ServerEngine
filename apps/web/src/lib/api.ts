@@ -683,6 +683,21 @@ export interface BackupSchedule {
   cloudKeepLast: number;
 }
 
+/** 예약 재시작 */
+export interface RestartSchedule {
+  schedule: 'off' | 'daily' | 'weekly';
+  weekday: number;
+  atMinutes: number;
+  utcOffsetMinutes: number;
+  warnMinutes: number[];
+}
+
+export interface RestartScheduleView extends RestartSchedule {
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastResult: 'ok' | 'skipped' | 'failed' | null;
+}
+
 /** 월드 주기 초기화 예약 (야생 서버) */
 export interface WorldResetSettings {
   schedule: 'off' | 'weekly' | 'monthly';
@@ -990,6 +1005,8 @@ export const api = {
   setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
   verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),
   clearBackupPassword: () => request<BackupEncryptionStatus>('/backup/encryption', { method: 'DELETE' }),
+  restartSchedule: (i: string) => request<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`),
+  updateRestartSchedule: (i: string, body: RestartSchedule) => put<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`, body),
   worldReset: (i: string) => request<WorldResetView>(`/instances/${id(i)}/world-reset`),
   updateWorldReset: (i: string, body: WorldResetSettings) => put<WorldResetView>(`/instances/${id(i)}/world-reset`, body),
   runWorldReset: (i: string, warn: boolean) => post<TaskInfo>(`/instances/${id(i)}/world-reset/run`, { warn }),
