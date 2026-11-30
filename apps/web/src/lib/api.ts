@@ -683,6 +683,29 @@ export interface BackupSchedule {
   cloudKeepLast: number;
 }
 
+/** Modrinth 플러그인 찾기 */
+export interface PluginHit {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  downloads: number;
+  iconUrl: string | null;
+}
+
+export interface PluginVersion {
+  id: string;
+  name: string;
+  versionNumber: string;
+  published: string;
+  versionType: string;
+  fileName: string;
+  size: number;
+  /** [프로젝트 ID, 이름] */
+  required: [string, string][];
+}
+
 /** 서버 설정 파일 (편집기) */
 export interface ServerFileEntry {
   path: string;
@@ -1020,6 +1043,12 @@ export const api = {
   setBackupPassword: (password: string) => put<BackupEncryptionStatus>('/backup/encryption', { password }),
   verifyBackupPassword: (password: string) => post<{ ok: boolean }>('/backup/encryption/verify', { password }),
   clearBackupPassword: () => request<BackupEncryptionStatus>('/backup/encryption', { method: 'DELETE' }),
+  searchPlugins: (i: string, q: string) =>
+    request<{ hits: PluginHit[]; total: number }>(`/instances/${id(i)}/plugin-store/search?q=${encodeURIComponent(q)}`),
+  pluginVersions: (i: string, project: string) =>
+    request<PluginVersion[]>(`/instances/${id(i)}/plugin-store/projects/${encodeURIComponent(project)}/versions`),
+  installPlugin: (i: string, versionId: string) =>
+    post<{ file: string; afterRestart: boolean }>(`/instances/${id(i)}/plugin-store/install`, { versionId }),
   serverFiles: (i: string) => request<ServerFileEntry[]>(`/instances/${id(i)}/files`),
   serverFile: (i: string, path: string) => request<ServerFile>(`/instances/${id(i)}/files/content?path=${encodeURIComponent(path)}`),
   saveServerFile: (i: string, body: { path: string; text: string; revision: string }) =>

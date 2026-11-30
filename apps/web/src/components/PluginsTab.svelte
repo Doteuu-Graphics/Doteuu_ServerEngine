@@ -4,6 +4,7 @@
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
   import { href } from '../lib/router.svelte';
+  import PluginStore from './PluginStore.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
 
@@ -131,6 +132,10 @@
   {#if notice}<p class="ok small" role="status">{notice}</p>{/if}
   {#if error}<p class="danger-text small" role="alert">{error}</p>{/if}
 </section>
+
+{#if instance.software !== 'vanilla'}
+  <PluginStore {instance} oninstalled={load} />
+{/if}
 
 <style>
   .head {

@@ -97,6 +97,7 @@ export const ADMIN: Record<string, string> = {
   'logs.export': '로그 내보내기',
   'world.reset': '월드 초기화',
   'files.save': '설정 파일 저장',
+  'plugin.install': '플러그인 설치',
   'server.restartFail': '예약 재시작 실패',
   'server.restartSchedule': '예약 재시작 설정',
   'world.resetFail': '월드 초기화 실패',

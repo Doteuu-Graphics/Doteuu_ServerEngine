@@ -25,7 +25,7 @@ use axum::{
 };
 use dse_core::{
     LinkRequest, ManifestCheck,
-    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, SaveServerFile, ServerFile, ServerFileEntry, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
+    AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupList, BackupScheduleView, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, SaveServerFile, ServerFile, ServerFileEntry, InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion, BanPlayer, CreateBackup, RestoreBackup, UpdateBackupSchedule, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
     UpdateDiscordWebhook, CollectorStatus, ConfigureExternal, ConnectionInfo, CoreError, CreateBedrockRequest, CreateJavaRequest, JavaDefaults,
     DeleteInstance, DeletedInstance, Engine, EngineInfo, EventPage, EventSettingsView, ExportLogs, ExternalStatus,
     ImportedArchive, ReadEvents, UpdateEventSettings,
@@ -129,6 +129,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/world-reset/run", post(run_world_reset))
         .route("/instances/{id}/restart-schedule", get(restart_schedule).put(update_restart_schedule))
         .route("/instances/{id}/files", get(server_files))
+        .route("/instances/{id}/plugin-store/search", get(search_plugins))
+        .route("/instances/{id}/plugin-store/projects/{project}/versions", get(plugin_versions))
+        .route("/instances/{id}/plugin-store/install", post(install_plugin))
         .route("/instances/{id}/files/content", get(server_file).put(save_server_file))
         .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
@@ -754,6 +757,43 @@ async fn update_restart_schedule(
 ) -> ApiResult<Json<RestartScheduleView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_restart_schedule(&who, &id, body)?))
+}
+
+#[derive(serde::Deserialize)]
+struct PluginQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: u32,
+}
+
+async fn search_plugins(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<PluginQuery>,
+) -> ApiResult<Json<PluginSearch>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.search_plugins(&who, &id, &q.q, q.offset).await?))
+}
+
+async fn plugin_versions(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, project)): Path<(String, String)>,
+) -> ApiResult<Json<Vec<PluginVersion>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.plugin_versions(&who, &id, &project).await?))
+}
+
+async fn install_plugin(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<InstallPlugin>,
+) -> ApiResult<Json<InstalledPlugin>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.install_plugin(&who, &id, body).await?))
 }
 
 #[derive(serde::Deserialize)]

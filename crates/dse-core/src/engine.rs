@@ -32,6 +32,7 @@ mod world;
 mod world_reset;
 mod restart_schedule;
 mod server_files;
+mod plugin_store;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -65,6 +66,7 @@ pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use server_files::{SaveServerFile, ServerFile, ServerFileEntry};
+pub use plugin_store::{InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
