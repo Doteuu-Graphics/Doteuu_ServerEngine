@@ -105,6 +105,34 @@ pub fn yaml_set(text: &str, path: &[&str], new_value: &str, file: &str) -> CoreR
     }
 }
 
+/// [`yaml_set`]과 같은 규칙으로 `path`의 스칼라 값을 읽는다 (따옴표·주석 제외)
+pub fn yaml_get(text: &str, path: &[&str]) -> Option<String> {
+    let mut stack: Vec<(usize, String)> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('-') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        let Some((key, rest)) = trimmed.split_once(':') else { continue };
+        let key = key.trim().trim_matches(['\'', '"']).to_owned();
+        while stack.last().is_some_and(|(i, _)| *i >= indent) {
+            stack.pop();
+        }
+        if stack.len() + 1 == path.len() && stack.iter().zip(path).all(|((_, k), p)| k == p) && key == path[path.len() - 1] {
+            let value = rest.split(" #").next().unwrap_or("").trim().trim_matches(['\'', '"']);
+            return (!value.is_empty()).then(|| value.to_owned());
+        }
+        stack.push((indent, key));
+    }
+    None
+}
+
+/// Geyser 설정의 베드락 포트
+pub fn geyser_port(text: &str) -> Option<u16> {
+    yaml_get(text, &["bedrock", "port"])?.parse().ok()
+}
+
 /// YAML 작은따옴표 문자열
 pub fn yaml_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
@@ -190,6 +218,23 @@ pub async fn resolve_geyser(client: &reqwest::Client, project: &str) -> CoreResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_geyser_port_back() {
+        let text = "# head
+bedrock:
+  # the port
+  address: 0.0.0.0
+  port: 19401 # udp
+java:
+  auth-type: 'floodgate'
+";
+        assert_eq!(geyser_port(text), Some(19401));
+        assert_eq!(yaml_get(text, &["java", "auth-type"]).as_deref(), Some("floodgate"));
+        assert_eq!(geyser_port("java:
+  port: 1
+"), None);
+    }
     use serde_json::json;
 
     const VELOCITY: &str = "# Config version. Do not change this\nconfig-version = \"2.9\"\n\nbind = \"0.0.0.0:25565\"\n\n# How player info is forwarded\nplayer-info-forwarding-mode = \"NONE\"\nforwarding-secret-file = \"forwarding.secret\"\n\n[servers]\n# Configure your servers here.\nlobby = \"127.0.0.1:30066\"\nfactions = \"127.0.0.1:30067\"\n\n# In what order we should try servers\ntry = [\n    \"lobby\"\n]\n\n[forced-hosts]\n# Configure your forced hosts here.\n\"lobby.example.com\" = [\n    \"lobby\"\n]\n\n[advanced]\ncompression-threshold = 256\n";

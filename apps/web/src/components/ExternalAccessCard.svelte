@@ -84,6 +84,9 @@
   let result = $derived(store.diagnosis);
   let route = $derived(result ? ROUTE[result.route] : null);
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
+  /** 자바는 포트만 옮기고, 누가 들어올지는 플레이어 화면의 화이트리스트가 정한다 */
+  let java = $derived(instance.kind === 'java');
+  let proxy = $derived(instance.software === 'velocity');
   let names = $derived(
     playersText
       .split(/[,\n]/)
@@ -122,7 +125,7 @@
   }
 
   async function apply(enabled: boolean) {
-    if (enabled && access === 'allowlist' && names.length === 0 && !status?.players.length) {
+    if (!java && enabled && access === 'allowlist' && names.length === 0 && !status?.players.length) {
       error = '아는 사람만 접속하게 하려면 게이머태그를 한 명 이상 입력해 주세요.';
       return;
     }
@@ -156,7 +159,18 @@
     <div class="banner danger">{error}</div>
   {/if}
 
-  {#if status?.exposed && status.blockForwarded}
+  {#if status?.backend}
+    <p class="muted small">네트워크 안의 서버는 프록시를 거쳐 접속해요. 인터넷 공개는 프록시 서버에서 켜 주세요.</p>
+  {:else if status?.exposed && java}
+    <p class="muted small">
+      {proxy
+        ? '프록시로 들어온 플레이어는 각 서버의 화이트리스트를 따라요.'
+        : status.access === 'allowlist'
+          ? `화이트리스트의 사람만 접속할 수 있어요 (${status.players.length}명). 플레이어 화면에서 바꿀 수 있어요.`
+          : '정품 계정이면 누구나 접속할 수 있어요. 아는 사람만 받으려면 플레이어 화면에서 화이트리스트를 켜세요.'}
+      {#if status.bedrockPort}<br />베드락(Geyser) 포트 <code>{status.bedrockPort}</code> (UDP){/if}
+    </p>
+  {:else if status?.exposed && status.blockForwarded}
     <p class="muted small">
       {status.access === 'allowlist'
         ? `허용 목록의 사람만 접속할 수 있어요 (${status.players.length}명)`
@@ -173,6 +187,11 @@
 
   {#if status && editing}
     <div class="form">
+      {#if java}
+        <p class="small">
+          공개하면 포트를 공개용 포트 묶음으로 옮겨요{proxy && status.bedrockPort ? '(베드락 포트도 함께)' : ''}. 누가 들어올지는 플레이어 화면의 화이트리스트로 정해요.
+        </p>
+      {:else}
       <label class="radio">
         <input type="radio" bind:group={access} value="allowlist" />
         <span>아는 사람만 <span class="muted small">허용 목록의 게이머태그만 접속</span></span>
@@ -186,6 +205,7 @@
           <span class="small">추가할 게이머태그 (쉼표로 구분)</span>
           <input bind:value={playersText} placeholder="예: Steve, 도트친구" maxlength="400" />
         </label>
+      {/if}
       {/if}
       {#if !status.exposed && status.port !== null}
         <p class="notice small">
@@ -201,10 +221,10 @@
         <button disabled={busy} onclick={() => (editing = false)}>취소</button>
       </div>
     </div>
-  {:else if status}
+  {:else if status && !status.backend}
     <div class="actions">
       {#if status.exposed}
-        <button onclick={() => (editing = true)} disabled={busy}>접속 범위·친구 관리</button>
+        {#if !java}<button onclick={() => (editing = true)} disabled={busy}>접속 범위·친구 관리</button>{/if}
         <button class="danger-text" onclick={() => apply(false)} disabled={busy}>{busy ? '적용 중…' : '공개 끄기'}</button>
       {:else}
         <button class="primary" onclick={() => (editing = true)} disabled={busy}>인터넷에 공개하기</button>

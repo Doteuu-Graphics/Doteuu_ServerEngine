@@ -61,6 +61,10 @@ pub struct ExternalStatus {
     pub players: Vec<String>,
     pub block_forwarded: bool,
     pub port_block: PortBlock,
+    /// 네트워크 안의 서버 (프록시를 거쳐 접속하므로 따로 공개하지 않는다)
+    pub backend: bool,
+    /// 프록시에 Geyser가 있을 때 베드락 포트 (UDP)
+    pub bedrock_port: Option<u16>,
 }
 
 /// 외부 공개 변경 요청
@@ -130,6 +134,9 @@ impl Engine {
     pub fn external_status(&self, who: &Principal, id: &InstanceId) -> CoreResult<ExternalStatus> {
         authorize(who, Access::Read)?;
         self.get_instance(who, id)?;
+        if self.java_source(id).is_some() {
+            return self.java_external_status(id);
+        }
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
         let text = read_properties(&server_dir)?;
         let port = properties::get(&text, "server-port").and_then(|v| v.parse().ok());
@@ -144,6 +151,8 @@ impl Engine {
             players: allowlist::read_names(&server_dir.join("allowlist.json")),
             block_forwarded,
             port_block: block,
+            backend: false,
+            bedrock_port: None,
         })
     }
 
@@ -157,8 +166,12 @@ impl Engine {
         req: ConfigureExternal,
     ) -> CoreResult<ExternalStatus> {
         authorize(who, Access::Security)?;
-        self.ensure_bedrock(id)?;
         self.get_instance(who, id)?;
+        // 자바는 포트만 옮기고, 누가 들어올지는 화이트리스트가 정한다
+        if self.java_source(id).is_some() {
+            return self.configure_java_external(who, id, req.enabled).await;
+        }
+        self.ensure_bedrock(id)?;
         let players = req
             .players
             .iter()

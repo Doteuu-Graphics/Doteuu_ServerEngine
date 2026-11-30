@@ -18,7 +18,7 @@ export type ServerSection =
 export type SettingsSection = 'appearance' | 'network' | 'services' | 'about';
 
 /** 베드락 전용 화면 (자바는 M6-d 이후) */
-const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning', 'network'];
+const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning'];
 /** 자바 전용 화면 */
 const JAVA_ONLY: ServerSection[] = ['plugins'];
 /** 프록시(Velocity)에 없는 화면 */

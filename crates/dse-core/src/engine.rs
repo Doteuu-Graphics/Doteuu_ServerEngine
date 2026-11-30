@@ -13,6 +13,7 @@ mod discord;
 mod encryption;
 pub mod events;
 mod external;
+mod external_java;
 mod logs;
 mod manage;
 mod player_actions;

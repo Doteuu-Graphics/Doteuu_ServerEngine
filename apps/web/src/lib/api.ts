@@ -901,6 +901,10 @@ export interface ExternalStatus {
   players: string[];
   blockForwarded: boolean;
   portBlock: PortBlock;
+  /** 네트워크 안의 서버 (프록시를 거쳐 접속) */
+  backend: boolean;
+  /** 프록시에 Geyser가 있을 때 베드락 포트 (UDP) */
+  bedrockPort: number | null;
 }
 
 export interface NetworkDiagnosis {
