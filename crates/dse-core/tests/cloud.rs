@@ -363,7 +363,10 @@ async fn google_drive_round_trip() {
     assert_eq!(backup.state, TaskState::Succeeded, "{:?}", backup.error);
     let name = backup.detail.unwrap();
     assert!(matches!(f.engine.upload_backup(&who, &f.id, &name), Err(CoreError::Conflict(_))));
-    assert!(f.engine.start_google_login(&who).await.is_err(), "needs a client first");
+    // 공식 빌드처럼 클라이언트가 들어 있으면(.env·CI 시크릿) 바로 로그인을 시작할 수 있다
+    if !f.engine.google_status(&who).unwrap().built_in_client {
+        assert!(f.engine.start_google_login(&who).await.is_err(), "needs a client first");
+    }
 
     // 클라이언트 검사 → 로그인(루프백)
     let bad = ClientCreds { client_id: "nope".into(), client_secret: "x".into() };
