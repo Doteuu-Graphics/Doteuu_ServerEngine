@@ -87,19 +87,12 @@
     {/each}
   </nav>
 
-  {#if mode === 'main'}
-    <div class="bottom">
-      <a class="item" href={href.settings()}>
-        <span class="glyph"><PixelIcon name="gear" size={16} /></span>
-        <span>설정</span>
-      </a>
-      {#if store.host}
-        <p class="host">
-          <span>CPU {store.host.cpuPercent.toFixed(0)}%</span>
-          <span>메모리 {formatBytes(store.host.memoryUsedBytes)}</span>
-        </p>
-      {/if}
-    </div>
+  <!-- 설정 입구는 오른쪽 위 톱니 하나로 둔다 -->
+  {#if mode === 'main' && store.host}
+    <p class="host">
+      <span>CPU {store.host.cpuPercent.toFixed(0)}%</span>
+      <span>메모리 {formatBytes(store.host.memoryUsedBytes)}</span>
+    </p>
   {/if}
 </aside>
 
@@ -204,12 +197,6 @@
     font-weight: 650;
   }
 
-  .bottom {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
   .host {
     display: flex;
     justify-content: space-between;
@@ -277,9 +264,16 @@
       grid-column: 1 / -1;
     }
 
-    /* 서버 메뉴는 항목이 많아 글자만 보여 준다 */
+    /* 서버 메뉴는 항목이 많아 글자만 보여 주고, 잘리지 않게 줄을 바꾼다 */
+    .sidebar.server nav {
+      flex-wrap: wrap;
+      overflow-x: visible;
+    }
+
     .sidebar.server .item {
-      padding: 6px 12px;
+      min-height: 38px;
+      padding: 4px 12px;
+      font-size: 0.9rem;
     }
 
     .sidebar.server .glyph {
@@ -292,14 +286,6 @@
       gap: 8px;
       padding: 6px 14px 6px 12px;
       border-radius: 999px;
-    }
-
-    .bottom .item {
-      padding: 6px 14px;
-    }
-
-    .bottom .item span:last-child {
-      display: none;
     }
 
     .host {

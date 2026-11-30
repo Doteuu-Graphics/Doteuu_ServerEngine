@@ -4,7 +4,7 @@
   import { api, ApiError, type InstanceSummary, type ServerProperties, type SettingEntry } from '../lib/api';
   import { friendlyError } from '../lib/labels';
   import { href, router } from '../lib/router.svelte';
-  import { EXTERNAL_KEYS, SETTING_GROUPS, SETTING_TEXT, optionLabel, settingLabel } from '../lib/settingLabels';
+  import { COMMON_KEYS, EXTERNAL_KEYS, SETTING_GROUPS, SETTING_TEXT, optionLabel, settingLabel } from '../lib/settingLabels';
   import { store } from '../lib/store.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
@@ -34,12 +34,20 @@
   );
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
   let normalizedQuery = $derived(query.trim().toLowerCase());
+  /** 자주 쓰는 설정 (검색 중에는 나누지 않는다) */
+  let common = $derived(
+    normalizedQuery
+      ? []
+      : COMMON_KEYS.map((key) => data?.settings.find((s) => s.key === key)).filter((s): s is SettingEntry => s !== undefined && !s.protected),
+  );
   let visibleGroups = $derived(
     SETTING_GROUPS.map((group) => ({
       ...group,
-      items: (data?.settings ?? []).filter((s) => s.group === group.id && matches(s)),
+      items: (data?.settings ?? []).filter((s) => s.group === group.id && matches(s) && !common.includes(s)),
     })).filter((group) => group.items.length > 0),
   );
+  /** 접힌 묶음 안에서 바꾼 항목 수 */
+  const changedIn = (items: SettingEntry[]) => items.filter((s) => changedKeys.includes(s.key)).length;
 
   function matches(s: SettingEntry): boolean {
     if (!normalizedQuery) return true;
@@ -272,10 +280,22 @@
       ></textarea>
     </section>
   {:else}
+    {#if common.length > 0}
+      <section class="panel group">
+        <h2>자주 쓰는 설정</h2>
+        <div class="rows">
+          {#each common as s (s.key)}{@render row(s)}{/each}
+        </div>
+      </section>
+      <p class="muted small more">나머지 설정은 아래 묶음을 펼치거나 위에서 검색하세요.</p>
+    {/if}
     {#each visibleGroups as group (group.id)}
       {#if group.collapsed && !normalizedQuery}
         <details class="panel group">
-          <summary>{group.label} <span class="muted count">{group.items.length}</span></summary>
+          <summary>
+            {group.label} <span class="muted count">{group.items.length}</span>
+            {#if changedIn(group.items) > 0}<span class="changed-count">바꾼 것 {changedIn(group.items)}</span>{/if}
+          </summary>
           <div class="rows">
             {#each group.items as s (s.key)}{@render row(s)}{/each}
           </div>
@@ -392,6 +412,20 @@
   .count {
     font-weight: 400;
     font-size: 0.85rem;
+  }
+
+  .changed-count {
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .more {
+    margin: -4px 4px 0;
   }
 
   .row {

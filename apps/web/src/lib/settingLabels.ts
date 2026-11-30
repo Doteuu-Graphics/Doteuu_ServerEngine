@@ -3,11 +3,25 @@
 import type { SettingGroup } from './api';
 import { DIFFICULTY_LABEL, GAMEMODE_LABEL } from './labels';
 
+/** 맨 위 "자주 쓰는 설정"에 먼저 보여 줄 항목 (있는 것만, 이 순서로) */
+export const COMMON_KEYS = [
+  'motd',
+  'server-name',
+  'difficulty',
+  'gamemode',
+  'max-players',
+  'white-list',
+  'allow-list',
+  'pvp',
+  'allow-cheats',
+  'view-distance',
+];
+
 export const SETTING_GROUPS: { id: SettingGroup; label: string; collapsed: boolean }[] = [
-  { id: 'general', label: '일반', collapsed: false },
-  { id: 'players', label: '플레이어', collapsed: false },
-  { id: 'world', label: '월드', collapsed: false },
-  { id: 'performance', label: '성능', collapsed: false },
+  { id: 'general', label: '일반', collapsed: true },
+  { id: 'players', label: '플레이어', collapsed: true },
+  { id: 'world', label: '월드', collapsed: true },
+  { id: 'performance', label: '성능', collapsed: true },
   { id: 'advanced', label: '고급', collapsed: true },
   { id: 'network', label: '네트워크·보안', collapsed: true },
 ];

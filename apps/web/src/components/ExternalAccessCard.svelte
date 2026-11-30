@@ -187,6 +187,12 @@
           <input bind:value={playersText} placeholder="예: Steve, 도트친구" maxlength="400" />
         </label>
       {/if}
+      {#if !status.exposed && status.port !== null}
+        <p class="notice small">
+          공개하면 포트가 <code>{status.port}</code>에서 공개용 포트 묶음(<code>{status.portBlock.start}–{status.portBlock.end}</code>) 안의 빈 번호로 바뀌어요.
+          이미 친구에게 알려 준 주소가 있다면 바뀐 포트로 다시 알려 주세요.
+        </p>
+      {/if}
       {#if active}
         <p class="notice small">포트나 접속 범위가 바뀌면 서버를 저장한 뒤 다시 시작해요. 접속 중인 플레이어는 잠시 끊겨요.</p>
       {/if}

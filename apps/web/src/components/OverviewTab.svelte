@@ -155,17 +155,24 @@
     <dd>{instance.software ? kindLabel(instance) : `${KIND_LABEL[instance.kind]} · ${instance.sourceType === 'vanilla' ? '바닐라' : '커스텀'}`}</dd>
     <dt>버전</dt>
     <dd>{instance.version ?? '알 수 없음'}{#if instance.build} (빌드 {instance.build}){/if}</dd>
-    {#if instance.pid}
-      <dt>PID</dt>
-      <dd>{instance.pid}</dd>
-    {/if}
-    {#if !active && instance.lastExitCode !== null}
-      <dt>마지막 종료 코드</dt>
-      <dd>{instance.lastExitCode}</dd>
-    {/if}
     <dt>만든 날짜</dt>
     <dd>{new Date(instance.createdAt).toLocaleString()}</dd>
   </dl>
+  {#if instance.pid || (!active && instance.lastExitCode !== null)}
+    <details class="tech">
+      <summary class="small muted">문제 해결용 정보</summary>
+      <dl>
+        {#if instance.pid}
+          <dt>프로세스 번호 (PID)</dt>
+          <dd>{instance.pid}</dd>
+        {/if}
+        {#if !active && instance.lastExitCode !== null}
+          <dt>마지막 종료 코드</dt>
+          <dd>{instance.lastExitCode}</dd>
+        {/if}
+      </dl>
+    </details>
+  {/if}
 </section>
 
 <style>
@@ -275,6 +282,18 @@
 
   .help strong {
     color: var(--text);
+  }
+
+  .tech {
+    margin-top: 10px;
+  }
+
+  .tech summary {
+    font-weight: 400;
+  }
+
+  .tech dl {
+    margin-top: 8px;
   }
 
   dl {
