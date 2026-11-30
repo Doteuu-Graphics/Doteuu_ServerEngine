@@ -9,6 +9,7 @@ export type ServerSection =
   | 'logs'
   | 'world'
   | 'players'
+  | 'plugins'
   | 'tuning'
   | 'properties'
   | 'network'
@@ -18,6 +19,8 @@ export type SettingsSection = 'appearance' | 'network' | 'services' | 'about';
 
 /** 베드락 전용 화면 (자바는 M6-d 이후) */
 const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning', 'network'];
+/** 자바 전용 화면 */
+const JAVA_ONLY: ServerSection[] = ['plugins'];
 /** 프록시(Velocity)에 없는 화면 */
 const NOT_FOR_PROXY: ServerSection[] = ['properties'];
 
@@ -26,7 +29,8 @@ export function sectionAvailable(
   section: ServerSection,
   instance: { kind: 'bedrock' | 'java'; software?: string } | null,
 ): boolean {
-  if (!instance || instance.kind === 'bedrock') return true;
+  if (!instance) return true;
+  if (instance.kind === 'bedrock') return !JAVA_ONLY.includes(section);
   if (BEDROCK_ONLY.includes(section)) return false;
   return !(instance.software === 'velocity' && NOT_FOR_PROXY.includes(section));
 }
@@ -45,6 +49,7 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixe
   { id: 'logs', label: '로그', icon: 'list', pixel: 'scroll' },
   { id: 'world', label: '월드', icon: 'network', pixel: 'map' },
   { id: 'players', label: '플레이어', icon: 'users', pixel: 'head' },
+  { id: 'plugins', label: '플러그인', icon: 'list', pixel: 'pickaxe' },
   { id: 'tuning', label: '조정', icon: 'tune', pixel: 'clock' },
   { id: 'properties', label: '서버 설정', icon: 'sliders', pixel: 'anvil' },
   { id: 'network', label: '외부 접속', icon: 'network', pixel: 'globe' },

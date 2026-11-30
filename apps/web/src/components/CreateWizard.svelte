@@ -19,6 +19,7 @@
   } from '../lib/api';
   import { DIFFICULTY_LABEL, GAMEMODE_LABEL, TASK_STEPS, friendlyError } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import MemoryField from './MemoryField.svelte';
   import NetworkForm from './NetworkForm.svelte';
   import PixelIcon from './PixelIcon.svelte';
 
@@ -60,6 +61,8 @@
   // 자바
   let javaVersion = $state('');
   let memoryMb = $state(2048);
+  /** 고를 수 있는 정식 버전 (최신부터). 받지 못하면 직접 입력 */
+  let versions = $state<string[]>([]);
   let whiteList = $state(false);
   let javaPort = $state<number | null>(null);
   let latest = $state<JavaRelease | null>(null);
@@ -146,6 +149,11 @@
       .javaLatest(sw)
       .then((r) => (latest = r))
       .catch(() => (latestError = true));
+    versions = [];
+    api
+      .javaVersions(sw)
+      .then((v) => (versions = v))
+      .catch(() => (versions = []));
     step = 'settings';
   }
 
@@ -351,6 +359,26 @@
 
   {#if step === 'kind'}
     <div class="kinds">
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('paper')}>
+        <PixelIcon name="pickaxe" size={32} />
+        <strong>자바 · Paper (추천)</strong>
+        <span class="muted small">플러그인을 쓸 수 있는 자바 에디션 서버. 바닐라보다 가볍고 빨라요.</span>
+      </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={pickNetwork}>
+        <PixelIcon name="block" size={32} />
+        <strong>자바 · 네트워크</strong>
+        <span class="muted small">Velocity 프록시 + Paper 서버 여러 대(로비·생활·야생)를 한 번에 만들고 이어요. 베드락 접속(Geyser)도 넣을 수 있어요.</span>
+      </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('vanilla')}>
+        <PixelIcon name="pickaxe" size={32} />
+        <strong>자바 · 바닐라</strong>
+        <span class="muted small">Mojang 공식 자바 서버 그대로.</span>
+      </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('velocity')}>
+        <PixelIcon name="block" size={32} />
+        <strong>자바 · Velocity 프록시</strong>
+        <span class="muted small">여러 Paper 서버(로비·생활·야생)를 주소 하나로 묶어요. 월드는 없어요.</span>
+      </button>
       <button class="kind" disabled={!defaults?.supported} onclick={pickBedrock}>
         <PixelIcon name="block" size={32} />
         <strong>베드락 (바닐라)</strong>
@@ -358,26 +386,6 @@
         {#if defaults && !defaults.supported}
           <span class="small warn">이 기기에서는 베드락 서버를 실행할 수 없어요 (Windows·Linux x64 전용).</span>
         {/if}
-      </button>
-      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('paper')}>
-        <PixelIcon name="pickaxe" size={32} />
-        <strong>자바 · Paper (추천)</strong>
-        <span class="muted small">플러그인을 쓸 수 있는 자바 에디션 서버. 바닐라보다 가볍고 빨라요.</span>
-      </button>
-      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('vanilla')}>
-        <PixelIcon name="pickaxe" size={32} />
-        <strong>자바 · 바닐라</strong>
-        <span class="muted small">Mojang 공식 자바 서버 그대로.</span>
-      </button>
-      <button class="kind" disabled={!javaDefaults?.supported} onclick={pickNetwork}>
-        <PixelIcon name="block" size={32} />
-        <strong>자바 · 네트워크</strong>
-        <span class="muted small">Velocity 프록시 + Paper 서버 여러 대(로비·생활·야생)를 한 번에 만들고 이어요. 베드락 접속(Geyser)도 넣을 수 있어요.</span>
-      </button>
-      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('velocity')}>
-        <PixelIcon name="block" size={32} />
-        <strong>자바 · Velocity 프록시</strong>
-        <span class="muted small">여러 Paper 서버(로비·생활·야생)를 주소 하나로 묶어요. 월드는 없어요.</span>
       </button>
       {#if javaDefaults && !javaDefaults.supported}
         <p class="small warn">이 기기에서는 자바 런타임을 자동으로 설치할 수 없어요.</p>
@@ -402,12 +410,24 @@
         <div class="row2">
           <label>
             <span>버전</span>
-            <input bind:value={javaVersion} maxlength="64" placeholder={latest ? `최신 ${latest.version}` : '비우면 최신 정식 버전'} />
+            {#if versions.length > 0}
+              <select bind:value={javaVersion}>
+                <option value="">최신 정식 버전{latest ? ` (${latest.version})` : ''}</option>
+                {#each versions as v}<option value={v}>{v}</option>{/each}
+              </select>
+            {:else}
+              <input bind:value={javaVersion} maxlength="64" placeholder={latest ? `최신 ${latest.version}` : '비우면 최신 정식 버전'} />
+            {/if}
           </label>
-          <label>
-            <span>메모리 (MB)</span>
-            <input type="number" min={javaDefaults?.minMemoryMb ?? 512} max={javaDefaults?.maxMemoryMb ?? 65536} step="256" bind:value={memoryMb} />
-          </label>
+          <div class="mem">
+            <span>메모리</span>
+            <MemoryField
+              bind:value={memoryMb}
+              min={javaDefaults?.minMemoryMb ?? 512}
+              max={javaDefaults?.maxMemoryMb ?? 16384}
+              proxy={isProxy}
+            />
+          </div>
         </div>
         <p class="muted small">
           {#if latest}
@@ -641,6 +661,11 @@
 </section>
 
 <style>
+  .mem {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
   .wizard {
     max-width: 720px;
     width: 100%;

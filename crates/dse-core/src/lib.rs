@@ -32,7 +32,7 @@ pub mod world;
 pub use engine::{
     LinkRequest, ManifestCheck, PlannedFile,
     AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupEntry, BackupList, BackupScheduleView, UpdateBackupSchedule, CreateBackup, RestoreBackup, RestoreTarget, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,
-    UpdateDiscordWebhook, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest, CreateJavaRequest, CreateNetworkRequest, NetworkServerSpec, NetworkView, JavaDefaults, JavaRuntimeStatus, UpdateJavaRuntime, JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted,
+    UpdateDiscordWebhook, CollectorCategory, CollectorStatus, CONSOLE_PAGE_MAX, ConfigureExternal, ConnectionInfo, CreateBedrockRequest, CreateJavaRequest, CreateNetworkRequest, NetworkServerSpec, NetworkView, JavaDefaults, JavaRuntimeStatus, UpdateJavaRuntime, JavaPlayerEntry, JavaPlayersView, SetJavaOp, SetJavaWhitelisted, PluginEntry, PluginsView,
     DeleteInstance, DeletedInstance, Difficulty, EffectKind, Engine, EngineInfo, EventCategoryState,
     EventItem, EventPage, EventSettingsView, EventSource, EventsGuard, ExternalAccess, ReadEvents,
     UpdateEventSettings,

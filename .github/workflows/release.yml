@@ -9,6 +9,8 @@
 #   vars.SIGNPATH_PROJECT_SLUG    SignPath project (e.g. Doteuu_ServerEngine)
 #   vars.SIGNPATH_POLICY_SLUG     signing policy (default: release-signing)
 #   secrets.SIGNPATH_API_TOKEN    SignPath API token of a submitter
+#   secrets.DSE_GOOGLE_CLIENT_ID / DSE_GOOGLE_CLIENT_SECRET
+#                                 official Google desktop client for Drive backups (optional)
 # The SignPath artifact configuration to use is in .signpath/artifact-configuration.xml.
 #
 # Only the files people download are signed (installer and portable exe). Tauri patches the app
@@ -52,6 +54,10 @@ jobs:
 
       - name: Build installer (Tauri + NSIS)
         working-directory: apps/desktop
+        env:
+          # official Google desktop client for Drive backups (optional; never in the source)
+          DSE_GOOGLE_CLIENT_ID: ${{ secrets.DSE_GOOGLE_CLIENT_ID }}
+          DSE_GOOGLE_CLIENT_SECRET: ${{ secrets.DSE_GOOGLE_CLIENT_SECRET }}
         run: npx tauri build
 
       - name: Portable zip

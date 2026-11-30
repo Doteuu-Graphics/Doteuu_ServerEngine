@@ -65,7 +65,7 @@
       <section class="panel empty">
         <PixelIcon name="pickaxe" size={48} />
         <h2>아직 서버가 없어요</h2>
-        <p class="muted small">공식 베드락 서버를 받아 몇 분 안에 띄울 수 있어요.</p>
+        <p class="muted small">자바(Paper·네트워크)나 베드락 서버를 공식 파일로 받아 몇 분 안에 띄울 수 있어요.</p>
         <a class="button primary" href={href.create}><Icon name="plus" /> 첫 서버 만들기</a>
       </section>
     {:else}

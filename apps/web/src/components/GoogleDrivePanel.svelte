@@ -112,8 +112,12 @@
     {#if !status.clientConfigured || editingClient}
       <form class="form" onsubmit={saveClient}>
         <p class="small">
-          먼저 Google Cloud에서 데스크톱 앱 클라이언트를 만들어 주세요. 순서는 저장소의
-          <code>docs/guides/GOOGLE_DRIVE_SETUP.md</code>에 있어요.
+          {#if status.builtInClient}
+            직접 만든 Google Cloud 데스크톱 앱 클라이언트를 쓰려면 넣어 주세요. 비워 두면 이 프로그램에 들어 있는 클라이언트를 써요.
+          {:else}
+            이 빌드에는 Google 클라이언트가 들어 있지 않아요. Google Cloud에서 데스크톱 앱 클라이언트를 만들어 넣어 주세요
+            (순서: <a href="https://github.com/Doteuu-Graphics/Doteuu_ServerEngine/blob/main/docs/guides/GOOGLE_DRIVE_SETUP.md" target="_blank" rel="noopener noreferrer">Google Drive 연결 안내</a>).
+          {/if}
         </p>
         <label class="field">
           <span class="small">클라이언트 ID</span>
@@ -140,12 +144,18 @@
       {/if}
       <div class="actions">
         <button class="danger-text" onclick={disconnect} disabled={busy}>연결 끊기</button>
-        <button onclick={() => (editingClient = true)} disabled={busy}>클라이언트 바꾸기</button>
+        {#if !status.builtInClient || status.ownClient}
+          <button onclick={() => (editingClient = true)} disabled={busy}>클라이언트 바꾸기</button>
+        {/if}
       </div>
     {:else}
       <div class="actions">
-        <button class="primary" onclick={connect} disabled={busy}>{busy ? '여는 중…' : 'Google 계정 연결'}</button>
-        <button onclick={() => (editingClient = true)} disabled={busy}>클라이언트 바꾸기</button>
+        <button class="primary" onclick={connect} disabled={busy}>{busy ? '여는 중…' : 'Google로 연결'}</button>
+        {#if status.builtInClient && !status.ownClient}
+          <button class="link small" onclick={() => (editingClient = true)} disabled={busy}>직접 만든 클라이언트 쓰기</button>
+        {:else}
+          <button onclick={() => (editingClient = true)} disabled={busy}>클라이언트 바꾸기</button>
+        {/if}
       </div>
       {#if status.loginPending && authUrl}
         <div class="pending">
@@ -226,11 +236,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
-  }
-
-  code {
-    font-family: var(--mono);
-    font-size: 0.85em;
   }
 
   .ok {

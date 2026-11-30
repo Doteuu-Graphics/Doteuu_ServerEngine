@@ -133,6 +133,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/networks/{id}/start", post(start_network))
         .route("/networks/{id}/stop", post(stop_network))
         .route("/instances/{id}/java/whitelist", put(set_java_whitelisted))
+        .route("/instances/{id}/java/whitelist/enabled", put(set_java_whitelist_enabled))
+        .route("/instances/{id}/java/plugins", get(java_plugins))
+        .route("/instances/{id}/java/plugins/{file}", put(set_plugin_enabled))
+        .route("/instances/{id}/java/plugins/{file}/remove", post(remove_plugin))
         .route("/instances/{id}/java/op", put(set_java_op))
         .route("/instances/{id}/java/runtime", get(java_runtime).put(update_java_runtime))
         .route("/instances/{id}/java/runtime/install", post(install_java_runtime))
@@ -175,6 +179,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/provision/bedrock/latest", get(bedrock_latest))
         .route("/provision/java/defaults", get(java_defaults))
         .route("/provision/java/latest", get(java_latest))
+        .route("/provision/java/versions", get(java_versions))
         // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -778,6 +783,49 @@ async fn set_java_whitelisted(
     Ok(Json(state.engine.set_java_whitelisted(&who, &id, body).await?))
 }
 
+#[derive(serde::Deserialize)]
+struct WhitelistEnabled {
+    enabled: bool,
+}
+
+async fn java_plugins(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::PluginsView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.java_plugins(&who, &id)?))
+}
+
+async fn set_plugin_enabled(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, file)): Path<(String, String)>,
+    Json(body): Json<WhitelistEnabled>,
+) -> ApiResult<Json<dse_core::PluginsView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_plugin_enabled(&who, &id, &file, body.enabled)?))
+}
+
+async fn remove_plugin(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, file)): Path<(String, String)>,
+) -> ApiResult<Json<dse_core::PluginsView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.remove_plugin(&who, &id, &file)?))
+}
+
+async fn set_java_whitelist_enabled(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<WhitelistEnabled>,
+) -> ApiResult<Json<dse_core::JavaPlayersView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_java_whitelist_enabled(&who, &id, body.enabled).await?))
+}
+
 async fn java_runtime(
     State(state): State<ApiState>,
     Extension(who): Extension<Principal>,
@@ -1258,6 +1306,15 @@ async fn java_latest(
     Query(q): Query<SoftwareQuery>,
 ) -> ApiResult<Json<dse_core::provision::java::JavaRelease>> {
     Ok(Json(state.engine.java_latest(&who, q.software).await?))
+}
+
+/// `GET /provision/java/versions?software=paper` — 고를 수 있는 정식 버전, 최신부터 (네트워크)
+async fn java_versions(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Query(q): Query<SoftwareQuery>,
+) -> ApiResult<Json<Vec<String>>> {
+    Ok(Json(state.engine.java_versions(&who, q.software).await?))
 }
 
 async fn api_not_found() -> impl IntoResponse {

@@ -70,8 +70,12 @@ struct StoredToken {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoogleStatus {
-    /// 데스크톱 클라이언트 ID·보안 비밀번호를 정했는지
+    /// 데스크톱 클라이언트 ID·보안 비밀번호가 있는지 (직접 정했거나 공식 빌드에 들어 있음)
     pub client_configured: bool,
+    /// 공식 빌드에 클라이언트가 들어 있어 "Google로 연결"만 누르면 되는지
+    pub built_in_client: bool,
+    /// 관리자가 직접 만든 클라이언트를 쓰는지
+    pub own_client: bool,
     pub connected: bool,
     pub account: Option<String>,
     pub connected_at: Option<String>,
@@ -117,6 +121,17 @@ pub struct DownloadCloudBackup {
     pub password: Option<String>,
 }
 
+/// The Google desktop client of an official build (`DSE_GOOGLE_CLIENT_ID`/`_SECRET` at build
+/// time, never in the repository). A desktop client's "secret" is not secret by Google's own
+/// rules for installed apps; it only names the app.
+fn built_in_google_client() -> Option<ClientCreds> {
+    let creds = ClientCreds {
+        client_id: option_env!("DSE_GOOGLE_CLIENT_ID")?.trim().to_owned(),
+        client_secret: option_env!("DSE_GOOGLE_CLIENT_SECRET")?.trim().to_owned(),
+    };
+    creds.validate().ok().map(|()| creds)
+}
+
 impl Engine {
     pub fn google_status(&self, who: &Principal) -> CoreResult<GoogleStatus> {
         authorize(who, Access::Read)?;
@@ -134,6 +149,8 @@ impl Engine {
             .is_some_and(|p| p.started.elapsed() < LOGIN_TIMEOUT);
         Ok(GoogleStatus {
             client_configured: self.google_client()?.is_some(),
+            built_in_client: built_in_google_client().is_some(),
+            own_client: self.own_google_client()?,
             connected: token.is_some(),
             account: token.as_ref().and_then(|t| t.account.clone()),
             connected_at: token.map(|t| t.connected_at),
@@ -605,13 +622,19 @@ impl Engine {
         *self.google.test.lock().expect("google test lock") = Some((ep, client));
     }
 
+    /// The admin's own client if they registered one, else the one built into an official build
     fn google_client(&self) -> CoreResult<Option<ClientCreds>> {
         match self.secrets.get(CLIENT_SECRET)? {
             Some(text) => serde_json::from_str(&text)
                 .map(Some)
                 .map_err(|_| CoreError::Internal("the stored Google client is damaged".into())),
-            None => Ok(None),
+            None => Ok(built_in_google_client()),
         }
+    }
+
+    /// The admin registered their own client (instead of the built-in one)
+    fn own_google_client(&self) -> CoreResult<bool> {
+        Ok(self.secrets.get(CLIENT_SECRET)?.is_some())
     }
 
     fn stored_google_token(&self) -> CoreResult<Option<StoredToken>> {

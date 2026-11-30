@@ -1,5 +1,6 @@
 <script lang="ts">
   // 자바 서버의 메모리와 자바 런타임 (M6-c)
+  import MemoryField from './MemoryField.svelte';
   import { api, ApiError, formatBytes, type InstanceSummary, type JavaRuntimeStatus, type TaskInfo } from '../lib/api';
   import { friendlyError } from '../lib/labels';
   import { store } from '../lib/store.svelte';
@@ -83,19 +84,17 @@
         saveMemory();
       }}
     >
-      <label for="java-memory">
-        <span>최대 메모리 (MB)</span>
-        <span class="muted small block">서버가 쓸 수 있는 메모리예요. 이 PC에서는 {status.maxMemoryMb.toLocaleString('ko-KR')}MB까지 정할 수 있어요.</span>
-      </label>
-      <input
-        id="java-memory"
-        type="number"
-        min={status.minMemoryMb}
-        max={status.maxMemoryMb}
-        step="256"
-        bind:value={memory}
-        disabled={saving}
-      />
+      <div class="mem">
+        <span>최대 메모리</span>
+        <span class="muted small block">서버가 쓸 수 있는 메모리예요. 바꾸면 다음 시작부터 적용돼요.</span>
+        <MemoryField
+          bind:value={memory}
+          min={status.minMemoryMb}
+          max={status.maxMemoryMb}
+          proxy={instance.software === 'velocity'}
+          disabled={saving}
+        />
+      </div>
       <button type="submit" disabled={saving || Number(memory) === status.memoryMb}>저장</button>
     </form>
 
@@ -145,24 +144,19 @@
 
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 120px auto;
-    gap: 8px;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: end;
+  }
+
+  .mem {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
 
   .block {
     display: block;
-  }
-
-  input {
-    font: inherit;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--field-border);
-    background: var(--field);
-    color: var(--text);
-    padding: 6px 10px;
-    min-height: 36px;
-    min-width: 0;
   }
 
   .warn {
@@ -181,11 +175,7 @@
 
   @media (max-width: 560px) {
     .row {
-      grid-template-columns: 1fr auto;
-    }
-
-    .row label {
-      grid-column: 1 / -1;
+      grid-template-columns: 1fr;
     }
   }
 </style>

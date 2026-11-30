@@ -9,6 +9,7 @@
   import { copyText } from '../lib/clipboard';
   import { KIND_LABEL, kindLabel } from '../lib/labels';
   import { store } from '../lib/store.svelte';
+  import DistributionCard from './DistributionCard.svelte';
   import NetworkCard from './NetworkCard.svelte';
   import PerfPanel from './PerfPanel.svelte';
   import ShareCard from './ShareCard.svelte';
@@ -144,6 +145,8 @@
 {#if instance.network}
   <NetworkCard {instance} />
 {/if}
+
+<DistributionCard {instance} />
 
 <section class="panel">
   <h2>정보</h2>

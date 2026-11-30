@@ -172,6 +172,23 @@ export interface ManifestCheck {
   warnings: string[];
 }
 
+export interface PluginEntry {
+  file: string;
+  enabled: boolean;
+  name?: string;
+  version?: string;
+  description?: string;
+  authors: string[];
+  kind?: 'paper' | 'bukkit' | 'velocity';
+  size: number;
+  /** 배포 연결로 들어온 파일 */
+  managed: boolean;
+}
+export interface PluginsView {
+  plugins: PluginEntry[];
+  running: boolean;
+}
+
 export interface CreateNetworkRequest {
   name: string;
   servers: { name: string; key: string; memoryMb?: number }[];
@@ -618,6 +635,10 @@ export interface JavaRuntimeStatus {
 
 export interface GoogleStatus {
   clientConfigured: boolean;
+  /** 공식 빌드에 클라이언트가 들어 있어 "Google로 연결"만 누르면 됨 */
+  builtInClient: boolean;
+  /** 관리자가 직접 만든 클라이언트를 씀 */
+  ownClient: boolean;
   connected: boolean;
   account: string | null;
   connectedAt: string | null;
@@ -1036,9 +1057,17 @@ export const api = {
   javaPlayers: (i: string) => request<JavaPlayersView>(`/instances/${id(i)}/java/players`),
   setJavaWhitelisted: (i: string, name: string, allowed: boolean) =>
     put<JavaPlayersView>(`/instances/${id(i)}/java/whitelist`, { name, allowed }),
+  setJavaWhitelistEnabled: (i: string, enabled: boolean) =>
+    put<JavaPlayersView>(`/instances/${id(i)}/java/whitelist/enabled`, { enabled }),
+  javaPlugins: (i: string) => request<PluginsView>(`/instances/${id(i)}/java/plugins`),
+  setPluginEnabled: (i: string, file: string, enabled: boolean) =>
+    put<PluginsView>(`/instances/${id(i)}/java/plugins/${encodeURIComponent(file)}`, { enabled }),
+  removePlugin: (i: string, file: string) =>
+    post<PluginsView>(`/instances/${id(i)}/java/plugins/${encodeURIComponent(file)}/remove`),
   setJavaOp: (i: string, name: string, op: boolean) =>
     put<JavaPlayersView>(`/instances/${id(i)}/java/op`, { name, op }),
   javaDefaults: () => request<JavaDefaults>('/provision/java/defaults'),
+  javaVersions: (software: JavaSoftware) => request<string[]>(`/provision/java/versions?software=${software}`),
   javaLatest: (software: JavaSoftware) => request<JavaRelease>(`/provision/java/latest?software=${software}`),
   create: (req: CreateBedrockRequest | CreateJavaRequest) => post<TaskInfo>('/instances', req),
   task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),

@@ -282,6 +282,28 @@ pub async fn resolve_exact(
     })
 }
 
+/// 고를 수 있는 정식 버전, 최신부터 (네트워크). 바닐라는 Mojang 목록, Paper·Velocity는 PaperMC.
+pub async fn stable_versions(client: &reqwest::Client, software: JavaSoftware, limit: usize) -> CoreResult<Vec<String>> {
+    let mut versions = if software == JavaSoftware::Vanilla {
+        let json = get_json(client, MOJANG_MANIFEST, "Mojang version list").await?;
+        json["versions"]
+            .as_array()
+            .ok_or_else(|| bad_response("Mojang version list"))?
+            .iter()
+            .filter(|v| v["type"].as_str() == Some("release"))
+            .filter_map(|v| v["id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    } else {
+        let json = get_json(client, &format!("{FILL_API}/{}", software.as_str()), "PaperMC").await?;
+        parse_fill_versions(&json)?
+    };
+    versions.retain(|v| is_stable_version(v));
+    versions.sort_by(|a, b| compare_versions(b, a));
+    versions.dedup();
+    versions.truncate(limit);
+    Ok(versions)
+}
+
 /// 다운로드 캐시의 jar 이름 (`downloads/java/` 아래)
 pub fn cache_file_name(software: JavaSoftware, version: &str, build: Option<&str>) -> String {
     match build {

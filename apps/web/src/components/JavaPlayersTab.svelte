@@ -118,16 +118,32 @@
         <span class="muted small">{view.proxy ? '프록시에 접속 중' : '접속 중'}</span>
       </div>
       {#if !view.proxy}
-        <div>
-          <strong>{view.whitelistEnabled ? '켜짐' : '꺼짐'}</strong>
-          <span class="muted small">화이트리스트</span>
-        </div>
+        <label class="wl-switch" title="켜면 아래 목록에 있는 사람만 들어올 수 있어요">
+          <input
+            type="checkbox"
+            class="switch"
+            checked={view.whitelistEnabled}
+            disabled={busy !== null}
+            onchange={(e) => {
+              const on = e.currentTarget.checked;
+              run(
+                'wl-enabled',
+                () => api.setJavaWhitelistEnabled(instance.id, on),
+                on ? '화이트리스트를 켰어요. 목록에 있는 사람만 들어올 수 있어요.' : '화이트리스트를 껐어요. 누구나 들어올 수 있어요.',
+              );
+            }}
+          />
+          <span>
+            <strong>화이트리스트</strong>
+            <span class="muted small">{view.whitelistEnabled ? '목록에 있는 사람만' : '누구나 들어올 수 있음'}</span>
+          </span>
+        </label>
         <p class="muted small hint">
           {#if view.whitelistEnabled}
-            목록에 있는 사람만 들어올 수 있어요.
+            목록에 있는 사람만 들어올 수 있어요. 접속 중인 사람을 바로 내보내려면
+            <a href={href.server(instance.id, 'properties')}>서버 설정</a>의 "화이트리스트 즉시 적용"을 켜세요.
           {:else}
-            누구나 들어올 수 있어요. 켜려면
-            <a href={href.server(instance.id, 'properties')}>서버 설정</a>에서 <code>white-list</code>를 켜세요.
+            누구나 들어올 수 있어요. 스위치를 켜면 재시작 없이 바로 적용돼요.
           {/if}
           {#if !view.running}서버가 꺼져 있어 바꾸면 파일에 바로 적고, 계정 확인에 Mojang을 써요.{/if}
         </p>
@@ -212,6 +228,16 @@
 </div>
 
 <style>
+  .wl-switch {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+  }
+  .wl-switch span {
+    display: flex;
+    flex-direction: column;
+  }
   .players {
     display: flex;
     flex-direction: column;

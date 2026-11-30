@@ -17,6 +17,7 @@ mod logs;
 mod manage;
 mod player_actions;
 mod players;
+mod plugins;
 mod preferences;
 mod properties;
 mod publisher;
@@ -62,6 +63,7 @@ pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
 };
 pub use player_actions::{EffectKind, PlayerAction, PlayerActionRequest, PlayerActionResult};
+pub use plugins::{PluginEntry, PluginsView};
 pub use players::{PlayerEntry, PlayerRef, PlayersView, SetAllowlisted, SetPlayerPermission};
 pub use preferences::UpdateUiPreferences;
 pub use properties::{ServerProperties, UpdateProperties, UpdatePropertiesRaw};

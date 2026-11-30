@@ -14,6 +14,7 @@
   import OverviewTab from './OverviewTab.svelte';
   import PlayersTab from './PlayersTab.svelte';
   import JavaPlayersTab from './JavaPlayersTab.svelte';
+  import PluginsTab from './PluginsTab.svelte';
   import RecoveryBanner from './RecoveryBanner.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import TuningTab from './TuningTab.svelte';
@@ -120,6 +121,8 @@
       <WorldTab {instance} />
     {:else if section === 'players' && instance.kind === 'java'}
       <JavaPlayersTab {instance} />
+    {:else if section === 'plugins'}
+      <PluginsTab {instance} />
     {:else if section === 'players'}
       <PlayersTab {instance} />
     {:else if section === 'tuning'}

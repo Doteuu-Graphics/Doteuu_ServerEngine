@@ -176,6 +176,39 @@ impl Engine {
         self.java_players(who, id)
     }
 
+    /// 화이트리스트를 켜거나 끈다. 실행 중이면 `whitelist on/off`로 바로 적용하고(재시작 없음),
+    /// 꺼져 있으면 `server.properties`의 `white-list`를 고친다.
+    pub async fn set_java_whitelist_enabled(
+        &self,
+        who: &Principal,
+        id: &InstanceId,
+        enabled: bool,
+    ) -> CoreResult<JavaPlayersView> {
+        authorize(who, Access::Manage)?;
+        self.ensure_java_server(id)?;
+        let _guard = self.external_ops.lock().await;
+        let path = self.instance_dir(id).join(SERVER_DIR).join("server.properties");
+        let current = || {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            properties::get(&text, "white-list") == Some("true")
+        };
+        if current() != enabled {
+            let runtime = self.runtime(id);
+            if is_live(&runtime)? {
+                runtime.send_command(if enabled { "whitelist on" } else { "whitelist off" })?;
+                ensure_applied(wait_until(|| current() == enabled).await, "white-list")?;
+            } else {
+                let text = std::fs::read_to_string(&path).map_err(|e| CoreError::io(&path, e))?;
+                let next = properties::apply(&text, &[("white-list", enabled.to_string())]);
+                let tmp = path.with_extension("properties.tmp");
+                std::fs::write(&tmp, next).map_err(|e| CoreError::io(&tmp, e))?;
+                std::fs::rename(&tmp, &path).map_err(|e| CoreError::io(&path, e))?;
+            }
+        }
+        self.admin_log(who, id, "player.whitelistEnabled", serde_json::json!({ "enabled": enabled }));
+        self.java_players(who, id)
+    }
+
     /// 운영자로 만들거나 내린다. 운영자는 서버의 모든 명령을 쓸 수 있으므로 `Admin`이 필요하다.
     pub async fn set_java_op(&self, who: &Principal, id: &InstanceId, req: SetJavaOp) -> CoreResult<JavaPlayersView> {
         authorize(who, Access::Admin)?;

@@ -157,6 +157,12 @@ impl Engine {
         java::resolve(http_client()?, software, None).await
     }
 
+    /// 새 서버에서 고를 수 있는 정식 버전 (최신부터 30개)
+    pub async fn java_versions(&self, who: &Principal, software: JavaSoftware) -> CoreResult<Vec<String>> {
+        authorize(who, Access::Read)?;
+        java::stable_versions(http_client()?, software, 30).await
+    }
+
     /// 자바 인스턴스 생성을 시작한다. 입력 검증 후 즉시 작업 정보를 반환한다.
     pub fn create_java_instance(
         self: &Arc<Self>,
