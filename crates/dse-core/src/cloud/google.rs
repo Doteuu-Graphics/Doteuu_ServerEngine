@@ -328,6 +328,20 @@ pub struct Drive<'a> {
 
 const FILE_FIELDS: &str = "id,name,size,createdTime,appProperties";
 
+/// 403 응답에서 사람이 고칠 수 있는 이유
+fn forbidden_reason(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let reason = v["error"]["errors"][0]["reason"].as_str().or_else(|| v["error"]["status"].as_str()).unwrap_or("");
+    match reason {
+        "accessNotConfigured" | "SERVICE_DISABLED" => "the Google Drive API is not enabled in the Google Cloud project".into(),
+        "storageQuotaExceeded" => "the Google Drive storage of this account is full; free some space or connect another account".into(),
+        "insufficientPermissions" | "PERMISSION_DENIED" if body.contains("scope") => {
+            "the Drive permission was not allowed; disconnect and connect again, keeping the Drive checkbox on".into()
+        }
+        _ => v["error"]["message"].as_str().unwrap_or("no details").chars().take(200).collect(),
+    }
+}
+
 /// Drive 검색식 안의 문자열 (작은따옴표·역슬래시 이스케이프)
 pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
@@ -343,7 +357,11 @@ impl Drive<'_> {
         let short: String = text.chars().take(300).collect();
         Err(match status {
             StatusCode::UNAUTHORIZED => CoreError::Conflict(format!("Google rejected the connection; connect again ({what})")),
-            StatusCode::FORBIDDEN => CoreError::PermissionDenied,
+            // 이유를 남긴다: Drive API가 꺼져 있음, 권한(drive.file) 체크를 풀고 허용함, 사용량 한도 등
+            StatusCode::FORBIDDEN => {
+                tracing::warn!("Google Drive {what} refused (403): {short}");
+                CoreError::Conflict(format!("Google Drive refused {what} (403): {}", forbidden_reason(&text)))
+            }
             StatusCode::NOT_FOUND => CoreError::InvalidInput(format!("{what}: not found in Google Drive")),
             _ => CoreError::Network(format!("Google Drive {what} failed ({status}): {short}")),
         })
@@ -564,6 +582,15 @@ fn net(e: reqwest::Error) -> CoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forbidden_answers_say_what_to_fix() {
+        let full = r#"{"error":{"errors":[{"reason":"storageQuotaExceeded"}],"message":"The user's Drive storage quota has been exceeded."}}"#;
+        assert!(forbidden_reason(full).contains("storage of this account is full"));
+        let off = r#"{"error":{"errors":[{"reason":"accessNotConfigured"}],"message":"Drive API has not been used"}}"#;
+        assert!(forbidden_reason(off).contains("not enabled"));
+        assert_eq!(forbidden_reason("not json"), "no details");
+    }
 
     #[test]
     fn base64url_matches_known_values() {
