@@ -9,6 +9,7 @@ mod create;
 mod create_java;
 mod database;
 mod database_links;
+mod file_guards;
 mod java_players;
 mod network;
 mod discord;

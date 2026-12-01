@@ -779,6 +779,16 @@ export interface ServerFile {
   managed: boolean;
   problem?: SyntaxProblem;
   others?: SiblingSave[];
+  /** 엔진이 맞추는 값 (바꿀 수 없음, 비밀값은 가려서 옴) */
+  guarded?: GuardedKey[];
+}
+
+export interface GuardedKey {
+  key: string;
+  secret: boolean;
+  /** 여기서 바꿀 수 없다 */
+  locked: boolean;
+  why: string;
 }
 
 /** 같은 네트워크의 다른 서버에 있는 같은 파일 */

@@ -400,6 +400,21 @@
       {#if open.managed}
         <p class="warn small">연결한 배포가 놓은 파일이에요. 다음 배포 적용 때 배포의 내용으로 다시 바뀔 수 있어요.</p>
       {/if}
+      {#if open.guarded?.length}
+        <div class="guarded small">
+          {#each [...new Set(open.guarded.map((g) => g.why))] as why (why)}
+            <p>
+              <strong>{why}</strong>:
+              {#each open.guarded.filter((g) => g.why === why) as g, i (g.key)}{i ? ', ' : ''}<code>{g.key}</code>{g.secret ? '(가림)' : ''}{/each}
+            </p>
+          {/each}
+          <p class="muted">
+            {open.guarded.some((g) => g.locked) ? '이 값들은 여기서 바꿀 수 없어요. ' : ''}{open.guarded.some((g) => g.secret)
+              ? '가린 비밀값은 그대로 두면 저장할 때 원래 값이 들어가요.'
+              : ''}
+          </p>
+        </div>
+      {/if}
 
       {#if history}
         <div class="history">
@@ -492,6 +507,15 @@
 {/snippet}
 
 <style>
+  .guarded {
+    border-left: 3px solid var(--accent);
+    padding: 4px 10px;
+    margin: 0;
+  }
+  .guarded p {
+    margin: 2px 0;
+  }
+
   .files {
     display: grid;
     grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);

@@ -3,6 +3,7 @@
 //! 플러그인·서버 설정(`plugins/…`, `config/…`, 서버 폴더 바로 아래 설정 파일) 가운데 **글자 파일만** 보여 주고 고친다.
 //! - 비밀 파일(`*.pem`, `forwarding.secret` 등)은 목록에도 없다.
 //! - `server.properties`는 서버 설정 화면이, `eula.txt`·권한·월드 파일은 다른 화면이 다룬다.
+//! - 엔진이 맞추는 값(네트워크 전달 설정, 공유 DB 접속 등)은 바꿀 수 없고 비밀값은 가려서 보낸다 (`file_guards`).
 //! - 저장하기 전 파일을 `file-edits/<시각>/<경로>`에 남기고(최근 30번), 다른 곳에서 바뀌었으면 저장하지 않는다.
 //!   남긴 내용은 화면에서 비교하고 되돌릴 수 있다.
 //! - yml·toml·json은 저장 전에 문법을 검사한다(틀리면 줄 번호를 알려 주고, 사람이 원하면 그래도 저장).
@@ -15,7 +16,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::Engine;
+use super::{
+    Engine,
+    file_guards::{self, GuardedKey},
+};
 use crate::{
     CoreError, CoreResult, InstanceId, InstanceStatus, Principal,
     authz::{Access, authorize},
@@ -38,8 +42,6 @@ const OTHER_SCREENS: &[&str] = &[
     "banned-players.json",
     "banned-ips.json",
     "usercache.json",
-    "config/paper-global.yml",
-    "velocity.toml",
 ];
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 2000;
@@ -87,6 +89,9 @@ pub struct ServerFile {
     /// 저장할 때 다른 서버에도 적용했으면 그 결과
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<SiblingSave>,
+    /// 엔진이 맞추는 값 (바꿀 수 없음, 비밀값은 가려서 보냄)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub guarded: Vec<GuardedKey>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -389,7 +394,9 @@ impl Engine {
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(CoreError::InvalidInput("the file is larger than 1MB".into()));
         }
-        let text = String::from_utf8(bytes.clone()).map_err(|_| CoreError::InvalidInput("not a UTF-8 text file".into()))?;
+        let raw = String::from_utf8(bytes.clone()).map_err(|_| CoreError::InvalidInput("not a UTF-8 text file".into()))?;
+        let guards = self.file_guards(id, path);
+        let text = file_guards::mask(path, &raw, &guards);
         Ok(ServerFile {
             path: path.to_owned(),
             problem: check_syntax(path, &text),
@@ -397,6 +404,7 @@ impl Engine {
             revision: properties::revision(&bytes),
             managed: self.managed_paths(id).iter().any(|p| p == path),
             others: Vec::new(),
+            guarded: file_guards::describe(&guards),
         })
     }
 
@@ -441,9 +449,18 @@ impl Engine {
             }
         }
         let current_text = String::from_utf8_lossy(&current).into_owned();
-        let text = properties::with_newlines_of(&req.text, &current_text);
+        // 엔진이 맞추는 값은 그대로인지 보고, 가린 비밀값을 되돌려 넣는다
+        let guards = self.file_guards(id, &req.path);
+        let restored = file_guards::restore(&req.path, &unix(&current_text), &unix(&req.text), &guards)?;
+        let text = properties::with_newlines_of(&restored, &current_text);
         self.write_with_history(id, &req.path, &full, &current, &text)?;
-        let others = if req.also_to.is_empty() { Vec::new() } else { self.save_to_siblings(who, id, &req, &current_text, &text)? };
+        let others = if req.also_to.is_empty() {
+            Vec::new()
+        } else {
+            // 다른 서버에는 가린 내용끼리 비교한 바뀐 줄을 옮긴다 (서버마다 다른 비밀값은 그 서버 것을 쓴다)
+            let shown = file_guards::mask(&req.path, &current_text, &guards);
+            self.save_to_siblings(who, id, &req, &shown, &req.text)?
+        };
         self.admin_log(
             who,
             id,
@@ -488,7 +505,8 @@ impl Engine {
         let full = self.server_file_path(sid, path)?;
         let Ok(bytes) = std::fs::read(&full) else { return Ok("missing") };
         let Ok(raw) = String::from_utf8(bytes.clone()) else { return Ok("conflict") };
-        let theirs = unix(&raw);
+        let guards = self.file_guards(sid, path);
+        let theirs = unix(&file_guards::mask(path, &raw, &guards));
         if theirs == new {
             return Ok("unchanged");
         }
@@ -504,6 +522,8 @@ impl Engine {
         if !force && check_syntax(path, &next).is_some() {
             return Ok("invalid");
         }
+        // 그 서버에서 엔진이 맞추는 값을 건드리면 옮기지 않는다
+        let Ok(next) = file_guards::restore(path, &unix(&raw), &next, &guards) else { return Ok("conflict") };
         let text = properties::with_newlines_of(&next, &raw);
         self.write_with_history(sid, path, &full, &bytes, &text)?;
         Ok("applied")
@@ -513,7 +533,13 @@ impl Engine {
     pub fn server_file_siblings(&self, who: &Principal, id: &InstanceId, path: &str) -> CoreResult<Vec<FileSibling>> {
         authorize(who, Access::Admin)?;
         self.ensure_exists(id)?;
-        let mine = std::fs::read(self.server_file_path(id, path)?).map(|b| unix(&String::from_utf8_lossy(&b))).ok();
+        let shown = |sid: &InstanceId| -> CoreResult<Option<String>> {
+            let guards = self.file_guards(sid, path);
+            Ok(std::fs::read(self.server_file_path(sid, path)?)
+                .map(|b| unix(&file_guards::mask(path, &String::from_utf8_lossy(&b), &guards)))
+                .ok())
+        };
+        let mine = shown(id)?;
         let mut out = Vec::new();
         for sid in self.db_members(id)? {
             if &sid == id {
@@ -524,7 +550,7 @@ impl Engine {
                 let Some(r) = instances.get(&sid) else { continue };
                 (r.manifest.name.clone(), r.manifest.source.software.map(|s| format!("{s:?}").to_ascii_lowercase()))
             };
-            let theirs = std::fs::read(self.server_file_path(&sid, path)?).map(|b| unix(&String::from_utf8_lossy(&b))).ok();
+            let theirs = shown(&sid)?;
             out.push(FileSibling {
                 instance_id: sid.to_string(),
                 name,
@@ -568,7 +594,9 @@ impl Engine {
         }
         let full = self.instance_dir(id).join(HISTORY_DIR).join(version).join(path);
         let bytes = std::fs::read(&full).map_err(|e| CoreError::io(&full, e))?;
-        Ok(FileVersionText { version: version.to_owned(), text: String::from_utf8_lossy(&bytes).into_owned() })
+        // 지난 내용에도 비밀값이 있으니 지금처럼 가린다
+        let guards = self.file_guards(id, path);
+        Ok(FileVersionText { version: version.to_owned(), text: file_guards::mask(path, &String::from_utf8_lossy(&bytes), &guards) })
     }
 
     /// 빈 설정 파일을 만든다 (플러그인이 스스로 만들지 않는 파일). 사람만.
@@ -639,15 +667,13 @@ mod tests {
 
     #[test]
     fn only_settings_text_files_are_editable() {
-        for ok in ["bukkit.yml", "plugins/LuckPerms/config.yml", "config/paper-world-defaults.yml", "plugins/Shop/shops.json"] {
+        for ok in ["bukkit.yml", "plugins/LuckPerms/config.yml", "config/paper-world-defaults.yml", "plugins/Shop/shops.json", "velocity.toml", "config/paper-global.yml"] {
             assert!(editable(ok), "{ok}");
         }
         for no in [
             "server.properties",
             "eula.txt",
             "ops.json",
-            "velocity.toml",
-            "config/paper-global.yml",
             "forwarding.secret",
             "plugins/floodgate/key.pem",
             "plugins/a.jar",
@@ -717,6 +743,60 @@ mod tests {
         assert_eq!(made.text, "");
         assert!(engine.create_server_file(&who, &ids[2], NewServerFile { path: "plugins/Shop/shops.yml".into() }).is_err());
         assert!(engine.create_server_file(&who, &ids[2], NewServerFile { path: "world/x.yml".into() }).is_err());
+    }
+
+    #[test]
+    fn engine_values_stay_and_secrets_are_hidden() {
+        use crate::instance::{NetworkMember, NetworkRole};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = DataRoot::at(tmp.path().join("dse"), DataRootMode::Custom);
+        root.ensure_layout().unwrap();
+        let file = "config/paper-global.yml";
+        let body = |secret: &str| format!("proxies:
+  velocity:
+    enabled: true
+    online-mode: true
+    secret: '{secret}'
+chunk-loading: 4
+");
+        let mut ids = Vec::new();
+        for (name, secret) in [("lobby", "s-lobby"), ("survival", "s-survival")] {
+            let source = Source { source_type: SourceType::Vanilla, channel: None, version: None, software: None, build: None };
+            let mut m = InstanceManifest::new(name, ServerKind::Java, source).unwrap();
+            m.network = Some(NetworkMember { id: "NET".into(), name: "net".into(), role: NetworkRole::Server, key: Some(name.into()) });
+            let dir = root.instances_dir().join(m.id.as_str());
+            std::fs::create_dir_all(dir.join(SERVER_DIR).join("config")).unwrap();
+            m.save(&dir.join(INSTANCE_FILE)).unwrap();
+            std::fs::write(dir.join(SERVER_DIR).join(file), body(secret)).unwrap();
+            ids.push(m.id);
+        }
+        let engine = Arc::new(Engine::open(root).unwrap());
+        let who = Principal::LocalUi;
+        let disk = |i: usize| std::fs::read_to_string(engine.instance_dir(&ids[i]).join(SERVER_DIR).join(file)).unwrap();
+
+        let opened = engine.server_file(&who, &ids[0], file).unwrap();
+        assert!(!opened.text.contains("s-lobby") && opened.text.contains(file_guards::MASK));
+        assert!(opened.guarded.iter().any(|g| g.key == "proxies.velocity.secret" && g.secret));
+        assert!(engine.server_file_siblings(&who, &ids[0], file).unwrap()[0].same);
+
+        // turning the proxy link off is refused
+        let off = SaveServerFile { path: file.into(), text: opened.text.replace("enabled: true", "enabled: false"), revision: opened.revision.clone(), ..Default::default() };
+        assert!(matches!(engine.save_server_file(&who, &ids[0], off), Err(CoreError::InvalidInput(_))));
+
+        // other lines save, each server keeps its own secret and line endings
+        let req = SaveServerFile {
+            path: file.into(),
+            text: opened.text.replace("chunk-loading: 4", "chunk-loading: 8"),
+            revision: opened.revision,
+            also_to: vec![ids[1].to_string()],
+            ..Default::default()
+        };
+        let saved = engine.save_server_file(&who, &ids[0], req).unwrap();
+        assert_eq!(saved.others[0].result, "applied");
+        assert_eq!(disk(0), body("s-lobby").replace("chunk-loading: 4", "chunk-loading: 8"));
+        assert_eq!(disk(1), body("s-survival").replace("chunk-loading: 4", "chunk-loading: 8"));
+        let versions = engine.server_file_history(&who, &ids[1], file).unwrap();
+        assert!(!engine.server_file_version(&who, &ids[1], file, &versions[0].version).unwrap().text.contains("s-survival"));
     }
 
     #[test]

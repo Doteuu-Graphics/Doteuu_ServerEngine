@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Engine, database::db_name};
+use super::{Engine, database::db_name, file_guards::Guard};
 use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
@@ -145,6 +145,37 @@ impl Engine {
             .iter()
             .map(|f| server.join(f))
             .find(|p| p.is_file())
+    }
+
+    /// 연결을 켠 플러그인의 설정 파일에서 엔진이 맞추는 DB 항목 (설정 파일 편집기가 지킨다)
+    pub(super) fn db_link_guards(&self, id: &InstanceId, path: &str, network: bool) -> Vec<Guard> {
+        const WHY: &str = "공유 데이터베이스 연결 (시작할 때마다 엔진이 맞춰요)";
+        let mut out = Vec::new();
+        for plugin in self.linked_plugins(id) {
+            let Some(known) = KNOWN.iter().find(|k| k.0 == plugin) else { continue };
+            if !known.2.contains(&path) {
+                continue;
+            }
+            match known.0 {
+                "luckperms" => {
+                    for key in [&["storage-method"][..], &["data", "address"], &["data", "database"], &["data", "username"]] {
+                        out.push(Guard::locked(key, WHY));
+                    }
+                    if network {
+                        out.push(Guard::locked(&["messaging-service"], WHY));
+                    }
+                    out.push(Guard::secret(&["data", "password"], WHY));
+                }
+                "coreprotect" => {
+                    for key in ["use-mysql", "mysql-host", "mysql-port", "mysql-database", "mysql-username"] {
+                        out.push(Guard::locked(&[key], WHY));
+                    }
+                    out.push(Guard::secret(&["mysql-password"], WHY));
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     fn linked_plugins(&self, id: &InstanceId) -> Vec<String> {
