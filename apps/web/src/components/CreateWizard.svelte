@@ -431,7 +431,7 @@
         </div>
         <p class="muted small">
           {#if latest}
-            비워 두면 {latest.software} {latest.version}{#if latest.build} (빌드 {latest.build}){/if}을 받고, 자바 {latest.javaMajor} 런타임(Eclipse Temurin)이 없으면 함께 설치해요.
+            비워 두면 {latest.software} {latest.version}{#if latest.build} (빌드 {latest.build}){/if} 버전을 받고, 자바 {latest.javaMajor} 런타임(Eclipse Temurin)이 없으면 함께 설치해요.
           {:else if latestError}
             최신 버전을 확인하지 못했어요. 만들 때 다시 확인해요.
           {:else}
@@ -473,7 +473,7 @@
       {#if edition === 'java'}
         {#if external && javaDefaults && !javaDefaults.blockForwarded}
           <p class="small warn">
-            공유기에 포트 묶음 {javaDefaults.portBlock.start}–{javaDefaults.portBlock.end}을 이 PC로 포워딩해야 해요 (자바는 TCP).
+            공유기에 포트 묶음 {javaDefaults.portBlock.start}–{javaDefaults.portBlock.end}번을 이 PC로 포워딩해야 해요 (자바는 TCP).
           </p>
         {/if}
         {#if !isProxy}
@@ -492,7 +492,7 @@
         <div class="sub">
           {#if defaults && !defaults.blockForwarded}
             <p class="small warn">
-              공유기에 포트 묶음 {defaults.portBlock.start}–{defaults.portBlock.end}을 이 PC로 포워딩해야 해요. 만든 뒤 서버 화면의 외부 접속에서 범위를 맞출 수 있어요.
+              공유기에 포트 묶음 {defaults.portBlock.start}–{defaults.portBlock.end}번을 이 PC로 포워딩해야 해요. 만든 뒤 서버 화면의 외부 접속에서 범위를 맞출 수 있어요.
             </p>
           {/if}
           <label class="check">
@@ -568,7 +568,10 @@
   {:else if step === 'eula'}
     <div class="form">
       <p>
-        {#if edition !== 'bedrock' && software === 'paper'}
+        {#if edition === 'network'}
+          Velocity 프록시와 Paper 서버는 PaperMC 공식 배포처에서{networkReq?.geyser ? ', Geyser·Floodgate는 GeyserMC 공식 배포처에서' : ''},
+          자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요. 마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
+        {:else if edition !== 'bedrock' && software === 'paper'}
           Paper 서버는 PaperMC 공식 배포처에서, 자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요.
           마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
         {:else}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ro } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, formatBytes, type InstanceSummary, type TaskInfo, type UpdateCheck } from '../lib/api';
   import { friendlyError } from '../lib/labels';
@@ -49,7 +50,7 @@
     if (!t || t.state === 'running' || settled.has(t.id)) return;
     settled.add(t.id);
     if (t.state === 'succeeded') {
-      notice = `${t.detail ?? '새 버전'}으로 업데이트했어요. 업데이트 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로 남겼어요.`;
+      notice = `${ro(t.detail ?? '새 버전')} 업데이트했어요. 업데이트 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로 남겼어요.`;
       check = null;
     } else {
       error = `업데이트하지 못했어요. 서버는 이전 버전 그대로예요. ${t.error ? `${friendlyError(t.error.code)} (${t.error.message})` : ''}`;
@@ -76,7 +77,7 @@
   async function update() {
     if (!check) return;
     const ok = await askConfirm({
-      title: `${withBuild(check.latest, check.latestBuild)}으로 업데이트할까요?`,
+      title: `${ro(withBuild(check.latest, check.latestBuild))} 업데이트할까요?`,
       message: java
         ? '먼저 지금 상태를 자동으로 백업하고 서버 프로그램(server.jar)만 바꿔요. 월드·플러그인·설정은 그대로이고, 다음 시작 때 서버가 월드를 새 버전으로 바꿔요. 플러그인이 새 버전을 지원하는지 먼저 확인하세요. 되돌릴 때는 그 백업으로 복원해야 해요.'
         : '먼저 지금 상태를 자동으로 백업해요. 새 버전으로 한 번 연 월드는 이전 버전에서 열리지 않을 수 있어서, 되돌릴 때는 그 백업으로 복원해야 해요. 월드·설정·허용 목록·권한·직접 넣은 애드온은 그대로 옮겨요.',
@@ -124,7 +125,7 @@
         {/if}
       </p>
       <div class="actions">
-        <button class="primary" onclick={update}>{withBuild(check.latest, check.latestBuild)}으로 업데이트</button>
+        <button class="primary" onclick={update}>{ro(withBuild(check.latest, check.latestBuild))} 업데이트</button>
       </div>
     {:else}
       <p class="warn small">새 버전이 있어요. 업데이트하려면 먼저 서버를 정지해 주세요.</p>

@@ -181,7 +181,7 @@
 
   {#if status && !status.blockForwarded}
     <p class="notice small">
-      공유기에 포트 묶음 <code>{status.portBlock.start}–{status.portBlock.end}</code>을 포워딩한 뒤 설정의 네트워크 메뉴에서 확인해 주세요.
+      공유기에 포트 묶음 <code>{status.portBlock.start}–{status.portBlock.end}</code>번을 포워딩한 뒤 설정의 네트워크 메뉴에서 확인해 주세요.
     </p>
   {/if}
 

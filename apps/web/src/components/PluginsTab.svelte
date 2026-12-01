@@ -1,6 +1,7 @@
 <script lang="ts">
   // 자바 서버의 플러그인 (Paper·Velocity plugins/): 이름·판·만든 사람, 켜고 끄기, 치우기.
   import { api, ApiError, formatBytes, type InstanceSummary, type PluginEntry, type PluginsView } from '../lib/api';
+  import { eul } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
   import { href } from '../lib/router.svelte';
@@ -53,24 +54,24 @@
     const on = !p.enabled;
     if (p.managed && !on) {
       const ok = await askConfirm({
-        title: `${label(p)}을(를) 끌까요?`,
+        title: `${eul(label(p))} 끌까요?`,
         message: '배포 연결로 들어온 플러그인이에요. 다음에 배포를 적용하면 다시 켜져요. 계속 빼려면 퍼블리셔에서 빼세요.',
         confirmLabel: '끄기',
       });
       if (!ok) return;
     }
-    run(p.file, () => api.setPluginEnabled(instance.id, p.file, on), on ? `${label(p)}을(를) 켰어요. 서버를 시작하면 적용돼요.` : `${label(p)}을(를) 껐어요.`);
+    run(p.file, () => api.setPluginEnabled(instance.id, p.file, on), on ? `${eul(label(p))} 켰어요. 서버를 시작하면 적용돼요.` : `${eul(label(p))} 껐어요.`);
   }
 
   async function remove(p: PluginEntry) {
     const ok = await askConfirm({
-      title: `${label(p)}을(를) 치울까요?`,
+      title: `${eul(label(p))} 치울까요?`,
       message: '지우지 않고 서버 옆 plugins-removed 폴더로 옮겨요. 플러그인의 설정 폴더는 그대로 둬요.'
         + (p.managed ? ' 배포 연결로 들어온 플러그인이라 다음 배포 적용 때 다시 놓여요.' : ''),
       confirmLabel: '치우기',
       danger: true,
     });
-    if (ok) run(p.file, () => api.removePlugin(instance.id, p.file), `${label(p)}을(를) 치웠어요.`);
+    if (ok) run(p.file, () => api.removePlugin(instance.id, p.file), `${eul(label(p))} 치웠어요.`);
   }
 
   let shown = $derived(

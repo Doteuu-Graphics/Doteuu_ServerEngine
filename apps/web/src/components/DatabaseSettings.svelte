@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { eul } from '../lib/josa';
   // 설정 › 데이터베이스: 엔진이 관리하는 MariaDB (설치·켜기·끄기, 관리자 계정, 서버별 DB, 표·SQL·덤프)
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, formatBytes, type DatabaseStatus, type DbCredentials, type QueryResult } from '../lib/api';
@@ -46,7 +47,7 @@
     const t = task;
     if (!t || t.state === 'running') return;
     if (t.state === 'failed') error = `설치하지 못했어요. ${t.error ? `${friendlyError(t.error.code)} (${t.error.message})` : ''}`;
-    else notice = `${t.detail ?? 'MariaDB'}를 설치하고 켰어요.`;
+    else notice = `${eul(t.detail ?? 'MariaDB')} 설치하고 켰어요.`;
     taskId = null;
     void load();
   });
@@ -120,7 +121,7 @@
   }
 
   async function drop(db: string) {
-    const ok = await askConfirm({ title: `${db}를 지울까요?`, message: '먼저 덤프를 남긴 뒤 데이터베이스와 계정을 지워요. 연결한 플러그인은 접속하지 못하게 돼요.', confirmLabel: '지우기', danger: true });
+    const ok = await askConfirm({ title: `${eul(db)} 지울까요?`, message: '먼저 덤프를 남긴 뒤 데이터베이스와 계정을 지워요. 연결한 플러그인은 접속하지 못하게 돼요.', confirmLabel: '지우기', danger: true });
     if (ok) await run(() => api.dropDatabase(db), '지웠어요. 덤프는 database/dumps에 남아 있어요.');
   }
 

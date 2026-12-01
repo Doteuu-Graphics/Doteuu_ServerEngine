@@ -1,6 +1,7 @@
 <script lang="ts">
   // Modrinth에서 이 서버에 맞는 플러그인 찾아 넣기 (해시 검사는 엔진이 한다)
   import { api, ApiError, formatBytes, type InstanceSummary, type PluginHit, type PluginVersion } from '../lib/api';
+  import { eul } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
 
@@ -52,8 +53,8 @@
 
   async function install(v: PluginVersion) {
     const ok = await askConfirm({
-      title: `${picked?.title ?? '플러그인'} ${v.versionNumber}을(를) 넣을까요?`,
-      message: `${v.fileName} (${formatBytes(v.size)})을 Modrinth에서 받아 해시를 확인한 뒤 plugins 폴더에 넣어요.${v.required.length ? ` 함께 필요한 플러그인: ${v.required.map((r) => r[1]).join(', ')}` : ''}`,
+      title: `${picked?.title ?? '플러그인'} ${eul(v.versionNumber)} 넣을까요?`,
+      message: `${v.fileName} (${formatBytes(v.size)}) 파일을 Modrinth에서 받아 해시를 확인한 뒤 plugins 폴더에 넣어요.${v.required.length ? ` 함께 필요한 플러그인: ${v.required.map((r) => r[1]).join(', ')}` : ''}`,
       confirmLabel: '넣기',
     });
     if (!ok) return;
@@ -62,7 +63,7 @@
     notice = null;
     try {
       const r = await api.installPlugin(instance.id, v.id);
-      notice = `${r.file}을(를) 넣었어요.${r.afterRestart ? ' 서버를 다시 시작하면 적용돼요.' : ''}`;
+      notice = `${eul(r.file)} 넣었어요.${r.afterRestart ? ' 서버를 다시 시작하면 적용돼요.' : ''}`;
       oninstalled();
     } catch (e) {
       error = describe(e);

@@ -398,19 +398,18 @@ impl Engine {
             remove_dir_low(dest.to_owned()).await.map_err(|e| CoreError::io(dest, e))?;
         }
         self.tasks.set_step(task_id, TaskStep::Install);
-        let total = std::fs::metadata(path).map(|m| m.len()).ok();
         let header = {
             let (from, to) = (path.to_owned(), dest.to_owned());
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let job = tokio::task::spawn_blocking(move || {
                 let _low = BackgroundPriority::enter();
-                backup::extract_archive(&from, &to, &mut |n| {
-                    let _ = tx.send(n);
+                backup::extract_archive(&from, &to, &mut |done, total| {
+                    let _ = tx.send((done, total));
                 })
             });
-            while let Some(done) = rx.recv().await {
+            while let Some((done, total)) = rx.recv().await {
                 self.tasks
-                    .update(task_id, |t| t.progress = Some(Progress { done, total }));
+                    .update(task_id, |t| t.progress = Some(Progress { done, total: Some(total) }));
             }
             job.await
                 .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))??

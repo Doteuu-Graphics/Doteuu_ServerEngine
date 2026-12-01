@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { eul } from '../lib/josa';
   // 배포 연결 (M7): 도트 퍼블리셔(또는 아무) 배포의 서버 명세로 플러그인·설정 파일을 맞춘다.
   // 명세: docs/specs/M7_MANIFEST.md
   import { askConfirm } from '../lib/confirm.svelte';
@@ -51,7 +52,7 @@
     if (!t || t.state === 'running' || settled.has(t.id)) return;
     settled.add(t.id);
     if (t.state === 'succeeded') {
-      notice = `배포 ${t.detail ?? ''}를 적용했어요. 적용 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로, 바꾼 파일은 서버 옆 manifest-removed 폴더에 남겼어요(최근 5번 적용분).`;
+      notice = `${t.detail ? `배포 ${eul(t.detail)}` : '배포를'} 적용했어요. 적용 전 상태는 백업 메뉴에 "업데이트 전 자동 백업"으로, 바꾼 파일은 서버 옆 manifest-removed 폴더에 남겼어요(최근 5번 적용분).`;
       check = null;
     } else {
       error = `적용하지 못했어요. ${t.error ? `${friendlyError(t.error.code)} (${t.error.message})` : ''}`;

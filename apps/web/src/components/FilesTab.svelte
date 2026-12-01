@@ -12,6 +12,7 @@
     type SiblingSave,
     type SyntaxProblem,
   } from '../lib/api';
+  import { eul } from '../lib/josa';
   import { friendlyError } from '../lib/labels';
   import { changedCount, diffLines, foldSame } from '../lib/linediff';
   import { router } from '../lib/router.svelte';
@@ -248,11 +249,11 @@
 
   async function restartAll() {
     const names = targets.map((t) => t.name).join(', ');
-    if (!(await askConfirm({ title: '다시 시작할까요?', message: `${names}을(를) 다시 시작해요. 접속한 플레이어는 잠시 끊겨요.`, confirmLabel: '다시 시작' }))) return;
+    if (!(await askConfirm({ title: '다시 시작할까요?', message: `${eul(names)} 다시 시작해요. 접속한 플레이어는 잠시 끊겨요.`, confirmLabel: '다시 시작' }))) return;
     error = null;
     try {
       for (const t of targets) await api.restart(t.id);
-      notice = `${names}을(를) 다시 시작하고 있어요.`;
+      notice = `${eul(names)} 다시 시작하고 있어요.`;
       appliedHere = false;
     } catch (e) {
       error = describe(e);

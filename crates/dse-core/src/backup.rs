@@ -420,10 +420,12 @@ pub fn verify_archive(path: &Path, progress: &mut dyn FnMut(u64)) -> CoreResult<
 
 /// 백업을 `dest` 폴더에 풀면서 매니페스트의 크기·해시와 대조한다.
 /// 경로는 [`verify_archive`]와 같은 규칙으로 검사하고, 하나라도 어긋나면 오류다(호출 측이 `dest`를 지운다).
-pub fn extract_archive(path: &Path, dest: &Path, progress: &mut dyn FnMut(u64)) -> CoreResult<BackupManifest> {
+/// `progress(done, total)`: 푼 바이트와 풀 전체 바이트(압축 전 크기 합)
+pub fn extract_archive(path: &Path, dest: &Path, progress: &mut dyn FnMut(u64, u64)) -> CoreResult<BackupManifest> {
     let file = fs::File::open(path).map_err(|e| CoreError::io(path, e))?;
     let mut archive = zip::ZipArchive::new(io::BufReader::new(file)).map_err(|e| invalid(path, e))?;
     let manifest = manifest_from(&mut archive, path)?;
+    let total: u64 = manifest.files.iter().map(|f| f.size).sum();
     let mut expected: HashMap<&str, &BackupFile> = manifest.files.iter().map(|f| (f.path.as_str(), f)).collect();
     if expected.len() != manifest.files.len() {
         return Err(invalid(path, "duplicate file in manifest"));
@@ -465,7 +467,7 @@ pub fn extract_archive(path: &Path, dest: &Path, progress: &mut dyn FnMut(u64)) 
             done += n as u64;
             if done - reported >= PROGRESS_STEP {
                 reported = done;
-                progress(done);
+                progress(done, total);
             }
         }
         out.flush().map_err(|e| CoreError::io(&target, e))?;
@@ -476,7 +478,7 @@ pub fn extract_archive(path: &Path, dest: &Path, progress: &mut dyn FnMut(u64)) 
     if let Some(missing) = expected.keys().next() {
         return Err(invalid(path, format!("{missing} is missing")));
     }
-    progress(done);
+    progress(done, total);
     Ok(manifest)
 }
 

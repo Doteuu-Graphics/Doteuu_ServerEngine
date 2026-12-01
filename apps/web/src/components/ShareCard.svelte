@@ -75,7 +75,8 @@
       <span class="badge starting">설정 필요</span>
     </div>
     <p class="small">
-      공유기에서 포트 묶음 <code>{status.portBlock.start}–{status.portBlock.end}</code>을 이 PC로 포워딩하면 친구가 접속할 수 있어요.
+      공유기에서 포트 묶음 <code>{status.portBlock.start}–{status.portBlock.end}</code>번을 이 PC로 포워딩하면 친구가 접속할 수 있어요.
+      {#if port}이 서버는 그중 <code>{port}</code>번을 써요.{/if}
     </p>
     <div class="actions">
       <button class="primary" onclick={onPublish}>외부 접속 설정 열기</button>

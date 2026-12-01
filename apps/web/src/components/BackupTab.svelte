@@ -27,6 +27,19 @@
 
   // 복원 확인 패널
   let restoreOf = $state<BackupEntry | null>(null);
+  let stopping = $state(false);
+
+  async function stopForRestore() {
+    stopping = true;
+    error = null;
+    try {
+      await api.stop(instance.id);
+    } catch (e) {
+      error = message(e);
+    } finally {
+      stopping = false;
+    }
+  }
   let target = $state<'newServer' | 'overwrite'>('newServer');
   let newName = $state('');
   let acceptEula = $state(false);
@@ -74,8 +87,10 @@
     hour12: false,
   });
 
+  // 상태가 바뀌어 서버 객체가 새로 와도 같은 서버면 열어 둔 복원 창을 닫지 않는다
+  let instanceId = $derived(instance.id);
   $effect(() => {
-    const id = instance.id;
+    const id = instanceId;
     list = null;
     polled = null;
     localTask = null;
@@ -371,7 +386,12 @@
                     </span>
                   </label>
                 {:else if !stopped}
-                  <p class="warn small">덮어쓰려면 먼저 서버를 정지해 주세요.</p>
+                  <p class="warn small stop-first">
+                    덮어쓰려면 먼저 서버를 정지해야 해요.
+                    <button type="button" disabled={busyStatus || stopping} onclick={stopForRestore}>
+                      {stopping || instance.status === 'stopping' ? '정지하는 중…' : '서버 정지'}
+                    </button>
+                  </p>
                 {:else}
                   <p class="muted small">지금 상태를 먼저 자동으로 백업한 뒤 되돌려요. 포트와 디스코드 알림 설정은 지금 것을 유지해요.</p>
                 {/if}
@@ -486,6 +506,13 @@
 
   .warn {
     color: var(--warn);
+  }
+
+  .stop-first {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
   }
 
   .items {

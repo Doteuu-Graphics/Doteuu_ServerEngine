@@ -1,6 +1,7 @@
 <script lang="ts">
   // 관리 탭 › 데이터베이스: 이 서버(네트워크)의 DB 만들기, 플러그인 자동 연결
   import { api, ApiError, type DatabaseLinks, type DatabaseStatus, type InstanceSummary } from '../lib/api';
+  import { eul, eulOf } from '../lib/josa';
   import { friendlyError } from '../lib/labels';
   import { href } from '../lib/router.svelte';
 
@@ -61,7 +62,7 @@
       <p class="small warn">데이터베이스가 꺼져 있어요. <a href={href.settings('database')}>설정 › 데이터베이스</a>에서 켜 주세요.</p>
     {:else if !exists}
       <p class="small">
-        {links.ownerKind === 'network' ? `네트워크 "${links.ownerName}"` : '이 서버'}의 데이터베이스 <code>{links.database}</code>를 만들어요.
+        {links.ownerKind === 'network' ? `네트워크 "${links.ownerName}"` : '이 서버'}의 데이터베이스 <code>{links.database}</code>{eulOf(links.database)} 만들어요.
         계정과 비밀번호는 엔진이 만들어 보관해요.
       </p>
       <div><button class="primary" disabled={busy} onclick={() => run(() => api.createServerDatabase(instanceId), '데이터베이스를 만들었어요.')}>데이터베이스 만들기</button></div>
@@ -92,7 +93,7 @@
               onchange={(e) =>
                 run(
                   () => api.setDatabaseLink(instanceId, p.id, e.currentTarget.checked),
-                  e.currentTarget.checked ? `${p.name}을(를) 연결했어요.${active ? ' 서버를 다시 시작하면 적용돼요.' : ''}` : `${p.name} 자동 연결을 껐어요. 설정 파일은 그대로예요.`,
+                  e.currentTarget.checked ? `${eul(p.name)} 연결했어요.${active ? ' 서버를 다시 시작하면 적용돼요.' : ''}` : `${p.name} 자동 연결을 껐어요. 설정 파일은 그대로예요.`,
                 )}
             />
           </li>
