@@ -125,7 +125,8 @@ jobs:
           Copy-Item target/release/bundle/portable/*.zip dist/release/
           # checksums for the in-app updater (it also accepts GitHub's own per-file digest)
           $sums = Get-ChildItem dist/release -File | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
-          [IO.File]::WriteAllLines((Join-Path $PWD 'dist/release/SHA256SUMS.txt'), [string[]]$sums)
+          # LF line ends, so `sha256sum -c` on Linux and macOS reads it too
+          [IO.File]::WriteAllText((Join-Path $PWD 'dist/release/SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
           Get-ChildItem dist/release | ForEach-Object { "{0}  {1:N1} MB  {2}" -f $_.Name, ($_.Length / 1MB), (Get-AuthenticodeSignature $_.FullName).Status }
 
       - uses: actions/upload-artifact@v7
