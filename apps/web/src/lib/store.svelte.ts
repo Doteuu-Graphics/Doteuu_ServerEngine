@@ -5,6 +5,7 @@ import {
   ApiError,
   connectEvents,
   type ConsoleLine,
+  type AppUpdate,
   type EngineEvent,
   type EngineInfo,
   type EventItem,
@@ -33,6 +34,9 @@ export interface LiveLog {
 
 class EngineStore {
   info = $state<EngineInfo | null>(null);
+  /** 엔진 자체 업데이트 (위쪽 막대의 판 표시·업데이트 창) */
+  appUpdate = $state<AppUpdate | null>(null);
+  appUpdateOpen = $state(false);
   instances = $state<InstanceSummary[]>([]);
   error = $state<string | null>(null);
   live = $state(false);
@@ -97,11 +101,20 @@ class EngineStore {
       this.info = info;
       this.instances = instances;
       this.error = null;
+      this.loadAppUpdate();
     } catch (e) {
       this.error =
         e instanceof ApiError && e.status === 401
           ? '인증 토큰이 없거나 만료되었습니다. 엔진이 알려준 주소로 다시 접속해 주세요.'
           : '엔진에 연결할 수 없습니다.';
+    }
+  }
+
+  async loadAppUpdate() {
+    try {
+      this.appUpdate = await api.appUpdate();
+    } catch {
+      /* 판 표시만 빠진다 */
     }
   }
 
@@ -283,6 +296,9 @@ class EngineStore {
           this.worldTps = { ...this.worldTps, [ev.instanceId]: this.#tps(ev.instanceId, at, ev.snapshot.tick) };
           break;
         }
+        case 'appUpdate':
+          this.loadAppUpdate();
+          break;
         case 'resync':
           this.load();
           if (this.#watch.console) this.loadConsole(this.#watch.console);

@@ -26,6 +26,30 @@ pub struct EngineConfig {
     pub ui: UiPreferences,
     #[serde(default)]
     pub skins: SkinConfig,
+    #[serde(default)]
+    pub update: UpdateConfig,
+}
+
+/// 엔진 자체 업데이트 (GitHub 릴리스)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateConfig {
+    /// 켜져 있는 동안 12시간마다 새 판을 확인한다
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+    /// 시험판(pre-release)도 받는다
+    #[serde(default)]
+    pub prerelease: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self { auto_check: true, prerelease: false }
+    }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 스킨을 물어볼 외부 서비스. XUID를 제3자에게 보내므로 기본은 사용 안 함이다 (D-033, D-040).
@@ -166,6 +190,7 @@ impl Default for EngineConfig {
             network: NetworkConfig::default(),
             ui: UiPreferences::default(),
             skins: SkinConfig::default(),
+            update: UpdateConfig::default(),
         }
     }
 }

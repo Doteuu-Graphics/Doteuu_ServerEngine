@@ -42,6 +42,15 @@ impl SecretStore {
         self.save(&all)
     }
 
+    pub fn remove(&self, key: &str) -> CoreResult<()> {
+        let _guard = self.lock.lock().expect("secrets lock");
+        let mut all = self.load()?;
+        if all.remove(key).is_none() {
+            return Ok(());
+        }
+        self.save(&all)
+    }
+
     /// 이 접두어로 시작하는 값을 모두 지운다 (서버 삭제 등)
     pub fn remove_prefix(&self, prefix: &str) -> CoreResult<()> {
         let _guard = self.lock.lock().expect("secrets lock");

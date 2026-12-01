@@ -31,6 +31,8 @@ pub enum TaskKind {
     ApplyManifest,
     /// 월드 주기 초기화
     WorldReset,
+    /// 엔진 자체 업데이트 받기
+    AppUpdate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -33,6 +33,7 @@ mod update;
 mod update_java;
 mod world;
 mod world_reset;
+mod app_update;
 mod restart_schedule;
 mod server_files;
 mod plugin_store;
@@ -70,6 +71,7 @@ pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
+pub use app_update::{AppExit, AppUpdateView, UpdateAppUpdate};
 pub use server_files::{
     CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SaveServerFile, ServerFile, ServerFileEntry, SiblingSave,
     SyntaxProblem,
@@ -157,6 +159,10 @@ pub struct Engine {
     external_ops: tokio::sync::Mutex<()>,
     /// 서버 폴더 열기 (데스크톱 셸만 등록)
     folder_opener: OnceLock<manage::FolderOpener>,
+    /// 앱 끝내기 (데스크톱 셸만 등록, 업데이트 설치 때)
+    app_exit: OnceLock<app_update::AppExitHook>,
+    /// 엔진 업데이트 확인 결과
+    update: Mutex<app_update::UpdateState>,
     /// 백업 중인 서버 → 작업 ID
     backups_running: Mutex<HashMap<InstanceId, String>>,
     /// 공식 파일 비교용 CRC 캐시
@@ -293,6 +299,8 @@ impl Engine {
             stats: StatsHub::new(events.clone(), pid_of),
             external_ops: tokio::sync::Mutex::new(()),
             folder_opener: OnceLock::new(),
+            app_exit: OnceLock::new(),
+            update: Mutex::default(),
             backups_running: Mutex::default(),
             crc_cache: Arc::default(),
             backup_wake: Arc::default(),

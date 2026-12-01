@@ -102,6 +102,8 @@ fn main() -> ExitCode {
         let state = ApiState::new(Arc::clone(&engine), token.clone());
         // 자동 백업 예약 (예약이 없으면 깨울 때까지 잠들어 있다)
         tokio::spawn(Arc::clone(&engine).run_backup_scheduler());
+        // 새 판 확인만 (헤드리스는 스스로 설치하지 않고 릴리스 페이지를 안내한다)
+        tokio::spawn(Arc::clone(&engine).run_update_checker());
 
         println!("{ENGINE_NAME} {ENGINE_VERSION} (headless)");
         println!("Data: {data_dir}");

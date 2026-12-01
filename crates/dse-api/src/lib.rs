@@ -195,6 +195,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/network/settings", get(network_settings).put(update_network_settings))
         .route("/instances/{id}/external", get(external_status).put(configure_external))
         .route("/ui/preferences", get(ui_preferences).put(update_ui_preferences))
+        .route("/app/update", get(app_update).put(update_app_update))
+        .route("/app/update/check", post(check_app_update))
+        .route("/app/update/install", post(install_app_update))
         .route("/tasks/{id}", get(get_task))
         .route("/backup/encryption", get(backup_encryption).put(set_backup_password).delete(clear_backup_password))
         .route("/backup/encryption/verify", post(verify_backup_password))
@@ -351,6 +354,35 @@ async fn update_network_settings(
     Json(body): Json<UpdateNetworkSettings>,
 ) -> ApiResult<Json<NetworkSettings>> {
     Ok(Json(state.engine.update_network_settings(&who, body)?))
+}
+
+async fn app_update(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<dse_core::AppUpdateView>> {
+    Ok(Json(state.engine.app_update(&who)?))
+}
+
+async fn update_app_update(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<dse_core::UpdateAppUpdate>,
+) -> ApiResult<Json<dse_core::AppUpdateView>> {
+    Ok(Json(state.engine.update_app_update(&who, body)?))
+}
+
+async fn check_app_update(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<dse_core::AppUpdateView>> {
+    Ok(Json(state.engine.check_app_update(&who).await?))
+}
+
+async fn install_app_update(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<dse_core::AppUpdateView>> {
+    Ok(Json(state.engine.install_app_update(&who)?))
 }
 
 async fn ui_preferences(

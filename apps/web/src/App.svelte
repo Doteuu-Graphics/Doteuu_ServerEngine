@@ -1,6 +1,7 @@
 <script lang="ts">
   import AppSettings from './components/AppSettings.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
   import CreateWizard from './components/CreateWizard.svelte';
   import Dashboard from './components/Dashboard.svelte';
   import InstanceView from './components/InstanceView.svelte';
@@ -77,6 +78,7 @@
 </div>
 </div>
 
+<UpdateDialog />
 <ConfirmDialog />
 
 <style>

@@ -94,7 +94,8 @@ impl Subscriptions {
             | EngineEvent::Task { .. }
             | EngineEvent::Players { .. }
             | EngineEvent::Recovery { .. }
-            | EngineEvent::InstanceRemoved { .. } => true,
+            | EngineEvent::InstanceRemoved { .. }
+            | EngineEvent::AppUpdate { .. } => true,
             EngineEvent::Console { instance_id, .. } => self.console.contains(instance_id),
             EngineEvent::Stats { instance_id, .. } => self.stats.contains_key(instance_id),
             EngineEvent::Host { .. } => self.host.is_some(),

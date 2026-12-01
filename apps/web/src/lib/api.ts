@@ -590,7 +590,7 @@ export type TaskStep =
 
 export interface TaskInfo {
   id: string;
-  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork' | 'applyManifest' | 'worldReset';
+  kind: 'createInstance' | 'backup' | 'restore' | 'cloudUpload' | 'cloudDownload' | 'update' | 'installRuntime' | 'createNetwork' | 'applyManifest' | 'worldReset' | 'appUpdate';
   state: 'running' | 'succeeded' | 'failed';
   step: TaskStep | null;
   progress: { done: number; total: number | null } | null;
@@ -1074,7 +1074,42 @@ export type EngineEvent =
   | { type: 'host'; stats: HostStats }
   | { type: 'activity'; instanceId: string; event: EventItem }
   | { type: 'log'; instanceId: string; kind: LogKind; entry: LogEntry }
-  | { type: 'world'; instanceId: string; snapshot: WorldSnapshot };
+  | { type: 'world'; instanceId: string; snapshot: WorldSnapshot }
+  | { type: 'appUpdate'; latest: string | null };
+
+/** 엔진 자체 업데이트 (GitHub 릴리스) */
+export interface ReleaseAsset {
+  id: number;
+  name: string;
+  size: number;
+}
+
+export interface AppRelease {
+  tag: string;
+  version: string;
+  name: string;
+  notes: string;
+  publishedAt: string;
+  prerelease: boolean;
+  pageUrl: string;
+  assets: ReleaseAsset[];
+}
+
+export interface AppUpdate {
+  current: string;
+  repo: string | null;
+  pageUrl: string | null;
+  package: 'installer' | 'portable' | 'manual';
+  canInstall: boolean;
+  autoCheck: boolean;
+  prerelease: boolean;
+  tokenSet: boolean;
+  buildToken: boolean;
+  checkedAt: string | null;
+  latest: AppRelease | null;
+  error: string | null;
+  taskId: string | null;
+}
 
 const id = (v: string) => encodeURIComponent(v);
 
@@ -1252,6 +1287,10 @@ export const api = {
   updateSkinSettings: (body: SkinSettings) => put<SkinSettings>('/skins/settings', body),
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   uiPreferences: () => request<UiPreferences>('/ui/preferences'),
+  appUpdate: () => request<AppUpdate>('/app/update'),
+  checkAppUpdate: () => post<AppUpdate>('/app/update/check'),
+  setAppUpdate: (body: { autoCheck?: boolean; prerelease?: boolean; token?: string }) => put<AppUpdate>('/app/update', body),
+  installAppUpdate: () => post<AppUpdate>('/app/update/install'),
   openDataFolder: () => post<void>('/engine/open-folder'),
   updateUiPreferences: (p: Partial<UiPreferences>) => put<UiPreferences>('/ui/preferences', p),
   networkSettings: () => request<NetworkSettings>('/network/settings'),

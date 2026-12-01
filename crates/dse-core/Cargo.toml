@@ -5,9 +5,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Self-update from GitHub releases (Doteuu_Core, shared with the Publisher and Launcher)
+dot-update = { git = "https://github.com/Doteuu-Graphics/Doteuu_Core", tag = "v0.1.0" }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 crc32fast = "1.5.5"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }

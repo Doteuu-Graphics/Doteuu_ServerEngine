@@ -11,6 +11,11 @@
 #   secrets.SIGNPATH_API_TOKEN    SignPath API token of a submitter
 #   secrets.DSE_GOOGLE_CLIENT_ID / DSE_GOOGLE_CLIENT_SECRET
 #                                 official Google desktop client for Drive backups (optional)
+#   secrets.DSE_UPDATE_TOKEN       optional, only for a PRIVATE repository: a fine-grained token with
+#                                 read-only Contents access to this repository, built into the app so
+#                                 it can see its own releases (anyone with the app can extract it)
+# The in-app updater looks at this repository's releases (DSE_UPDATE_REPO = github.repository), so a
+# fork that runs this workflow updates from its own releases.
 # The SignPath artifact configuration to use is in .signpath/artifact-configuration.xml.
 #
 # Only the files people download are signed (installer and portable exe). Tauri patches the app
@@ -58,6 +63,9 @@ jobs:
           # official Google desktop client for Drive backups (optional; never in the source)
           DSE_GOOGLE_CLIENT_ID: ${{ secrets.DSE_GOOGLE_CLIENT_ID }}
           DSE_GOOGLE_CLIENT_SECRET: ${{ secrets.DSE_GOOGLE_CLIENT_SECRET }}
+          # where the app looks for its own updates (a fork: the fork)
+          DSE_UPDATE_REPO: ${{ github.repository }}
+          DSE_UPDATE_TOKEN: ${{ secrets.DSE_UPDATE_TOKEN }}
         run: npx tauri build
 
       - name: Portable zip
@@ -115,6 +123,9 @@ jobs:
           $v = '${{ steps.version.outputs.version }}'
           Copy-Item (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName "dist/release/DoteuuServerEngine_${v}_x64-setup.exe"
           Copy-Item target/release/bundle/portable/*.zip dist/release/
+          # checksums for the in-app updater (it also accepts GitHub's own per-file digest)
+          $sums = Get-ChildItem dist/release -File | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          [IO.File]::WriteAllLines((Join-Path $PWD 'dist/release/SHA256SUMS.txt'), [string[]]$sums)
           Get-ChildItem dist/release | ForEach-Object { "{0}  {1:N1} MB  {2}" -f $_.Name, ($_.Length / 1MB), (Get-AuthenticodeSignature $_.FullName).Status }
 
       - uses: actions/upload-artifact@v7

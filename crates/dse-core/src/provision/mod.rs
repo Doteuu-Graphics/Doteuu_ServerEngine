@@ -43,6 +43,16 @@ pub(crate) async fn download_to(
     url: &str,
     dest: &Path,
     part_suffix: &str,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> CoreResult<u64> {
+    download_request_to(client.get(url), dest, part_suffix, on_progress).await
+}
+
+/// [`download_to`]와 같되 요청(헤더 등)을 부르는 쪽이 만든다
+pub(crate) async fn download_request_to(
+    request: reqwest::RequestBuilder,
+    dest: &Path,
+    part_suffix: &str,
     mut on_progress: impl FnMut(u64, Option<u64>),
 ) -> CoreResult<u64> {
     const REPORT_EVERY: u64 = 512 * 1024;
@@ -50,8 +60,7 @@ pub(crate) async fn download_to(
     let net = |e: reqwest::Error| CoreError::Network(format!("download failed: {e}"));
 
     let result = async {
-        let mut resp = client
-            .get(url)
+        let mut resp = request
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)

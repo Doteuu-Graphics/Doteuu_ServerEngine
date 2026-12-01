@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-const KEYS: [&str; 2] = ["DSE_GOOGLE_CLIENT_ID", "DSE_GOOGLE_CLIENT_SECRET"];
+const KEYS: [&str; 4] = ["DSE_GOOGLE_CLIENT_ID", "DSE_GOOGLE_CLIENT_SECRET", "DSE_UPDATE_REPO", "DSE_UPDATE_TOKEN"];
 
 fn main() {
     let env_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.env");

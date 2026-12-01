@@ -109,8 +109,13 @@ pub fn run() {
                 ui_url,
                 status_item,
             });
+            // 업데이트 설치: 받은 파일을 도우미에 넘긴 뒤 앱을 끝낸다 (Exit에서 서버를 저장·정상 종료)
+            let handle = app.handle().clone();
+            engine.set_app_exit(Box::new(move || handle.exit(0)));
             // 자동 백업 예약 (예약이 없으면 깨울 때까지 잠들어 있다)
             tauri::async_runtime::spawn(Arc::clone(&engine).run_backup_scheduler());
+            // 새 판 확인: 1분 뒤 한 번, 그 뒤 12시간마다 (설정에서 끌 수 있음)
+            tauri::async_runtime::spawn(Arc::clone(&engine).run_update_checker());
             watch_server_status(app.handle().clone(), engine);
             open_main_window(app.handle());
             Ok(())

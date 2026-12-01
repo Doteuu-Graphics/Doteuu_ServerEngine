@@ -12,6 +12,10 @@
   let liveLabel = $derived(store.live ? '엔진에 실시간 연결됨' : '연결 끊김, 다시 연결하는 중');
   let inSettings = $derived(route.page === 'settings' && route.section !== 'services');
   let inServices = $derived(route.page === 'settings' && route.section === 'services');
+  // 판 표시: 새 판이 있으면 배지가 깜빡이고, 올려 두면 알려 준다. 누르면 업데이트 창
+  let version = $derived(store.appUpdate?.current ?? store.info?.version ?? null);
+  let newer = $derived(store.appUpdate?.latest?.version ?? null);
+  let versionTip = $derived(newer ? `새 버전이 나왔어요: v${newer} (눌러서 업데이트)` : '도트 서버 엔진 버전 · 눌러서 업데이트 확인');
 
   onMount(() => {
     if (!inDesktop) return;
@@ -33,6 +37,13 @@
 
   <div class="right" data-tauri-drag-region>
     <span class="live" class:on={store.live} title={liveLabel} role="img" aria-label={liveLabel}></span>
+    {#if version}
+      <button class="ver" class:has={newer} aria-label={versionTip} onclick={() => (store.appUpdateOpen = true)}>
+        <span>v{version}</span>
+        {#if newer}<span class="pulse" aria-hidden="true"></span>{/if}
+        <span class="tip" role="tooltip">{versionTip}</span>
+      </button>
+    {/if}
     <a
       class="icon"
       class:active={inSettings}
@@ -95,6 +106,67 @@
     align-items: center;
     gap: 6px;
     align-self: stretch;
+  }
+  .ver {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 999px;
+    background: var(--glass);
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .ver:hover {
+    color: var(--text);
+  }
+  .ver.has {
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: blink 1.2s ease-in-out infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0.2;
+      transform: scale(0.8);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse {
+      animation: none;
+    }
+  }
+  .tip {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 50;
+    width: max-content;
+    max-width: 260px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--solid);
+    color: var(--text);
+    box-shadow: var(--shadow-float);
+    font-size: 0.78rem;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s;
+  }
+  .ver:hover .tip,
+  .ver:focus-visible .tip {
+    opacity: 1;
   }
   .live {
     width: 8px;

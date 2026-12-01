@@ -103,7 +103,20 @@ flowchart LR
 - 포터블: 압축을 푼 폴더 안 `data\` (폴더째 다른 PC로 옮길 수 있어요)
 - 엔진을 지워도 서버·월드 데이터는 남아요. 서버를 지울 때는 서버 화면 **관리 → 서버 삭제**에서 월드 사본을 남길 수 있어요.
 
-## 7. 도움말
+## 7. 프로그램 업데이트
+
+화면 오른쪽 위 설정 아이콘 옆에 **지금 버전**(예: `v0.1.1`)이 보여요.
+
+- **새 버전이 나오면** 버전 표시 둘레가 강조되고 점이 깜빡여요. 마우스를 올리면 "새 버전이 나왔어요: v0.2.0"이라고 알려 줘요.
+- **버전을 누르면** 업데이트 창이 열려요. **지금 확인**으로 바로 확인하고, 새 버전이 있으면 릴리스 노트를 읽은 뒤 **받고 설치**를 누르면 돼요.
+  1. 새 버전 파일을 받아요(진행률 표시).
+  2. 받은 파일이 릴리스에 적힌 SHA-256과 같은지 확인해요. 다르면 설치하지 않아요.
+  3. 엔진이 꺼지고, 설치형은 설치 파일이 조용히 설치되고, 포터블은 같은 폴더에 새 파일을 덮어써요 (`data\` 폴더는 그대로). 실행 중인 서버는 평소 종료처럼 저장한 뒤 정상 종료하고, 다시 켜진 뒤에는 직접 시작해 주세요. 헤드리스 실행은 확인만 하고 설치는 릴리스 페이지에서 해요.
+  4. 새 버전으로 다시 켜져요.
+- **자동 확인**: 켜 두면 실행한 뒤 잠시 후 한 번, 그 뒤로 12시간마다 확인해요. 업데이트 창의 **업데이트 설정**에서 끌 수 있고, **시험판(pre-release)도 받기**를 고를 수 있어요.
+- 개발용 빌드·macOS·Linux에서는 **릴리스 페이지 열기**로 직접 받아요.
+
+## 8. 도움말
 - [Google Drive 백업 연동 준비](docs/guides/GOOGLE_DRIVE_SETUP.md)
 - [GitHub 백업 연동 준비](docs/guides/GITHUB_APP_SETUP.md) (기능 준비 중)
 
@@ -136,6 +149,33 @@ powershell -ExecutionPolicy Bypass -File scripts/package-portable.ps1   # → ta
 - 시험할 때는 `DSE_DATA_DIR` 환경 변수로 임시 데이터 폴더를 지정해 실제 서버 데이터를 건드리지 마세요.
 - 기술: Rust (tokio, axum) · Tauri 2 · Svelte 5 + TypeScript
 - 릴리스: `v*` 태그를 올리면 GitHub Actions(`.github/workflows/release.yml`)가 설치 파일과 포터블 zip을 만들어 초안 릴리스에 올려요.
+
+### 업데이트를 받을 저장소 정하기 (포크·비공개 저장소)
+
+프로그램은 **빌드할 때 정한 GitHub 저장소의 릴리스**에서 새 버전을 찾아요. 포크해서 내 이름으로 배포해도, 저장소를 비공개로 두어도 그 저장소의 새 릴리스를 감지하고 받아 설치할 수 있어요.
+
+| 빌드 값 | 뜻 |
+| --- | --- |
+| `DSE_UPDATE_REPO` | 업데이트를 볼 저장소 `owner/name`. 비우면 `Cargo.toml`의 `repository`(공식 빌드는 `Doteuu-Graphics/Doteuu_ServerEngine`) |
+| `DSE_UPDATE_TOKEN` | **비공개 저장소일 때만.** 그 저장소를 읽을 수 있는 토큰 |
+
+**Step by Step — 포크한 저장소에서 자동 업데이트 받기**
+1. 저장소를 포크하고 **Actions**를 켜요. 릴리스 워크플로(`.github/workflows/release.yml`)는 `DSE_UPDATE_REPO`에 `github.repository`(바로 그 포크)를 넣어 빌드해요. 따로 설정할 것이 없어요.
+2. 버전을 올릴 때는 `Cargo.toml`의 `version`을 올려 커밋하고, `v`+버전 태그(예: `v0.2.0`)로 릴리스를 만들어요. 워크플로가 설치 파일(`*_x64-setup.exe`)·포터블 zip(`*_x64_portable.zip`)·`SHA256SUMS.txt`를 그 릴리스에 올려요.
+3. 초안(draft) 릴리스를 **Publish**하면, 이미 설치된 프로그램들이 자동 확인 때 그 버전을 찾아요. 초안·태그가 버전 모양이 아닌 릴리스는 무시해요.
+
+**저장소가 비공개라면** GitHub API가 토큰 없이는 릴리스를 보여 주지 않아요. 둘 중 하나를 골라요.
+- **A. 빌드에 읽기 토큰 넣기** — GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token
+  1. Repository access: **Only select repositories** → 그 저장소 하나
+  2. Permissions → Repository permissions → **Contents: Read-only** (다른 권한은 주지 않아요)
+  3. 만든 토큰을 저장소 **Settings → Secrets and variables → Actions → New repository secret**에 이름 `DSE_UPDATE_TOKEN`으로 넣어요. 내 PC 빌드는 `.env`에 `DSE_UPDATE_TOKEN=`으로.
+  - ⚠️ 이 토큰은 프로그램 안에 들어가요. **프로그램을 가진 사람은 누구나 꺼낼 수 있고, 그 저장소의 소스와 릴리스를 읽을 수 있어요.** 믿는 사람에게만 나눠 줄 때 쓰고, 만료일을 정해 두고, 새는 것 같으면 바로 폐기하세요.
+- **B. 사용자가 직접 토큰 넣기** — 업데이트 창 → **업데이트 설정 → 비공개 저장소 토큰**에 넣어요. OS 보호 저장소(Windows 자격 증명 관리자 등)에만 저장되고 화면에 다시 보이지 않아요. 저장소에 초대받은 사람만 쓸 수 있어요.
+- (대안) 소스는 비공개로 두고 **릴리스만 올리는 공개 저장소**를 따로 만들어 `DSE_UPDATE_REPO`를 그쪽으로 정하면 토큰이 필요 없어요.
+
+받은 파일은 GitHub가 기록한 SHA-256(`digest`) 또는 `SHA256SUMS.txt`와 맞아야 설치돼요. 둘 다 없으면 설치하지 않아요. 확인·설치 규칙은 세 제품이 함께 쓰는 Core 크레이트 [`dot-update`](https://github.com/Doteuu-Graphics/Doteuu_Core/tree/main/crates/dot-update)에 있어요.
+
+> GPL-3.0: 프로그램을 다른 사람에게 나눠 주면 받은 사람이 그 소스 코드를 얻을 수 있어야 해요. 저장소를 비공개로 두더라도 받은 사람이 요청하면 소스를 줄 수 있게 해 두세요.
 
 ## Code signing policy
 

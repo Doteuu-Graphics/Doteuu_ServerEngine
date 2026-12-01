@@ -40,6 +40,8 @@ pub enum EngineEvent {
     /// 서버가 삭제되어 목록에서 빠졌다
     #[serde(rename_all = "camelCase")]
     InstanceRemoved { instance_id: InstanceId },
+    /// 엔진 업데이트 확인 결과가 나왔다 (새 판이 있으면 그 판). 화면은 REST로 자세히 읽는다
+    AppUpdate { latest: Option<String> },
     /// 오래 걸리는 작업(생성 등)의 상태·진행률 변화
     Task { task: TaskInfo },
     /// 서버 프로세스 자원 사용량 (구독 중인 인스턴스만, 2초 간격). 실행 중이 아니면 `stats`가 없음
