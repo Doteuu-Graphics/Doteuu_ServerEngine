@@ -139,10 +139,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = (Get-ChildItem dist/release).FullName
+          # release notes: this version's section of CHANGELOG.md, then the signing policy
+          $v = '${{ steps.version.outputs.version }}'
+          $log = if (Test-Path CHANGELOG.md) { Get-Content CHANGELOG.md -Raw -Encoding utf8 } else { '' }
+          $section = ($log -split '(?m)^## ' | Where-Object { $_ -match "^$([regex]::Escape($v))" } | Select-Object -First 1)
+          $policy = 'Code signing policy: https://github.com/Doteuu-Graphics/Doteuu_ServerEngine/blob/main/CODE_SIGNING_POLICY.md'
+          $body = if ($section) { "## $section`n$policy" } else { $policy }
+          [IO.File]::WriteAllText((Join-Path $PWD 'release-notes.md'), $body, [Text.UTF8Encoding]::new($false))
           # a release made on GitHub's "Draft a new release" page may already exist for this tag
           gh release view '${{ github.ref_name }}' *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload '${{ github.ref_name }}' $files --clobber
           } else {
-            gh release create '${{ github.ref_name }}' $files --draft --generate-notes --notes "Code signing policy: https://github.com/Doteuu-Graphics/Doteuu_ServerEngine/blob/main/CODE_SIGNING_POLICY.md" --title "Dot Server Engine ${{ github.ref_name }}"
+            gh release create '${{ github.ref_name }}' $files --draft --notes-file release-notes.md --title "Dot Server Engine ${{ github.ref_name }}"
           }
