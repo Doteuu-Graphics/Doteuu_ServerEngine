@@ -60,21 +60,23 @@ pub fn parse_fabric_games(json: &Value) -> CoreResult<Vec<String>> {
         .collect())
 }
 
-/// 로더 목록 (`/versions/loader` 또는 `/versions/loader/<mc>`) → 정식판만, 최신부터
+/// 로더 목록 (`/versions/loader` 또는 `/versions/loader/<mc>`) → 베타가 아닌 판, 최신부터.
+/// Fabric은 가장 새 판 하나에만 `stable`을 붙이므로 그 판을 권한다.
 pub fn parse_fabric_loaders(json: &Value) -> CoreResult<Vec<LoaderVersion>> {
     let list = json.as_array().ok_or_else(|| bad_response("Fabric"))?;
     let mut out: Vec<LoaderVersion> = list
         .iter()
         // 게임 버전별 목록은 `{loader: {...}}`, 전체 목록은 `{...}`
         .map(|e| if e["loader"].is_object() { &e["loader"] } else { e })
-        .filter(|l| l["stable"].as_bool() == Some(true))
-        .filter_map(|l| l["version"].as_str())
-        .filter(|v| is_valid_loader(v))
-        .map(|v| LoaderVersion { version: v.to_owned(), stable: true, recommended: false })
+        .filter_map(|l| Some((l["version"].as_str()?, l["stable"].as_bool() == Some(true))))
+        .filter(|(v, _)| is_valid_loader(v) && java::is_stable_version(v))
+        .map(|(v, flagged)| LoaderVersion { version: v.to_owned(), stable: true, recommended: flagged })
         .collect();
     out.sort_by(|a, b| compare_versions(&b.version, &a.version));
     out.dedup_by(|a, b| a.version == b.version);
-    if let Some(first) = out.first_mut() {
+    if !out.iter().any(|l| l.recommended)
+        && let Some(first) = out.first_mut()
+    {
         first.recommended = true;
     }
     Ok(out)
@@ -570,10 +572,10 @@ mod tests {
         assert_eq!(games, ["26.3", "1.21.11"]);
         let loaders = parse_fabric_loaders(&json!([
             {"loader":{"version":"0.20.1","stable":true}},{"loader":{"version":"0.20.0","stable":false}},
-            {"loader":{"version":"0.19.2","stable":true}}]))
+            {"loader":{"version":"0.20.2-beta.1","stable":false}},{"loader":{"version":"0.19.2","stable":false}}]))
         .unwrap();
-        assert_eq!(loaders.len(), 2);
-        assert!(loaders[0].recommended && loaders[0].version == "0.20.1");
+        assert_eq!(loaders.iter().map(|l| l.version.as_str()).collect::<Vec<_>>(), ["0.20.1", "0.20.0", "0.19.2"]);
+        assert!(loaders[0].recommended && !loaders[1].recommended);
         let flat = parse_fabric_loaders(&json!([{"version":"0.20.1","stable":true}])).unwrap();
         assert_eq!(flat[0].version, "0.20.1");
 
