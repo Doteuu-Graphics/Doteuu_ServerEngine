@@ -227,7 +227,7 @@ impl Engine {
         if let Err(e) = self.apply_database_links(id) {
             tracing::warn!("database settings for {id} were not applied: {e}");
         }
-        let (kind, restart, software, java) = self
+        let (kind, restart, software, java, source) = self
             .instances
             .read()
             .expect("instances lock")
@@ -239,6 +239,7 @@ impl Engine {
                     RestartPolicy::new(run.restart_on_crash, run.max_restarts),
                     r.manifest.source.software.unwrap_or(JavaSoftware::Vanilla),
                     r.manifest.java.clone(),
+                    r.manifest.source.clone(),
                 )
             })
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
@@ -296,10 +297,21 @@ impl Engine {
                         java.major
                     )));
                 }
+                let (version, build) = (source.version.as_deref(), source.build.as_deref());
+                if software.is_mod_server() {
+                    // 로더가 만든 시작 파일이 없으면 (지웠거나 설치가 덜 됐으면) 실행하지 않는다
+                    let file = provision::mod_loader::launch_file(software, version.unwrap_or(""), build.unwrap_or(""));
+                    if version.is_none() || build.is_none() || !server_dir.join(&file).is_file() {
+                        return Err(CoreError::Unsupported(format!(
+                            "the {} loader is not installed ({file} is missing); update or restore the server to install it again",
+                            software.as_str()
+                        )));
+                    }
+                }
                 let settings = if software.is_proxy() { "velocity.toml" } else { "server.properties" };
                 Ok(LaunchSpec {
                     program: provision::java::java_executable(&home),
-                    args: provision::java::launch_args(software, &java),
+                    args: provision::java::launch_args(software, &java, version, build),
                     working_dir: server_dir.clone(),
                     env: Vec::new(),
                     // 바닐라·Paper: "Done (12.3s)! For help, type "help"", Velocity: "Done (1.23s)!"

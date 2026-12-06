@@ -113,7 +113,13 @@ export interface DeletedInstance {
 }
 
 export type ServerKind = 'bedrock' | 'java';
-export type JavaSoftware = 'vanilla' | 'paper' | 'velocity';
+export type JavaSoftware = 'vanilla' | 'paper' | 'velocity' | 'fabric' | 'neoforge' | 'forge';
+/** 모드 로더 서버 (mods 폴더, 공식 설치 파일로 설치) */
+export type ModLoader = 'fabric' | 'neoforge' | 'forge';
+
+export function isModLoader(s: JavaSoftware | null | undefined): s is ModLoader {
+  return s === 'fabric' || s === 'neoforge' || s === 'forge';
+}
 
 export interface NetworkMember {
   id: string;
@@ -942,11 +948,22 @@ export interface JavaRelease {
   javaMajor: number;
 }
 
+/** 모드 서버의 로더 판 */
+export interface LoaderVersion {
+  version: string;
+  /** 정식판 (베타가 아님) */
+  stable: boolean;
+  /** 기본으로 고를 판 */
+  recommended: boolean;
+}
+
 export interface CreateJavaRequest {
   kind: 'java';
   software: JavaSoftware;
   name: string;
   version?: string;
+  /** 모드 서버의 로더 판 (없으면 권하는 판) */
+  loader?: string;
   memoryMb: number;
   port?: number;
   external: boolean;
@@ -1164,7 +1181,8 @@ export const api = {
     request<void>(`/instances/${id(i)}/backups/${id(name)}`, { method: 'DELETE' }),
   openBackupFolder: (i: string) => post<void>(`/instances/${id(i)}/backups/open-folder`),
   checkUpdate: (i: string) => request<UpdateCheck>(`/instances/${id(i)}/update`),
-  updateInstance: (i: string, version?: string) => post<TaskInfo>(`/instances/${id(i)}/update`, version ? { version } : {}),
+  updateInstance: (i: string, version?: string, loader?: string) =>
+    post<TaskInfo>(`/instances/${id(i)}/update`, { ...(version ? { version } : {}), ...(loader ? { loader } : {}) }),
   googleStatus: () => request<GoogleStatus>('/cloud/google'),
   setGoogleClient: (clientId: string, clientSecret: string) =>
     put<GoogleStatus>('/cloud/google/client', { clientId, clientSecret }),
@@ -1346,6 +1364,8 @@ export const api = {
   javaDefaults: () => request<JavaDefaults>('/provision/java/defaults'),
   javaVersions: (software: JavaSoftware) => request<string[]>(`/provision/java/versions?software=${software}`),
   javaLatest: (software: JavaSoftware) => request<JavaRelease>(`/provision/java/latest?software=${software}`),
+  javaLoaders: (software: ModLoader, version: string) =>
+    request<LoaderVersion[]>(`/provision/java/loaders?software=${software}&version=${encodeURIComponent(version)}`),
   create: (req: CreateBedrockRequest | CreateJavaRequest) => post<TaskInfo>('/instances', req),
   task: (taskId: string) => request<TaskInfo>(`/tasks/${id(taskId)}`),
 };

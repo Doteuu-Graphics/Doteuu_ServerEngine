@@ -187,6 +187,7 @@ impl Engine {
             name: display,
             software,
             version: if software == JavaSoftware::Paper { req.version.clone() } else { None },
+            loader: None,
             memory_mb,
             port,
             external,

@@ -13,7 +13,14 @@ import type {
 
 export const KIND_LABEL: Record<ServerKind, string> = { bedrock: '베드락', java: '자바' };
 
-export const SOFTWARE_LABEL: Record<JavaSoftware, string> = { vanilla: '바닐라', paper: 'Paper', velocity: 'Velocity' };
+export const SOFTWARE_LABEL: Record<JavaSoftware, string> = {
+  vanilla: '바닐라',
+  paper: 'Paper',
+  velocity: 'Velocity',
+  fabric: 'Fabric',
+  neoforge: 'NeoForge',
+  forge: 'Forge',
+};
 
 /** 목록에 보이는 종류 (예: "자바 · Paper", "베드락") */
 export function kindLabel(i: { kind: ServerKind; software?: JavaSoftware }): string {

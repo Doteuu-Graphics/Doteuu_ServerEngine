@@ -15,9 +15,12 @@
     type JavaSoftware,
     type ExternalAccess,
     type GameMode,
+    type LoaderVersion,
+    type ModLoader,
     type TaskInfo,
+    isModLoader,
   } from '../lib/api';
-  import { DIFFICULTY_LABEL, GAMEMODE_LABEL, TASK_STEPS, friendlyError } from '../lib/labels';
+  import { DIFFICULTY_LABEL, GAMEMODE_LABEL, SOFTWARE_LABEL, TASK_STEPS, friendlyError } from '../lib/labels';
   import { store } from '../lib/store.svelte';
   import MemoryField from './MemoryField.svelte';
   import NetworkForm from './NetworkForm.svelte';
@@ -42,6 +45,7 @@
   let networkReq = $state<Omit<CreateNetworkRequest, 'acceptEula'> | null>(null);
   let software = $state<JavaSoftware>('paper');
   let isProxy = $derived(edition === 'java' && software === 'velocity');
+  let isMod = $derived(edition === 'java' && isModLoader(software));
   let loadError = $state<string | null>(null);
 
   // 입력값
@@ -67,6 +71,33 @@
   let javaPort = $state<number | null>(null);
   let latest = $state<JavaRelease | null>(null);
   let latestError = $state(false);
+  // 모드 서버: 고른 게임 버전의 로더 판 ('' = 권하는 판)
+  let loaderVersion = $state('');
+  let loaders = $state<LoaderVersion[] | null>(null);
+  let loadersError = $state<string | null>(null);
+  /** 로더 판 목록을 받을 게임 버전 (비우면 최신) */
+  let modGame = $derived(isMod ? javaVersion.trim() || latest?.version || '' : '');
+  let recommendedLoader = $derived(loaders?.find((l) => l.recommended) ?? null);
+
+  // 게임 버전이 정해지면 그 버전의 로더 판을 받는다
+  $effect(() => {
+    const sw = software;
+    const game = modGame;
+    if (!isModLoader(sw) || !game) return;
+    loaders = null;
+    loadersError = null;
+    loaderVersion = '';
+    api
+      .javaLoaders(sw, game)
+      .then((l) => {
+        if (software === sw && modGame === game) loaders = l;
+      })
+      .catch((e) => {
+        if (software === sw && modGame === game) {
+          loadersError = e instanceof ApiError ? e.message : '로더 판을 불러오지 못했어요.';
+        }
+      });
+  });
   let startAfter = $state(true);
 
   // 진행
@@ -130,19 +161,38 @@
     step = 'settings';
   }
 
-  function pickJava(sw: JavaSoftware) {
+  const MOD_LOADERS: { id: ModLoader; label: string; title: string; source: string }[] = [
+    { id: 'fabric', label: 'Fabric', title: '가볍고 업데이트가 빠른 모드 로더', source: 'FabricMC' },
+    { id: 'neoforge', label: 'NeoForge', title: '큰 모드팩이 많이 쓰는 모드 로더', source: 'NeoForged' },
+    { id: 'forge', label: 'Forge', title: '오래된 모드가 많은 원조 모드 로더', source: 'MinecraftForge' },
+  ];
+
+  /** 서버 종류를 고른다. `keepForm`이면 (모드 로더만 바꿀 때) 입력한 이름·메모리 등은 그대로 둔다. */
+  function pickJava(sw: JavaSoftware, keepForm = false) {
     if (!javaDefaults) return;
+    if (keepForm && sw === software) return;
     edition = 'java';
     software = sw;
-    name = sw === 'velocity' ? javaDefaults.proxyName : javaDefaults.name;
-    memoryMb = sw === 'velocity' ? javaDefaults.proxyMemoryMb : javaDefaults.memoryMb;
-    maxPlayers = javaDefaults.maxPlayers;
-    gamemode = javaDefaults.gamemode;
-    difficulty = javaDefaults.difficulty;
-    whiteList = false;
+    if (!keepForm) {
+      name = sw === 'velocity' ? javaDefaults.proxyName : javaDefaults.name;
+      // 모드 서버는 메모리를 더 쓴다 (이 PC의 한도 안에서)
+      memoryMb =
+        sw === 'velocity'
+          ? javaDefaults.proxyMemoryMb
+          : isModLoader(sw)
+            ? Math.min(Math.max(javaDefaults.memoryMb, 4096), javaDefaults.maxMemoryMb)
+            : javaDefaults.memoryMb;
+      maxPlayers = javaDefaults.maxPlayers;
+      gamemode = javaDefaults.gamemode;
+      difficulty = javaDefaults.difficulty;
+      whiteList = false;
+      external = false;
+      syncPorts();
+    }
     javaVersion = '';
-    external = false;
-    syncPorts();
+    loaderVersion = '';
+    loaders = null;
+    loadersError = null;
     latest = null;
     latestError = false;
     api
@@ -235,6 +285,7 @@
       acceptEula: isProxy ? false : acceptEula,
     };
     if (javaVersion.trim()) req.version = javaVersion.trim();
+    if (isMod && loaderVersion) req.loader = loaderVersion;
     if (showAdvanced && javaPort) req.port = Number(javaPort);
     return req;
   }
@@ -369,6 +420,11 @@
         <strong>자바 · 네트워크</strong>
         <span class="muted small">Velocity 프록시 + Paper 서버 여러 대(로비·생활·야생)를 한 번에 만들고 이어요. 베드락 접속(Geyser)도 넣을 수 있어요.</span>
       </button>
+      <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('fabric')}>
+        <PixelIcon name="pickaxe" size={32} />
+        <strong>자바 · 모드 서버</strong>
+        <span class="muted small">Fabric·NeoForge·Forge 모드를 쓰는 서버. 공식 설치 파일로 로더를 설치해요.</span>
+      </button>
       <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('vanilla')}>
         <PixelIcon name="pickaxe" size={32} />
         <strong>자바 · 바닐라</strong>
@@ -406,10 +462,22 @@
         <span>서버 이름</span>
         <input bind:value={name} maxlength="32" required />
       </label>
+      {#if isMod}
+        <div class="field">
+          <span>모드 로더</span>
+          <div class="seg" role="radiogroup" aria-label="모드 로더">
+            {#each MOD_LOADERS as l (l.id)}
+              <button type="button" role="radio" aria-checked={software === l.id} class:on={software === l.id} title={l.title} onclick={() => pickJava(l.id, true)}>
+                {l.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if edition === 'java'}
         <div class="row2">
           <label>
-            <span>버전</span>
+            <span>{isMod ? '게임 버전' : '버전'}</span>
             {#if versions.length > 0}
               <select bind:value={javaVersion}>
                 <option value="">최신 정식 버전{latest ? ` (${latest.version})` : ''}</option>
@@ -429,8 +497,24 @@
             />
           </div>
         </div>
+        {#if isMod}
+          <label>
+            <span>{SOFTWARE_LABEL[software]} 판</span>
+            <select bind:value={loaderVersion} disabled={!loaders}>
+              <option value="">
+                {#if loaders}권하는 판{recommendedLoader ? ` (${recommendedLoader.version})` : ''}{:else if loadersError}권하는 판{:else}불러오는 중…{/if}
+              </option>
+              {#each loaders ?? [] as l (l.version)}
+                <option value={l.version}>{l.version}{l.stable ? '' : ' (베타)'}</option>
+              {/each}
+            </select>
+          </label>
+          {#if loadersError}<p class="small warn">{loadersError}</p>{/if}
+        {/if}
         <p class="muted small">
-          {#if latest}
+          {#if latest && isMod}
+            {SOFTWARE_LABEL[software]} 공식 설치 파일을 받아 해시를 확인한 뒤 설치해요. 모드는 서버를 만든 뒤 모드 탭에서 넣어요. 자바 {latest.javaMajor} 런타임(Eclipse Temurin)이 없으면 함께 설치해요.
+          {:else if latest}
             비워 두면 {latest.software} {latest.version}{#if latest.build} (빌드 {latest.build}){/if} 버전을 받고, 자바 {latest.javaMajor} 런타임(Eclipse Temurin)이 없으면 함께 설치해요.
           {:else if latestError}
             최신 버전을 확인하지 못했어요. 만들 때 다시 확인해요.
@@ -574,6 +658,9 @@
         {:else if edition !== 'bedrock' && software === 'paper'}
           Paper 서버는 PaperMC 공식 배포처에서, 자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요.
           마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
+        {:else if isMod}
+          {SOFTWARE_LABEL[software]} 설치 파일은 {MOD_LOADERS.find((l) => l.id === software)?.source} 공식 배포처에서, 마인크래프트 서버는 Mojang 공식 서버에서,
+          자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요. 마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
         {:else}
           마인크래프트 서버 소프트웨어는 Mojang/Microsoft의 공식 서버에서 이 기기로 직접 받아요.
           사용하려면 아래 약관에 동의해야 해요.
@@ -758,6 +845,34 @@
     border: 1px solid var(--field-border);
     background: var(--field);
     color: var(--text);
+  }
+
+  .field {
+    display: grid;
+    gap: 6px;
+  }
+
+  .seg {
+    display: inline-flex;
+    justify-self: start;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+
+  .seg button {
+    min-height: 30px;
+    padding: 2px 14px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .seg button.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm, none);
   }
 
   .row2 {

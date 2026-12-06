@@ -54,9 +54,12 @@ pub struct UpdateCheck {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInstance {
-    /// 없으면 최신 버전
+    /// 없으면 최신 버전 (모드 서버는 지금 게임 버전)
     #[serde(default)]
     pub version: Option<String>,
+    /// 모드 서버의 로더 판. 없으면 그 게임 버전에 권하는 판.
+    #[serde(default)]
+    pub loader: Option<String>,
 }
 
 impl Engine {

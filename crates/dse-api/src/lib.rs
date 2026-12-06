@@ -216,6 +216,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/provision/java/defaults", get(java_defaults))
         .route("/provision/java/latest", get(java_latest))
         .route("/provision/java/versions", get(java_versions))
+        .route("/provision/java/loaders", get(java_loaders))
         // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -1740,6 +1741,21 @@ async fn java_versions(
     Query(q): Query<SoftwareQuery>,
 ) -> ApiResult<Json<Vec<String>>> {
     Ok(Json(state.engine.java_versions(&who, q.software).await?))
+}
+
+#[derive(Deserialize)]
+struct LoaderQuery {
+    software: dse_core::instance::JavaSoftware,
+    version: String,
+}
+
+/// `GET /provision/java/loaders?software=fabric&version=26.3` — 이 게임 버전의 로더 판, 최신부터 (네트워크)
+async fn java_loaders(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Query(q): Query<LoaderQuery>,
+) -> ApiResult<Json<Vec<dse_core::provision::mod_loader::LoaderVersion>>> {
+    Ok(Json(state.engine.mod_loader_versions(&who, q.software, &q.version).await?))
 }
 
 async fn api_not_found() -> impl IntoResponse {

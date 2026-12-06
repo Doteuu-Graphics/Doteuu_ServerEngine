@@ -466,9 +466,9 @@ impl Engine {
         };
         let manifest = InstanceManifest::load(&dest.join(INSTANCE_FILE))?;
         if manifest.kind == ServerKind::Java {
-            // 서버 jar: 뺀 백업이면 같은 빌드를 받아 넣는다
+            // 서버 프로그램: 뺀 백업이면 같은 빌드(모드 서버는 같은 로더 판)를 받아 넣는다
             let server = dest.join(SERVER_DIR);
-            if header.server_software == ServerSoftware::Excluded || !server.join("server.jar").is_file() {
+            if header.server_software == ServerSoftware::Excluded || !backup_java::software_present(&manifest.source, &server) {
                 backup_java::restore_server_jar(self, task_id, &manifest.source, &server).await?;
             }
             // 자바 런타임이 이 기기에 없으면 설치한다 (다른 PC로 옮긴 백업)
@@ -561,7 +561,7 @@ async fn check_zip(path: &Path, platform: BedrockPlatform) -> CoreResult<()> {
     .map_err(|e| CoreError::Internal(format!("background job failed: {e}")))?
 }
 
-async fn remove_dir_low(dir: std::path::PathBuf) -> std::io::Result<()> {
+pub(super) async fn remove_dir_low(dir: std::path::PathBuf) -> std::io::Result<()> {
     tokio::task::spawn_blocking(move || {
         let _low = BackgroundPriority::enter();
         match std::fs::remove_dir_all(&dir) {

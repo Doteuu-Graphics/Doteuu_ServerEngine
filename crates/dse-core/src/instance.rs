@@ -94,6 +94,13 @@ pub enum JavaSoftware {
     Paper,
     /// PaperMC Velocity (프록시)
     Velocity,
+    /// Fabric 모드 서버 (공식 설치 파일)
+    Fabric,
+    /// NeoForge 모드 서버 (공식 설치 파일)
+    #[serde(rename = "neoforge")]
+    NeoForge,
+    /// Minecraft Forge 모드 서버 (공식 설치 파일)
+    Forge,
 }
 
 impl JavaSoftware {
@@ -102,12 +109,30 @@ impl JavaSoftware {
             Self::Vanilla => "vanilla",
             Self::Paper => "paper",
             Self::Velocity => "velocity",
+            Self::Fabric => "fabric",
+            Self::NeoForge => "neoforge",
+            Self::Forge => "forge",
         }
     }
 
     /// 프록시는 월드·플레이어 데이터·EULA가 없다
     pub fn is_proxy(self) -> bool {
         self == Self::Velocity
+    }
+
+    /// 모드 로더 서버 — `mods/`를 쓰고, 공식 설치 파일로 설치한다.
+    /// 이때 [`Source::build`]는 로더 버전이다 (`0.20.1`, `26.3.0.119`, `66.1.9`).
+    pub fn is_mod_server(self) -> bool {
+        matches!(self, Self::Fabric | Self::NeoForge | Self::Forge)
+    }
+
+    /// 플러그인·모드 폴더 (바닐라는 없다)
+    pub fn addon_dir(self) -> Option<&'static str> {
+        match self {
+            Self::Vanilla => None,
+            Self::Paper | Self::Velocity => Some("plugins"),
+            Self::Fabric | Self::NeoForge | Self::Forge => Some("mods"),
+        }
     }
 }
 
@@ -122,7 +147,7 @@ pub struct Source {
     /// 자바 서버 소프트웨어 (베드락은 없음)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<JavaSoftware>,
-    /// Paper·Velocity 빌드 번호
+    /// Paper·Velocity 빌드 번호. 모드 서버는 로더 버전.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
 }

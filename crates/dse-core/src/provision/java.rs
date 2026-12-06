@@ -50,6 +50,9 @@ pub struct JavaRelease {
     /// 권장 JVM 플래그 (Paper)
     #[serde(skip)]
     pub flags: Vec<String>,
+    /// 모드 서버(Fabric)가 함께 쓰는 바닐라 서버 jar. 이때 `url`·`hash`는 로더 설치 파일이다.
+    #[serde(skip)]
+    pub vanilla: Option<Box<JavaRelease>>,
 }
 
 impl JavaRelease {
@@ -58,9 +61,10 @@ impl JavaRelease {
         cache_file_name(self.software, &self.version, self.build.as_deref())
     }
 
-    /// 화면·작업 상세에 보이는 이름 (예: `paper 26.3 #263`)
+    /// 화면·작업 상세에 보이는 이름 (예: `paper 26.3 #263`, `fabric 26.3 (0.20.1)`)
     pub fn label(&self) -> String {
         match &self.build {
+            Some(b) if self.software.is_mod_server() => format!("{} {} ({b})", self.software.as_str(), self.version),
             Some(b) => format!("{} {} #{b}", self.software.as_str(), self.version),
             None => format!("{} {}", self.software.as_str(), self.version),
         }
@@ -103,12 +107,12 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
     parts(a).cmp(&parts(b))
 }
 
-fn bad_response(what: &str) -> CoreError {
+pub(crate) fn bad_response(what: &str) -> CoreError {
     CoreError::Network(format!("unexpected response from {what}"))
 }
 
 /// 공식 호스트의 https 주소인지
-fn is_official_url(url: &str, hosts: &[&str]) -> bool {
+pub(crate) fn is_official_url(url: &str, hosts: &[&str]) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
@@ -118,7 +122,7 @@ fn is_official_url(url: &str, hosts: &[&str]) -> bool {
         .any(|h| host == *h || (h.starts_with('.') && host.ends_with(h)))
 }
 
-async fn get_json(client: &reqwest::Client, url: &str, what: &str) -> CoreResult<Value> {
+async fn get_ok(client: &reqwest::Client, url: &str, what: &str) -> CoreResult<reqwest::Response> {
     let resp = client
         .get(url)
         .send()
@@ -127,11 +131,15 @@ async fn get_json(client: &reqwest::Client, url: &str, what: &str) -> CoreResult
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(CoreError::InvalidInput(format!("{what}: not found")));
     }
-    resp.error_for_status()
-        .map_err(|e| CoreError::Network(format!("{what}: {e}")))?
-        .json()
-        .await
-        .map_err(|_| bad_response(what))
+    resp.error_for_status().map_err(|e| CoreError::Network(format!("{what}: {e}")))
+}
+
+pub(crate) async fn get_json(client: &reqwest::Client, url: &str, what: &str) -> CoreResult<Value> {
+    get_ok(client, url, what).await?.json().await.map_err(|_| bad_response(what))
+}
+
+pub(crate) async fn get_text(client: &reqwest::Client, url: &str, what: &str) -> CoreResult<String> {
+    get_ok(client, url, what).await?.text().await.map_err(|_| bad_response(what))
 }
 
 // ---------- Mojang (바닐라) ----------
@@ -178,6 +186,7 @@ pub fn parse_mojang_version(json: &Value, version: &str) -> CoreResult<JavaRelea
         size: server["size"].as_u64(),
         java_major: major,
         flags: Vec::new(),
+        vanilla: None,
     })
 }
 
@@ -259,6 +268,9 @@ pub async fn resolve_exact(
     version: &str,
     build: Option<&str>,
 ) -> CoreResult<JavaRelease> {
+    if software.is_mod_server() {
+        return super::mod_loader::resolve(client, software, Some(version), build).await;
+    }
     let Some(build) = build.filter(|_| software != JavaSoftware::Vanilla) else {
         return resolve(client, software, Some(version)).await;
     };
@@ -279,11 +291,15 @@ pub async fn resolve_exact(
         size,
         java_major: major,
         flags: if software == JavaSoftware::Paper { flags } else { Vec::new() },
+        vanilla: None,
     })
 }
 
 /// 고를 수 있는 정식 버전, 최신부터 (네트워크). 바닐라는 Mojang 목록, Paper·Velocity는 PaperMC.
 pub async fn stable_versions(client: &reqwest::Client, software: JavaSoftware, limit: usize) -> CoreResult<Vec<String>> {
+    if software.is_mod_server() {
+        return super::mod_loader::game_versions(client, software, limit).await;
+    }
     let mut versions = if software == JavaSoftware::Vanilla {
         let json = get_json(client, MOJANG_MANIFEST, "Mojang version list").await?;
         json["versions"]
@@ -304,15 +320,16 @@ pub async fn stable_versions(client: &reqwest::Client, software: JavaSoftware, l
     Ok(versions)
 }
 
-/// 다운로드 캐시의 jar 이름 (`downloads/java/` 아래)
+/// 다운로드 캐시의 jar 이름 (`downloads/java/` 아래). 모드 서버는 로더 설치 파일.
 pub fn cache_file_name(software: JavaSoftware, version: &str, build: Option<&str>) -> String {
     match build {
+        Some(b) if software.is_mod_server() => format!("{}-{version}-{b}-installer.jar", software.as_str()),
         Some(b) => format!("{}-{version}-{b}.jar", software.as_str()),
         None => format!("{}-{version}.jar", software.as_str()),
     }
 }
 
-/// 설치할 서버 jar를 정한다 (네트워크). `version`이 없으면 최신 정식 버전.
+/// 설치할 서버 jar를 정한다 (네트워크). `version`이 없으면 최신 정식 버전. 모드 서버는 권하는 로더 판.
 pub async fn resolve(
     client: &reqwest::Client,
     software: JavaSoftware,
@@ -324,11 +341,9 @@ pub async fn resolve(
         return Err(CoreError::InvalidInput(format!("invalid version: {v}")));
     }
     match software {
-        JavaSoftware::Vanilla => {
-            let list = get_json(client, MOJANG_MANIFEST, "Mojang version list").await?;
-            let (version, url) = parse_mojang_manifest(&list, version)?;
-            let info = get_json(client, &url, "Mojang version info").await?;
-            parse_mojang_version(&info, &version)
+        JavaSoftware::Vanilla => resolve_vanilla(client, version).await,
+        JavaSoftware::Fabric | JavaSoftware::NeoForge | JavaSoftware::Forge => {
+            super::mod_loader::resolve(client, software, version, None).await
         }
         JavaSoftware::Paper | JavaSoftware::Velocity => {
             let project = software.as_str();
@@ -357,9 +372,18 @@ pub async fn resolve(
                 size,
                 java_major: major,
                 flags: if software == JavaSoftware::Paper { flags } else { Vec::new() },
+                vanilla: None,
             })
         }
     }
+}
+
+/// 바닐라 서버 jar (네트워크). `version`이 없으면 최신 정식 버전.
+pub(crate) async fn resolve_vanilla(client: &reqwest::Client, version: Option<&str>) -> CoreResult<JavaRelease> {
+    let list = get_json(client, MOJANG_MANIFEST, "Mojang version list").await?;
+    let (version, url) = parse_mojang_manifest(&list, version)?;
+    let info = get_json(client, &url, "Mojang version info").await?;
+    parse_mojang_version(&info, &version)
 }
 
 // ---------- Adoptium (Temurin JRE) ----------
@@ -595,7 +619,7 @@ pub(crate) fn extract_tar_gz_stripped(archive: &Path, dest: &Path) -> CoreResult
 
 // ---------- 해시 ----------
 
-fn is_hex(s: &str, len: usize) -> bool {
+pub(crate) fn is_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -632,8 +656,13 @@ pub fn file_matches(path: &Path, hash: &FileHash, size: Option<u64>) -> CoreResu
 
 // ---------- 실행 ----------
 
-/// 자바 실행 인자 (M6 명세 §6)
-pub fn launch_args(software: JavaSoftware, java: &crate::instance::JavaConfig) -> Vec<String> {
+/// 자바 실행 인자 (M6 명세 §6). 모드 서버는 `version`(게임)과 `build`(로더 판)로 시작 방법을 정한다.
+pub fn launch_args(
+    software: JavaSoftware,
+    java: &crate::instance::JavaConfig,
+    version: Option<&str>,
+    build: Option<&str>,
+) -> Vec<String> {
     let mut args = vec![
         format!("-Xms{}M", java.memory_mb),
         format!("-Xmx{}M", java.memory_mb),
@@ -647,6 +676,10 @@ pub fn launch_args(software: JavaSoftware, java: &crate::instance::JavaConfig) -
     // 콘솔은 엔진 화면이 그린다: JLine 터미널 기능과 색 코드를 끈다 (TerminalConsoleAppender 설정)
     args.push("-Dterminal.jline=false".into());
     args.push("-Dterminal.ansi=false".into());
+    if software.is_mod_server() {
+        args.extend(super::mod_loader::launch_tail(software, version.unwrap_or(""), build.unwrap_or("")));
+        return args;
+    }
     args.push("-jar".into());
     args.push("server.jar".into());
     match software {
@@ -658,6 +691,7 @@ pub fn launch_args(software: JavaSoftware, java: &crate::instance::JavaConfig) -
                 args.push(port.to_string());
             }
         }
+        JavaSoftware::Fabric | JavaSoftware::NeoForge | JavaSoftware::Forge => {}
     }
     args
 }
@@ -850,11 +884,17 @@ mod tests {
             extra_args: vec![],
             port: Some(19_400),
         };
-        let paper = launch_args(JavaSoftware::Paper, &cfg);
+        let paper = launch_args(JavaSoftware::Paper, &cfg, Some("26.3"), Some("263"));
         assert_eq!(&paper[..3], ["-Xms2048M", "-Xmx2048M", "-XX:+UseG1GC"]);
         assert_eq!(paper.last().unwrap(), "--nogui");
-        let vel = launch_args(JavaSoftware::Velocity, &cfg);
+        let vel = launch_args(JavaSoftware::Velocity, &cfg, None, None);
         assert_eq!(&vel[vel.len() - 2..], ["--port", "19400"]);
-        assert_eq!(launch_args(JavaSoftware::Vanilla, &cfg).last().unwrap(), "nogui");
+        assert_eq!(launch_args(JavaSoftware::Vanilla, &cfg, None, None).last().unwrap(), "nogui");
+        let neo = launch_args(JavaSoftware::NeoForge, &cfg, Some("26.3"), Some("26.3.0.119"));
+        assert_eq!(&neo[..2], ["-Xms2048M", "-Xmx2048M"]);
+        assert!(!neo.contains(&"server.jar".to_owned()));
+        assert!(neo[neo.len() - 2].starts_with("@libraries/net/neoforged/neoforge/26.3.0.119/"));
+        assert_eq!(neo.last().unwrap(), "nogui");
+        assert_eq!(cache_file_name(JavaSoftware::Forge, "26.3", Some("66.1.9")), "forge-26.3-66.1.9-installer.jar");
     }
 }

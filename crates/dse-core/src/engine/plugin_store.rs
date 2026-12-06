@@ -101,6 +101,9 @@ fn loaders(software: JavaSoftware) -> CoreResult<&'static [&'static str]> {
     match software {
         JavaSoftware::Paper => Ok(&["paper", "spigot", "bukkit"]),
         JavaSoftware::Velocity => Ok(&["velocity"]),
+        JavaSoftware::Fabric => Ok(&["fabric"]),
+        JavaSoftware::NeoForge => Ok(&["neoforge"]),
+        JavaSoftware::Forge => Ok(&["forge"]),
         JavaSoftware::Vanilla => Err(CoreError::Unsupported("a vanilla server has no plugins".into())),
     }
 }

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { ro } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
-  import { api, ApiError, formatBytes, type InstanceSummary, type TaskInfo, type UpdateCheck } from '../lib/api';
-  import { friendlyError } from '../lib/labels';
+  import { api, ApiError, formatBytes, isModLoader, type InstanceSummary, type TaskInfo, type UpdateCheck } from '../lib/api';
+  import { SOFTWARE_LABEL, friendlyError } from '../lib/labels';
   import { href, router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
 
@@ -20,9 +20,15 @@
   let stopped = $derived(instance.status === 'stopped' || instance.status === 'crashed');
   let vanilla = $derived(instance.sourceType === 'vanilla');
   let java = $derived(instance.kind === 'java');
-  /** `26.3 (빌드 263)` */
+  /** 모드 서버: 빌드 자리가 로더 판이다 */
+  let mod = $derived(isModLoader(instance.software));
+  /** `26.3 (빌드 263)`, 모드 서버는 `26.3 (Fabric 0.20.1)` */
   const withBuild = (v: string | null | undefined, b: string | null | undefined) =>
-    v ? (b ? `${v} (빌드 ${b})` : v) : '알 수 없음';
+    v
+      ? b
+        ? `${v} (${mod && instance.software ? `${SOFTWARE_LABEL[instance.software]} ${b}` : `빌드 ${b}`})`
+        : v
+      : '알 수 없음';
   let percent = $derived(
     task?.progress?.total ? Math.min(100, Math.floor((task.progress.done / task.progress.total) * 100)) : null,
   );
@@ -78,7 +84,9 @@
     if (!check) return;
     const ok = await askConfirm({
       title: `${ro(withBuild(check.latest, check.latestBuild))} 업데이트할까요?`,
-      message: java
+      message: mod
+        ? '먼저 지금 상태를 자동으로 백업하고 같은 게임 버전의 새 로더 판을 공식 설치 파일로 다시 설치해요. 월드·모드·설정은 그대로예요. 모드가 새 로더 판에서 도는지 먼저 확인하세요. 되돌릴 때는 그 백업으로 복원해야 해요.'
+        : java
         ? '먼저 지금 상태를 자동으로 백업하고 서버 프로그램(server.jar)만 바꿔요. 월드·플러그인·설정은 그대로이고, 다음 시작 때 서버가 월드를 새 버전으로 바꿔요. 플러그인이 새 버전을 지원하는지 먼저 확인하세요. 되돌릴 때는 그 백업으로 복원해야 해요.'
         : '먼저 지금 상태를 자동으로 백업해요. 새 버전으로 한 번 연 월드는 이전 버전에서 열리지 않을 수 있어서, 되돌릴 때는 그 백업으로 복원해야 해요. 월드·설정·허용 목록·권한·직접 넣은 애드온은 그대로 옮겨요.',
       confirmLabel: '업데이트',
@@ -87,7 +95,7 @@
     error = null;
     notice = null;
     try {
-      const t: TaskInfo = await api.updateInstance(instance.id, check.latest);
+      const t: TaskInfo = await api.updateInstance(instance.id, check.latest, mod ? (check.latestBuild ?? undefined) : undefined);
       store.tasks = { ...store.tasks, [t.id]: store.tasks[t.id] ?? t };
       taskId = t.id;
     } catch (e) {
@@ -118,7 +126,9 @@
   {:else if check?.updateAvailable}
     {#if stopped}
       <p class="muted small">
-        {#if java}
+        {#if mod}
+          업데이트하면 먼저 지금 상태를 백업하고 로더를 새 판으로 다시 설치해요. 게임 버전은 그대로라 모드는 바꾸지 않아요.
+        {:else if java}
           업데이트하면 먼저 지금 상태를 백업하고 server.jar를 새 빌드로 바꿔요.{check.cached ? '' : ' 공식 배포처에서 서버 파일을 받아요.'}
         {:else}
           업데이트하면 먼저 지금 상태를 백업하고, 월드와 설정·애드온을 새 버전으로 옮겨요.{check.cached ? '' : ' 공식 사이트에서 서버 파일(약 90MB)을 받아요.'}

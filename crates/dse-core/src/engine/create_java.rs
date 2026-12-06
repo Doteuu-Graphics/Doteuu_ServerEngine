@@ -20,6 +20,7 @@ use crate::{
     provision::{
         download_to, http_client,
         java::{self, JavaRelease, JrePackage},
+        mod_loader::{self, LoaderVersion},
         ports::{LOCAL_ONLY_BLOCK, PortBlock, find_free_pair},
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
@@ -49,6 +50,9 @@ pub struct CreateJavaRequest {
     /// 없으면 최신 정식 버전
     #[serde(default)]
     pub version: Option<String>,
+    /// 모드 서버의 로더 판. 없으면 권하는 판.
+    #[serde(default)]
+    pub loader: Option<String>,
     /// 없으면 종류별 기본값
     #[serde(default)]
     pub memory_mb: Option<u32>,
@@ -105,6 +109,7 @@ pub struct JavaDefaults {
 pub(super) struct JavaSettings {
     software: JavaSoftware,
     version: Option<String>,
+    loader: Option<String>,
     server_name: String,
     memory_mb: u32,
     pub(super) ports: (u16, u16),
@@ -157,10 +162,19 @@ impl Engine {
         java::resolve(http_client()?, software, None).await
     }
 
-    /// 새 서버에서 고를 수 있는 정식 버전 (최신부터 30개)
+    /// 새 서버에서 고를 수 있는 정식 버전 (최신부터 30개). 모드 서버는 그 로더가 지원하는 게임 버전.
     pub async fn java_versions(&self, who: &Principal, software: JavaSoftware) -> CoreResult<Vec<String>> {
         authorize(who, Access::Read)?;
         java::stable_versions(http_client()?, software, 30).await
+    }
+
+    /// 모드 서버에서 이 게임 버전에 고를 수 있는 로더 판 (최신부터, 하나는 권하는 판)
+    pub async fn mod_loader_versions(&self, who: &Principal, software: JavaSoftware, game: &str) -> CoreResult<Vec<LoaderVersion>> {
+        authorize(who, Access::Read)?;
+        if !software.is_mod_server() {
+            return Err(CoreError::InvalidInput(format!("{} is not a mod loader", software.as_str())));
+        }
+        mod_loader::loader_versions(http_client()?, software, game).await
     }
 
     /// 자바 인스턴스 생성을 시작한다. 입력 검증 후 즉시 작업 정보를 반환한다.
@@ -203,10 +217,10 @@ impl Engine {
             ));
         }
         let name = validate_name(&req.name)?;
-        if let Some(v) = &req.version
-            && !java::is_valid_version(v)
-        {
-            return Err(CoreError::InvalidInput(format!("invalid version: {v}")));
+        for v in [&req.version, &req.loader].into_iter().flatten() {
+            if !java::is_valid_version(v) {
+                return Err(CoreError::InvalidInput(format!("invalid version: {v}")));
+            }
         }
         let memory_mb = req.memory_mb.unwrap_or(if req.software.is_proxy() {
             DEFAULT_PROXY_MEMORY_MB
@@ -265,6 +279,7 @@ impl Engine {
         let settings = JavaSettings {
             software: req.software,
             version: req.version.clone(),
+            loader: req.loader.clone().filter(|_| req.software.is_mod_server()),
             server_name: name,
             memory_mb,
             ports,
@@ -313,16 +328,17 @@ impl Engine {
 
         // 1. resolve
         self.tasks.set_step(task_id, TaskStep::Resolve);
-        let release = java::resolve(client, s.software, s.version.as_deref()).await?;
+        let release = if s.software.is_mod_server() {
+            mod_loader::resolve(client, s.software, s.version.as_deref(), s.loader.as_deref()).await?
+        } else {
+            java::resolve(client, s.software, s.version.as_deref()).await?
+        };
         self.tasks.update(task_id, |t| t.detail = Some(release.label()));
         manifest.source.version = Some(release.version.clone());
         manifest.source.build = release.build.clone();
 
-        // 2–3. 서버 jar (캐시에 맞는 파일이 있으면 그대로)
-        let jar = self.java_jar(task_id, &release).await?;
-
-        // 자바 런타임 (없을 때만 받아 설치)
-        self.ensure_java_runtime(task_id, client, release.java_major).await?;
+        // 2–3. 서버 jar·로더 설치 파일 (캐시에 맞는 파일이 있으면 그대로)과 자바 런타임 (없을 때만 받아 설치)
+        let files = self.server_files_for(task_id, &release).await?;
         self.tasks.update(task_id, |t| {
             t.detail = Some(release.label());
             t.progress = None;
@@ -337,10 +353,7 @@ impl Engine {
         tokio::fs::create_dir_all(&server_dir)
             .await
             .map_err(|e| CoreError::io(&server_dir, e))?;
-        let target = server_dir.join("server.jar");
-        tokio::fs::copy(&jar, &target)
-            .await
-            .map_err(|e| CoreError::io(&target, e))?;
+        self.put_server_files(task_id, &release, &files, &server_dir).await?;
 
         // 5. configure
         self.tasks.set_step(task_id, TaskStep::Configure);
@@ -408,6 +421,54 @@ impl Engine {
         Ok(jar)
     }
 
+    /// 설치에 필요한 공식 파일을 캐시에 준비하고 자바 런타임을 설치한다 (서버 폴더는 건드리지 않는다)
+    pub(super) async fn server_files_for(&self, task_id: &str, release: &JavaRelease) -> CoreResult<ServerFiles> {
+        let main = self.java_jar(task_id, release).await?;
+        let vanilla = match &release.vanilla {
+            Some(v) => Some(self.java_jar(task_id, v).await?),
+            None => None,
+        };
+        self.ensure_java_runtime(task_id, http_client()?, release.java_major).await?;
+        Ok(ServerFiles { main, vanilla })
+    }
+
+    /// 준비한 파일로 서버 폴더에 서버 프로그램을 넣는다. 일반 서버는 `server.jar`를 바꿔 넣고,
+    /// 모드 서버는 (Fabric이면 바닐라 `server.jar`를 넣은 뒤) 로더 설치 파일을 실행한다.
+    pub(super) async fn put_server_files(
+        &self,
+        task_id: &str,
+        release: &JavaRelease,
+        files: &ServerFiles,
+        server_dir: &Path,
+    ) -> CoreResult<()> {
+        let jar = if release.software.is_mod_server() { files.vanilla.as_ref() } else { Some(&files.main) };
+        if let Some(jar) = jar {
+            // 옆에 복사한 뒤 이름을 바꿔 중간 상태를 남기지 않는다
+            let staged = server_dir.join("server.jar.new");
+            let target = server_dir.join("server.jar");
+            tokio::fs::copy(jar, &staged).await.map_err(|e| CoreError::io(&staged, e))?;
+            if let Err(e) = tokio::fs::rename(&staged, &target).await {
+                let _ = tokio::fs::remove_file(&staged).await;
+                return Err(CoreError::Conflict(format!(
+                    "server.jar is in use; close programs using it and try again ({e})"
+                )));
+            }
+        }
+        if !release.software.is_mod_server() {
+            return Ok(());
+        }
+        self.tasks.update(task_id, |t| {
+            t.detail = Some(release.label());
+            t.progress = None;
+        });
+        let home = java::java_home(&self.data_root.java_runtimes_dir(), release.java_major);
+        let loader = release.build.as_deref().unwrap_or_default();
+        mod_loader::run_installer(&java::java_executable(&home), &files.main, server_dir, release.software, &release.version, loader)
+            .await?;
+        let mods = server_dir.join("mods");
+        tokio::fs::create_dir_all(&mods).await.map_err(|e| CoreError::io(&mods, e))
+    }
+
     async fn verified(&self, path: &Path, release: &JavaRelease) -> CoreResult<bool> {
         let (p, hash, size) = (path.to_owned(), release.hash.clone(), release.size);
         blocking(move || java::file_matches(&p, &hash, size)).await
@@ -459,6 +520,14 @@ impl Engine {
         tracing::info!("installed Java runtime {} ({})", major, pkg.version);
         Ok(())
     }
+}
+
+/// 캐시에 준비한 공식 파일
+pub(super) struct ServerFiles {
+    /// 서버 jar, 모드 서버는 로더 설치 파일
+    main: std::path::PathBuf,
+    /// 모드 서버(Fabric)가 함께 쓰는 바닐라 서버 jar
+    vanilla: Option<std::path::PathBuf>,
 }
 
 /// 자바 서버의 런타임·메모리 상태 (관리 화면)
@@ -618,6 +687,7 @@ mod tests {
             name: "자바".into(),
             software,
             version: None,
+            loader: None,
             memory_mb: Some(1024),
             port: None,
             external: false,
@@ -671,6 +741,7 @@ mod tests {
         let s = JavaSettings {
             software: JavaSoftware::Paper,
             version: None,
+            loader: None,
             server_name: "도트 a\\b".into(),
             memory_mb: 1024,
             ports: (19_400, 19_401),

@@ -547,7 +547,7 @@ async fn update_keeps_world_settings_and_addons() {
     std::fs::write(f.server.join("allowlist.json"), b"[{\"name\":\"friend\"}]").unwrap();
 
     let who = Principal::LocalUi;
-    let to_v2 = || dse_core::UpdateInstance { version: Some("2.0.0".into()) };
+    let to_v2 = || dse_core::UpdateInstance { version: Some("2.0.0".into()), loader: None };
     // 실행 중에는 거부, 에이전트도 거부
     f.start().await;
     assert!(matches!(f.engine.update_instance(&who, &f.id, to_v2()), Err(CoreError::Conflict(_))));

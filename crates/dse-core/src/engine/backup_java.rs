@@ -5,11 +5,13 @@
 //! 압축·검증은 재개한 뒤에 한다.
 //!
 //! 서버 프로그램(`server.jar`과 서버가 그것으로 만든 `libraries/`·`versions/`·`cache/`)은 공식 출처에서 같은 빌드를
-//! 다시 받을 수 있으므로 기본으로 뺀다(복원 때 받는다).
+//! 다시 받을 수 있으므로 기본으로 뺀다(복원 때 받는다). 모드 서버는 로더 설치 파일이 만든 것(`libraries/`, Fabric의
+//! `fabric-server-launch.jar`·`.fabric/`, Forge의 `*-shim.jar`)도 빼고, 복원 때 같은 로더 판으로 다시 설치한다.
+//! `mods/`·`config/`·`defaultconfigs/`는 사용자 것이므로 늘 넣는다.
 
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -28,8 +30,31 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// `save-all flush`가 끝날 때까지 (큰 월드는 오래 걸린다)
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// 서버 프로그램 파일 (뺄 때). 서버가 `server.jar`로 다시 만든다.
-const SOFTWARE_DIRS: [&str; 4] = ["libraries/", "versions/", "cache/", "plugins/.paper-remapped/"];
+/// 서버 프로그램 파일 (뺄 때). 서버가 `server.jar`로 (모드 서버는 로더 설치 파일이) 다시 만든다.
+const SOFTWARE_DIRS: [&str; 5] = ["libraries/", "versions/", "cache/", "plugins/.paper-remapped/", ".fabric/"];
+
+/// 서버 폴더 기준 경로가 다시 받을 수 있는 서버 프로그램인지
+fn is_software_file(rel: &str) -> bool {
+    let top_level = !rel.contains('/');
+    rel == "server.jar"
+        || rel == "fabric-server-launch.jar"
+        // Forge 1.21 이후의 시작용 jar (`forge-26.3-66.1.9-shim.jar`)
+        || (top_level && rel.starts_with("forge-") && rel.ends_with("-shim.jar"))
+        || SOFTWARE_DIRS.iter().any(|d| rel.starts_with(d))
+}
+
+/// 서버 프로그램이 서버 폴더에 다 있는지 (없으면 복원 때 공식 출처에서 채운다)
+pub(super) fn software_present(source: &Source, server_dir: &Path) -> bool {
+    let software = source.software.unwrap_or(JavaSoftware::Vanilla);
+    if !software.is_mod_server() {
+        return server_dir.join("server.jar").is_file();
+    }
+    let (Some(version), Some(loader)) = (source.version.as_deref(), source.build.as_deref()) else {
+        return false;
+    };
+    let launch = server_dir.join(crate::provision::mod_loader::launch_file(software, version, loader));
+    launch.is_file() && (software != JavaSoftware::Fabric || server_dir.join("server.jar").is_file())
+}
 
 /// 백업할 자바 서버의 정보
 #[derive(Debug, Clone)]
@@ -194,7 +219,7 @@ pub(super) fn plan_java_sources(
         if held.is_some() && world_prefixes.iter().any(|p| rel.starts_with(p.as_str())) {
             return Ok(false);
         }
-        if plan.exclude_software && (rel == "server.jar" || SOFTWARE_DIRS.iter().any(|d| rel.starts_with(d))) {
+        if plan.exclude_software && is_software_file(rel) {
             excluded += 1;
             return Ok(false);
         }
@@ -238,22 +263,24 @@ pub(super) fn plan_java_sources(
 }
 
 /// 백업에서 뺀 서버 프로그램을 채운다: 캐시의 같은 jar, 없으면 공식 출처에서 같은 빌드를 받아 해시를 확인한다.
-/// 반환: 서버 폴더에 넣은 jar 경로
+/// 모드 서버는 같은 로더 판의 설치 파일을 다시 실행한다 (자바 런타임도 이때 설치한다).
 pub(super) async fn restore_server_jar(
     engine: &super::Engine,
     task_id: &str,
     source: &Source,
     server_dir: &Path,
-) -> CoreResult<PathBuf> {
+) -> CoreResult<()> {
     let software = source.software.unwrap_or(JavaSoftware::Vanilla);
     let version = source.version.as_deref().ok_or_else(|| CoreError::InvalidInput(
         "the backup does not say which server version it needs".into(),
     ))?;
+    if software.is_mod_server() && source.build.is_none() {
+        return Err(CoreError::InvalidInput("the backup does not say which loader version it needs".into()));
+    }
     let release = java::resolve_exact(crate::provision::http_client()?, software, version, source.build.as_deref()).await?;
-    let jar = engine.java_jar(task_id, &release).await?;
-    let target = server_dir.join("server.jar");
-    tokio::fs::copy(&jar, &target).await.map_err(|e| CoreError::io(&target, e))?;
-    Ok(target)
+    let files = engine.server_files_for(task_id, &release).await?;
+    engine.tasks.set_step(task_id, crate::task::TaskStep::Install);
+    engine.put_server_files(task_id, &release, &files, server_dir).await
 }
 
 async fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> CoreResult<T> + Send + 'static) -> CoreResult<T> {
@@ -279,6 +306,16 @@ mod tests {
     }
 
     #[test]
+    fn software_files_are_recognized() {
+        for rel in ["server.jar", "fabric-server-launch.jar", "forge-26.3-66.1.9-shim.jar", "libraries/a.jar", ".fabric/remap/x.jar"] {
+            assert!(is_software_file(rel), "{rel}");
+        }
+        for rel in ["mods/forge-26.3-66.1.9-shim.jar", "mods/a.jar", "config/x.toml", "defaultconfigs/y.toml", "world/level.dat"] {
+            assert!(!is_software_file(rel), "{rel}");
+        }
+    }
+
+    #[test]
     fn plan_finds_worlds_and_software() {
         let dir = tempfile::tempdir().unwrap();
         let server = dir.path().join("server");
@@ -296,6 +333,13 @@ mod tests {
         assert_eq!(plan.worlds, ["w", "w_nether"]);
         assert!(plan.exclude_software);
         assert_eq!(plan.jar_name.as_deref(), Some("paper-26.3-263.jar"));
+        assert!(software_present(&source, &server) == server.join("server.jar").is_file());
+        let fabric = Source { software: Some(JavaSoftware::Fabric), build: Some("0.20.1".into()), ..source.clone() };
+        assert!(!software_present(&fabric, &server));
+        std::fs::write(server.join("server.jar"), b"x").unwrap();
+        std::fs::write(server.join("fabric-server-launch.jar"), b"x").unwrap();
+        assert!(software_present(&fabric, &server));
+        assert_eq!(JavaBackupPlan::new(&server, None, &fabric, false).jar_name.as_deref(), Some("fabric-26.3-0.20.1-installer.jar"));
         let proxy = JavaBackupPlan::new(&server, None, &source, true);
         assert!(proxy.worlds.is_empty());
         assert!(!proxy.exclude_software);
