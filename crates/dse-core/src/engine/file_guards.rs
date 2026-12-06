@@ -150,10 +150,14 @@ impl Engine {
                     });
                 }
             }
-            "velocity.toml" if in_network => {
-                out.push(Guard::locked(&["player-info-forwarding-mode"], NETWORK));
-                out.push(Guard::locked(&["forwarding-secret-file"], NETWORK));
-                out.push(Guard::locked(&["servers"], NETWORK));
+            "velocity.toml" => {
+                // 엔진이 --port로 띄우고 시작할 때마다 bind 포트를 맞춘다
+                out.push(Guard::locked(&["bind"], "외부 접속 화면 (포트는 엔진이 맞춰요)"));
+                if in_network {
+                    out.push(Guard::locked(&["player-info-forwarding-mode"], NETWORK));
+                    out.push(Guard::locked(&["forwarding-secret-file"], NETWORK));
+                    out.push(Guard::locked(&["servers"], NETWORK));
+                }
             }
             "plugins/Geyser-Velocity/config.yml" if software == Some(JavaSoftware::Velocity) => {
                 out.push(Guard::locked(&["bedrock", "port"], "외부 접속 화면 (포트를 엔진이 맞춰요)"));

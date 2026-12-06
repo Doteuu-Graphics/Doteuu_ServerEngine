@@ -243,6 +243,23 @@ impl Engine {
             })
             .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?;
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
+        // Velocity: 파일의 bind 포트도 실제로 쓰는 포트로 (bind를 따르는 플러그인을 위해, 실패해도 시작한다)
+        if software == JavaSoftware::Velocity
+            && let Some(port) = java.as_ref().and_then(|j| j.port)
+        {
+            let path = server_dir.join("velocity.toml");
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                match crate::provision::network::velocity_bind(&text, port) {
+                    Ok(Some(next)) => {
+                        if let Err(e) = crate::util::write_atomic(&path, next.as_bytes()) {
+                            tracing::warn!("velocity.toml bind for {id} was not updated: {e}");
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("velocity.toml bind for {id} was not updated: {e}"),
+                }
+            }
+        }
         match kind {
             ServerKind::Bedrock => {
                 let platform = BedrockPlatform::current().ok_or_else(|| {

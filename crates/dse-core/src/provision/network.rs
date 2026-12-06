@@ -62,6 +62,29 @@ pub fn velocity_link(text: &str, servers: &[(String, u16)], first: &str) -> Core
     Ok(doc.to_string())
 }
 
+/// `velocity.toml`의 `bind`가 실제로 쓰는 포트(`--port`)를 가리키게 한다. 주소 부분은 그대로 둔다.
+/// 엔진은 Velocity를 `--port`로 띄우지만, `bind`를 읽는 플러그인(예: Simple Voice Chat의 `port=-1`)은
+/// 파일에 남은 옛 포트(기본 25565)를 따라가므로 파일도 맞춘다. 이미 맞으면 `None`.
+pub fn velocity_bind(text: &str, port: u16) -> CoreResult<Option<String>> {
+    let file = "velocity.toml";
+    let mut doc: DocumentMut = text.parse().map_err(|e| invalid(file, e))?;
+    let current = doc.get("bind").and_then(Item::as_str).unwrap_or("");
+    let host = match current.rsplit_once(':') {
+        Some((h, _)) if !h.is_empty() => h.to_owned(),
+        _ => "0.0.0.0".to_owned(),
+    };
+    let want = format!("{host}:{port}");
+    if current == want {
+        return Ok(None);
+    }
+    let decor = doc.get("bind").and_then(Item::as_value).map(|v| v.decor().clone());
+    doc["bind"] = value(want);
+    if let (Some(d), Some(v)) = (decor, doc.get_mut("bind").and_then(Item::as_value_mut)) {
+        *v.decor_mut() = d;
+    }
+    Ok(Some(doc.to_string()))
+}
+
 /// 들여쓰기 블록 YAML에서 `path`의 스칼라 값을 바꾼다. 서버가 만든 설정 파일(블록 매핑, 공백 들여쓰기)만 다룬다.
 /// 경로를 찾지 못하면 오류 — 형식이 바뀐 새 버전이면 고치지 않고 알린다.
 pub fn yaml_set(text: &str, path: &[&str], new_value: &str, file: &str) -> CoreResult<String> {
@@ -218,6 +241,20 @@ pub async fn resolve_geyser(client: &reqwest::Client, project: &str) -> CoreResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn velocity_bind_follows_the_real_port() {
+        let text = "# Config version. Do not change this\nconfig-version = \"2.9\"\n\n# What port should the proxy be bound to?\nbind = \"0.0.0.0:25565\"\n\nmotd = \"x\"\n";
+        let next = velocity_bind(text, 19132).unwrap().unwrap();
+        assert!(next.contains("bind = \"0.0.0.0:19132\""), "{next}");
+        assert!(next.contains("# What port should the proxy be bound to?\nbind"), "{next}");
+        assert!(next.contains("motd = \"x\""));
+        assert_eq!(velocity_bind(&next, 19132).unwrap(), None);
+        let v6 = velocity_bind("bind = \"[::]:25577\"\n", 19400).unwrap().unwrap();
+        assert!(v6.contains("\"[::]:19400\""), "{v6}");
+        let none = velocity_bind("motd = \"x\"\n", 19400).unwrap().unwrap();
+        assert!(none.contains("bind = \"0.0.0.0:19400\""), "{none}");
+    }
 
     #[test]
     fn reads_the_geyser_port_back() {
