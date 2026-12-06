@@ -61,7 +61,17 @@
     if (parts.length === 1) return '';
     if (parts[0] === 'plugins' && parts.length > 2) return `plugins/${parts[1]}`;
     if (parts[0] === 'config' && parts.length > 2) return `config/${parts[1]}`;
+    if (parts[1] === 'serverconfig') return `${parts[0]}/serverconfig`;
     return parts[0];
+  }
+
+  /** 묶음 제목 (Forge·NeoForge 설정 폴더는 무엇인지 알려 준다) */
+  function groupTitle(key: string): string {
+    if (key === '') return '서버 폴더';
+    if (key.startsWith('plugins/')) return key.slice(8);
+    if (key === 'defaultconfigs') return '새 월드 기본 모드 설정 (defaultconfigs)';
+    if (key.endsWith('/serverconfig')) return `지금 월드의 모드 설정 (${key})`;
+    return key;
   }
 
   let groups = $derived.by(() => {
@@ -74,7 +84,7 @@
       const noise = rest.split('/').slice(0, -1).some((d) => NOISE.test(d));
       let g = map.get(key);
       if (!g) {
-        g = { key, title: key === '' ? '서버 폴더' : key.startsWith('plugins/') ? key.slice(8) : key, items: [] };
+        g = { key, title: groupTitle(key), items: [] };
         map.set(key, g);
       }
       g.items.push({ entry, rest, noise });

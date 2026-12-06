@@ -285,6 +285,8 @@ pub struct ServerManifest {
     pub version: String,
     pub minecraft_version: String,
     pub software: Option<String>,
+    /// 모드 로더 (`fabric`·`forge`·`neoforge`, 판) — §5.1 `loader`, `software: fabric`도 여기에 들어온다
+    pub loader: Option<(String, Option<String>)>,
     pub files: Vec<FileEntry>,
     pub managed: Vec<String>,
     pub protected: Vec<String>,
@@ -385,8 +387,13 @@ pub fn reserved(path: &str, software: JavaSoftware) -> Option<&'static str> {
     if pattern_matches("dse-*", path)
         || pattern_matches("plugins/.paper-remapped", path)
         || pattern_matches("cache", path)
+        || pattern_matches(".fabric", path)
     {
         return Some("managed by the engine or the server itself");
+    }
+    // 모드 로더 설치 파일이 만드는 시작 파일 (엔진이 메모리·인자를 정한다)
+    if ["run.bat", "run.sh", "user_jvm_args.txt"].iter().any(|p| pattern_matches(p, path)) {
+        return Some("the engine starts the server with its own settings");
     }
     match software {
         JavaSoftware::Velocity => {
@@ -443,19 +450,47 @@ pub fn parse_server_manifest(
         .ok_or_else(|| bad("id is missing"))?
         .to_owned();
     let declared = v["software"]["name"].as_str().map(str::to_owned);
+    if let Some(d) = declared.as_deref()
+        && !["vanilla", "paper", "purpur", "velocity", "fabric"].contains(&d)
+    {
+        return Err(bad(format!("unknown server software {d}")));
+    }
+    // §5.1 loader, §5.4 `software: fabric`은 `loader: fabric`과 같은 뜻
+    let loader = match (&v["loader"], declared.as_deref()) {
+        (l, _) if l.is_object() => {
+            let kind = l["type"].as_str().ok_or_else(|| bad("loader.type is missing"))?;
+            if !["fabric", "quilt", "forge", "neoforge"].contains(&kind) {
+                return Err(bad(format!("unknown mod loader {kind}")));
+            }
+            let version = l["version"].as_str().map(str::to_owned);
+            if let Some(d) = declared.as_deref()
+                && d != "vanilla"
+                && d != kind
+            {
+                return Err(bad(format!("software {d} and loader {kind} disagree")));
+            }
+            if declared.as_deref() == Some("fabric")
+                && let (Some(a), Some(b)) = (v["software"]["version"].as_str(), version.as_deref())
+                && a != b
+            {
+                return Err(bad("software and loader name different Fabric versions"));
+            }
+            Some((kind.to_owned(), version))
+        }
+        (_, Some("fabric")) => Some(("fabric".to_owned(), v["software"]["version"].as_str().map(str::to_owned))),
+        _ => None,
+    };
     let ours = software.as_str();
-    match declared.as_deref() {
-        None if software == JavaSoftware::Vanilla => {}
-        Some(d) if d == ours => {}
-        Some(d) if !["vanilla", "paper", "purpur", "velocity", "fabric"].contains(&d) => {
-            return Err(bad(format!("unknown server software {d}")));
-        }
-        other => {
-            return Err(bad(format!(
-                "this manifest is for {} but this server runs {ours}",
-                other.unwrap_or("vanilla")
-            )));
-        }
+    let theirs = match (&loader, declared.as_deref()) {
+        (Some((kind, _)), _) => kind.as_str(),
+        (None, Some(d)) => d,
+        (None, None) => "vanilla",
+    };
+    if theirs == "quilt" {
+        return Err(CoreError::Unsupported("Quilt servers are not supported yet".into()));
+    }
+    if theirs != ours {
+        return Err(bad(format!("this manifest is for {theirs} but this server runs {ours}")));
     }
     let list = |key: &str| -> CoreResult<Vec<String>> {
         let mut out = Vec::new();
@@ -547,6 +582,7 @@ pub fn parse_server_manifest(
         version: v["version"].as_str().unwrap_or("").to_owned(),
         minecraft_version: v["minecraft"]["version"].as_str().unwrap_or("").to_owned(),
         software: declared,
+        loader,
         files,
         managed,
         protected,
@@ -859,10 +895,11 @@ pub fn cache_name(r: &Reference) -> String {
     r.key().replace(':', "-")
 }
 
-/// 경고: 게임 버전이 다르다 등 (적용은 막지 않음)
+/// 경고: 게임 버전·로더 판이 다르다 등 (적용은 막지 않음). `instance_build`는 모드 서버의 로더 판.
 pub fn warnings(
     m: &ServerManifest,
     instance_version: Option<&str>,
+    instance_build: Option<&str>,
     software: JavaSoftware,
 ) -> Vec<String> {
     let mut out = Vec::new();
@@ -874,6 +911,15 @@ pub fn warnings(
         out.push(format!(
             "명세는 마인크래프트 {}용인데 이 서버는 {v}예요. 서버 업데이트는 직접 하세요.",
             m.minecraft_version
+        ));
+    }
+    if software.is_mod_server()
+        && let Some((kind, Some(wanted))) = &m.loader
+        && let Some(have) = instance_build
+        && wanted != have
+    {
+        out.push(format!(
+            "명세는 {kind} {wanted}용인데 이 서버는 {have}예요. 로더 판은 서버 버전 화면에서 바꿔요."
         ));
     }
     out
@@ -940,6 +986,39 @@ mod tests {
             sha(bytes),
             sha(bytes)
         )
+    }
+
+    #[test]
+    fn mod_servers_take_manifests_for_their_loader() {
+        let with = |software: &str, loader: &str| {
+            format!(
+                r#"{{"format":"dot.server-manifest","schemaVersion":1,"id":"modded","version":"1","minecraft":{{"edition":"java","version":"26.3"}}{software}{loader},"managedDirectories":["mods"],"files":[{}]}}"#,
+                file("mods/a.jar", b"a", "")
+            )
+        };
+        let neo = with("", r#","loader":{"type":"neoforge","version":"26.3.0.119"}"#);
+        let m = parse_server_manifest(neo.as_bytes(), &base(), JavaSoftware::NeoForge).unwrap();
+        assert_eq!(m.loader, Some(("neoforge".into(), Some("26.3.0.119".into()))));
+        assert_eq!(m.managed, ["mods"]);
+        assert!(parse_server_manifest(neo.as_bytes(), &base(), JavaSoftware::Forge).is_err());
+        assert!(parse_server_manifest(neo.as_bytes(), &base(), JavaSoftware::Vanilla).is_err());
+        // 로더 판이 다르면 경고만
+        assert!(warnings(&m, Some("26.3"), Some("26.3.0.119"), JavaSoftware::NeoForge).is_empty());
+        assert_eq!(warnings(&m, Some("26.3"), Some("26.3.0.2"), JavaSoftware::NeoForge).len(), 1);
+        // `software: fabric`은 `loader: fabric`과 같고, 둘 다 있으면 판이 같아야 한다
+        let fabric = with(r#","software":{"name":"fabric","version":"0.20.1"}"#, "");
+        assert!(parse_server_manifest(fabric.as_bytes(), &base(), JavaSoftware::Fabric).is_ok());
+        assert!(parse_server_manifest(fabric.as_bytes(), &base(), JavaSoftware::Paper).is_err());
+        let both = with(r#","software":{"name":"fabric","version":"0.20.1"}"#, r#","loader":{"type":"fabric","version":"0.19.0"}"#);
+        assert!(parse_server_manifest(both.as_bytes(), &base(), JavaSoftware::Fabric).is_err());
+        let quilt = with("", r#","loader":{"type":"quilt","version":"1"}"#);
+        assert!(matches!(parse_server_manifest(quilt.as_bytes(), &base(), JavaSoftware::Fabric), Err(CoreError::Unsupported(_))));
+        // 로더가 만드는 시작 파일은 나르지 않는다
+        for path in ["run.bat", "user_jvm_args.txt", "fabric-server-launch.jar", ".fabric/remap/x.jar", "libraries/a.jar"] {
+            assert!(reserved(path, JavaSoftware::Forge).is_some(), "{path}");
+        }
+        assert!(reserved("defaultconfigs/create-server.toml", JavaSoftware::Forge).is_none());
+        assert!(reserved("config/sodium.json", JavaSoftware::Fabric).is_none());
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! 서버 설정 파일 편집기 (운영 로드맵 R2·R6)
 //!
 //! 플러그인·서버 설정(`plugins/…`, `config/…`, 서버 폴더 바로 아래 설정 파일) 가운데 **글자 파일만** 보여 주고 고친다.
+//! Forge·NeoForge 모드의 서버 설정(`defaultconfigs/…` = 새 월드에 복사되는 기본값, `<월드>/serverconfig/…` = 지금
+//! 월드의 값)도 다룬다. 월드 폴더의 다른 파일은 보이지 않는다.
 //! - 비밀 파일(`*.pem`, `forwarding.secret` 등)은 목록에도 없다.
 //! - `server.properties`는 서버 설정 화면이, `eula.txt`·권한·월드 파일은 다른 화면이 다룬다.
 //! - 엔진이 맞추는 값(네트워크 전달 설정, 공유 DB 접속 등)은 바꿀 수 없고 비밀값은 가려서 보낸다 (`file_guards`).
@@ -154,6 +156,17 @@ pub struct NewServerFile {
     pub path: String,
 }
 
+/// 설정 파일을 찾는 폴더 아래인지: `plugins`(Paper가 만드는 `.paper-remapped` 제외), `config`,
+/// Forge·NeoForge의 `defaultconfigs`와 `<월드>/serverconfig`
+fn settings_area(path: &str) -> bool {
+    let mut parts = path.split('/');
+    match parts.next().unwrap_or("") {
+        "plugins" => !path.starts_with("plugins/.paper-remapped"),
+        "config" | "defaultconfigs" => true,
+        _ => parts.next() == Some("serverconfig"),
+    }
+}
+
 /// 목록에 보여도 되는 경로인지 (비밀·다른 화면·글자 파일 아님 제외)
 pub(super) fn editable(path: &str) -> bool {
     if !is_safe_relative(path) || path.len() > 512 {
@@ -167,9 +180,8 @@ pub(super) fn editable(path: &str) -> bool {
     if !TEXT_EXTENSIONS.contains(&ext.as_str()) {
         return false;
     }
-    let first = path.split('/').next().unwrap_or("");
-    // 서버 폴더 바로 아래 파일, plugins·config 아래만 (월드·로그·라이브러리는 아니다)
-    !path.contains('/') || matches!(first, "plugins" | "config") && !path.starts_with("plugins/.paper-remapped/")
+    // 서버 폴더 바로 아래 파일과 설정 폴더 아래만 (월드·로그·라이브러리는 아니다)
+    !path.contains('/') || settings_area(path)
 }
 
 /// yml·yaml·toml·json·mcmeta의 문법을 검사한다. 다른 형식은 검사하지 않는다.
@@ -303,9 +315,11 @@ fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<(String, u64)>) {
             continue;
         }
         if kind.is_dir() {
-            let first = path.split('/').next().unwrap_or("");
-            if matches!(first, "plugins" | "config") && !path.starts_with("plugins/.paper-remapped") {
+            if settings_area(&path) {
                 walk(root, &path, depth + 1, out);
+            } else if rel.is_empty() && root.join(&path).join("serverconfig").is_dir() {
+                // 월드 폴더는 serverconfig만 들여다본다
+                walk(root, &format!("{path}/serverconfig"), depth + 2, out);
             }
         } else if editable(&path)
             && let Ok(meta) = e.metadata()
@@ -666,8 +680,41 @@ mod tests {
     }
 
     #[test]
+    fn mod_server_config_folders_are_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (path, text) in [
+            ("defaultconfigs/create-server.toml", "a = 1
+"),
+            ("world/serverconfig/forge-server.toml", "b = 2
+"),
+            ("world/level.dat", "x"),
+            ("world/data/raids.json", "{}"),
+            ("config/sodium.json", "{}"),
+            ("mods/a.jar", "x"),
+        ] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        let mut found = Vec::new();
+        walk(root, "", 0, &mut found);
+        let paths: Vec<_> = found.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["config/sodium.json", "defaultconfigs/create-server.toml", "world/serverconfig/forge-server.toml"]);
+    }
+
+    #[test]
     fn only_settings_text_files_are_editable() {
-        for ok in ["bukkit.yml", "plugins/LuckPerms/config.yml", "config/paper-world-defaults.yml", "plugins/Shop/shops.json", "velocity.toml", "config/paper-global.yml"] {
+        for ok in [
+            "bukkit.yml",
+            "plugins/LuckPerms/config.yml",
+            "config/paper-world-defaults.yml",
+            "plugins/Shop/shops.json",
+            "velocity.toml",
+            "config/paper-global.yml",
+            "defaultconfigs/create-server.toml",
+            "world/serverconfig/forge-server.toml",
+            "survival/serverconfig/sub/x.toml",
+        ] {
             assert!(editable(ok), "{ok}");
         }
         for no in [
@@ -682,6 +729,10 @@ mod tests {
             "plugins/../server.properties",
             "plugins/.paper-remapped/x.yml",
             ".env",
+            "world/data/raids.json",
+            "world/serverconfig.toml",
+            "mods/a.toml",
+            "libraries/x.json",
         ] {
             assert!(!editable(no), "{no}");
         }

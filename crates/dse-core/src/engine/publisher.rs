@@ -129,13 +129,15 @@ fn check_https(url: &str) -> CoreResult<Url> {
 }
 
 impl Engine {
-    fn manifest_software(&self, id: &InstanceId) -> CoreResult<(JavaSoftware, Option<String>)> {
+    /// (서버 종류, 게임 버전, 빌드 — 모드 서버는 로더 판)
+    fn manifest_software(&self, id: &InstanceId) -> CoreResult<(JavaSoftware, Option<String>, Option<String>)> {
         let source = self.java_source(id).ok_or_else(|| {
             CoreError::Unsupported("Bedrock servers cannot apply manifests yet".into())
         })?;
         Ok((
             source.software.unwrap_or(JavaSoftware::Vanilla),
             source.version,
+            source.build,
         ))
     }
 
@@ -239,7 +241,7 @@ impl Engine {
         id: &InstanceId,
     ) -> CoreResult<(PublisherLink, ServerManifest, Reference)> {
         let link = self.publisher_link(id)?;
-        let (software, _) = self.manifest_software(id)?;
+        let (software, _, _) = self.manifest_software(id)?;
         let base = check_https(&link.distribution)?;
         let dist = fetch_limited(&link.distribution, manifest::MAX_DISTRIBUTION).await?;
         let servers = manifest::parse_distribution(&dist, &base)?;
@@ -282,7 +284,7 @@ impl Engine {
     ) -> CoreResult<ManifestCheck> {
         authorize(who, Access::Admin)?;
         let (link, m, r) = self.load_manifest(id).await?;
-        let (software, version) = self.manifest_software(id)?;
+        let (software, version, build) = self.manifest_software(id)?;
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
         let state = self.read_state(id);
         let p: Plan = manifest::plan(&server_dir, &state, &m);
@@ -292,7 +294,7 @@ impl Engine {
                 && p.fetch.is_empty()
                 && p.remove.is_empty(),
             unknown_hosts: manifest::unknown_hosts(&p.fetch, &link.trusted_hosts),
-            warnings: manifest::warnings(&m, version.as_deref(), software),
+            warnings: manifest::warnings(&m, version.as_deref(), build.as_deref(), software),
             fetch: p.fetch.iter().map(planned).collect(),
             keep: p.keep,
             remove: p.remove,
