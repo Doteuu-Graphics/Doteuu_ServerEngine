@@ -9,6 +9,7 @@
   import BackupEncryptionPanel from './BackupEncryptionPanel.svelte';
   import GoogleDrivePanel from './GoogleDrivePanel.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
+  import JavaRuntimesPanel from './JavaRuntimesPanel.svelte';
   import DatabaseSettings from './DatabaseSettings.svelte';
 
   let { section }: { section: SettingsSection } = $props();
@@ -147,6 +148,7 @@
         {/if}
       </dl>
     </section>
+    <JavaRuntimesPanel />
   {/if}
 </section>
 

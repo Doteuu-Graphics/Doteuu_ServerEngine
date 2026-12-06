@@ -34,6 +34,7 @@ mod update_java;
 mod world;
 mod world_reset;
 mod app_update;
+mod runtimes;
 mod restart_schedule;
 mod server_files;
 mod plugin_store;
@@ -72,6 +73,7 @@ pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use app_update::{AppExit, AppUpdateView, UpdateAppUpdate};
+pub use runtimes::InstalledRuntime;
 pub use server_files::{
     CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SaveServerFile, ServerFile, ServerFileEntry, SiblingSave,
     SyntaxProblem,

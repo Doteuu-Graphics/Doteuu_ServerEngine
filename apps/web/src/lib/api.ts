@@ -1077,6 +1077,14 @@ export type EngineEvent =
   | { type: 'world'; instanceId: string; snapshot: WorldSnapshot }
   | { type: 'appUpdate'; latest: string | null };
 
+/** 설치된 자바 런타임 (설정 › 정보) */
+export interface InstalledRuntime {
+  major: number;
+  version: string | null;
+  bytes: number;
+  usedBy: string[];
+}
+
 /** 엔진 자체 업데이트 (GitHub 릴리스) */
 export interface ReleaseAsset {
   id: number;
@@ -1288,6 +1296,8 @@ export const api = {
   diagnoseNetwork: () => post<NetworkDiagnosis>('/network/diagnose'),
   uiPreferences: () => request<UiPreferences>('/ui/preferences'),
   appUpdate: () => request<AppUpdate>('/app/update'),
+  javaRuntimes: () => request<InstalledRuntime[]>('/runtimes/java'),
+  removeJavaRuntime: (major: number) => request<InstalledRuntime[]>(`/runtimes/java/${major}`, { method: 'DELETE' }),
   checkAppUpdate: () => post<AppUpdate>('/app/update/check'),
   setAppUpdate: (body: { autoCheck?: boolean; prerelease?: boolean; token?: string }) => put<AppUpdate>('/app/update', body),
   installAppUpdate: () => post<AppUpdate>('/app/update/install'),

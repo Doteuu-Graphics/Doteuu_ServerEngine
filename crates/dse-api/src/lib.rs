@@ -196,6 +196,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/external", get(external_status).put(configure_external))
         .route("/ui/preferences", get(ui_preferences).put(update_ui_preferences))
         .route("/app/update", get(app_update).put(update_app_update))
+        .route("/runtimes/java", get(java_runtimes))
+        .route("/runtimes/java/{major}", axum::routing::delete(remove_java_runtime))
         .route("/app/update/check", post(check_app_update))
         .route("/app/update/install", post(install_app_update))
         .route("/tasks/{id}", get(get_task))
@@ -354,6 +356,21 @@ async fn update_network_settings(
     Json(body): Json<UpdateNetworkSettings>,
 ) -> ApiResult<Json<NetworkSettings>> {
     Ok(Json(state.engine.update_network_settings(&who, body)?))
+}
+
+async fn java_runtimes(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<Vec<dse_core::InstalledRuntime>>> {
+    Ok(Json(state.engine.java_runtimes(&who)?))
+}
+
+async fn remove_java_runtime(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(major): Path<u32>,
+) -> ApiResult<Json<Vec<dse_core::InstalledRuntime>>> {
+    Ok(Json(state.engine.remove_java_runtime(&who, major)?))
 }
 
 async fn app_update(
