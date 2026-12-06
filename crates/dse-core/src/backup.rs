@@ -107,7 +107,13 @@ pub struct BackupManifest {
     /// 원본 파일 크기 합
     pub total_bytes: u64,
     pub files: Vec<BackupFile>,
+    /// 함께 넣은 공유 데이터베이스 덤프 (`dse-database/<이름>.sql`). 형식 1에 나중에 더한 값
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
 }
+
+/// 백업 안에서 데이터베이스 덤프를 두는 폴더. 복원할 때 서버 폴더에는 남기지 않는다
+pub const DATABASE_DIR: &str = "dse-database";
 
 /// 백업에 넣을 파일 하나
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -585,6 +591,7 @@ mod tests {
             paused_ms: None,
             total_bytes: 0,
             files: Vec::new(),
+            database: None,
         }
     }
 
@@ -599,6 +606,19 @@ mod tests {
         fs::write(dir.join("server.properties"), "level-name=월드\n").unwrap();
         fs::write(dir.join("worlds/월드/db/000005.ldb"), vec![9u8; 300_000]).unwrap();
         fs::write(dir.join("worlds/월드/level.dat"), b"level").unwrap();
+    }
+
+    #[test]
+    fn database_dump_is_optional_in_the_manifest() {
+        let mut m = manifest();
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(!text.contains("database"));
+        let back: BackupManifest = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.database, None);
+        m.database = Some("srv_x".into());
+        let back: BackupManifest = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back.database.as_deref(), Some("srv_x"));
+        assert!(is_safe_relative(&format!("{DATABASE_DIR}/srv_x.sql")));
     }
 
     #[test]

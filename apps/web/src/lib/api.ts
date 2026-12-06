@@ -586,7 +586,8 @@ export type TaskStep =
   | 'upload'
   | 'decrypt'
   | 'countdown'
-  | 'stopServer';
+  | 'stopServer'
+  | 'database';
 
 export interface TaskInfo {
   id: string;
@@ -615,6 +616,8 @@ export interface BackupEntry {
   /** 원본 파일 크기 합 */
   contentBytes: number;
   pausedMs: number | null;
+  /** 함께 넣은 공유 데이터베이스 이름 (`srv_…` 서버 하나, `net_…` 네트워크) */
+  database: string | null;
 }
 
 export interface UpdateCheck {
@@ -1226,7 +1229,7 @@ export const api = {
   restoreBackup: (
     i: string,
     name: string,
-    body: { target: 'newServer' | 'overwrite'; name?: string; acceptEula: boolean },
+    body: { target: 'newServer' | 'overwrite'; name?: string; acceptEula: boolean; restoreDatabase?: boolean },
   ) => post<TaskInfo>(`/instances/${id(i)}/backups/${id(name)}/restore`, body),
   players: (i: string) => request<PlayersView>(`/instances/${id(i)}/players`),
   setAllowlisted: (i: string, body: { name: string; allowed: boolean }) =>

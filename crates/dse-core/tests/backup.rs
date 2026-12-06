@@ -246,7 +246,7 @@ impl Fixture {
             &Principal::LocalUi,
             &self.id,
             name,
-            RestoreBackup { target, name: None, accept_eula: true },
+            RestoreBackup { target, name: None, accept_eula: true, restore_database: false },
         )
     }
 
@@ -327,13 +327,13 @@ async fn restore_as_new_server_leaves_the_original_alone() {
     let name = f.backup_done().await;
 
     // 사람의 EULA 동의가 필요하고, 에이전트는 할 수 없다
-    let no_eula = RestoreBackup { target: RestoreTarget::NewServer, name: None, accept_eula: false };
+    let no_eula = RestoreBackup { target: RestoreTarget::NewServer, name: None, accept_eula: false, restore_database: false };
     assert!(matches!(
         f.engine.restore_backup(&Principal::LocalUi, &f.id, &name, no_eula),
         Err(CoreError::InvalidInput(_))
     ));
     let agent = Principal::Agent { token_id: "t".into() };
-    let req = RestoreBackup { target: RestoreTarget::NewServer, name: None, accept_eula: true };
+    let req = RestoreBackup { target: RestoreTarget::NewServer, name: None, accept_eula: true, restore_database: false };
     assert!(matches!(
         f.engine.restore_backup(&agent, &f.id, &name, req),
         Err(CoreError::PermissionDenied)

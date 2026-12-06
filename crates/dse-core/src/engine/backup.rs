@@ -22,7 +22,7 @@ use crate::{
     CoreError, CoreResult, ENGINE_VERSION, InstanceId, Principal,
     authz::{Access, authorize},
     backup::{
-        self, BACKUP_EXT, BackupInstance, BackupManifest, BackupMode, BackupReason, FORMAT_VERSION,
+        self, BACKUP_EXT, BackupInstance, BackupManifest, BackupMode, BackupReason, DATABASE_DIR, FORMAT_VERSION,
         OfficialFiles, ServerSoftware, SourceFile,
     },
     instance::{Channel, INSTANCE_FILE, SERVER_DIR, SourceType},
@@ -65,6 +65,8 @@ pub struct BackupEntry {
     /// 원본 파일 크기 합
     pub content_bytes: u64,
     pub paused_ms: Option<u64>,
+    /// 함께 넣은 공유 데이터베이스 이름
+    pub database: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -280,6 +282,7 @@ impl Engine {
         let name = unique_name(&dir, &stamp);
         let staging = dir.join(format!("{PARTIAL_PREFIX}{name}.files"));
         let partial = dir.join(format!("{PARTIAL_PREFIX}{name}"));
+        let db_dump = dir.join(format!("{PARTIAL_PREFIX}{name}.sql"));
         let done = dir.join(&name);
 
         let header = {
@@ -307,6 +310,7 @@ impl Engine {
                 paused_ms: None,
                 total_bytes: 0,
                 files: Vec::new(),
+                database: None,
             }
         };
         let official = if req.include_server_software { None } else { self.official_archive(id) };
@@ -325,10 +329,20 @@ impl Engine {
                 };
                 self.tasks.set_step(task_id, TaskStep::Archive);
                 let (plan_dir, plan_staging) = (instance_dir.clone(), staging.clone());
-                let (sources, header) = run_blocking(move || {
+                let (mut sources, mut header) = run_blocking(move || {
                     backup_java::plan_java_sources(&plan_dir, &plan_staging, &plan, held, header)
                 })
                 .await?;
+                // 공유 데이터베이스(LuckPerms·CoreProtect 등)도 함께. 덤프에 실패해도 월드 백업은 계속한다
+                if let Some(db) = self.backup_database(id).await {
+                    match self.dump_database_to(&db, &db_dump).await {
+                        Ok(len) => {
+                            sources.push(SourceFile { name: format!("{DATABASE_DIR}/{db}.sql"), path: db_dump.clone(), limit: len, optional: false });
+                            header.database = Some(db);
+                        }
+                        Err(e) => tracing::warn!("backup of {id} goes on without its database {db}: {e}"),
+                    }
+                }
                 return self.archive_and_verify(task_id, sources, header, &partial, &done, &name).await;
             }
             let held = if live {
@@ -366,6 +380,7 @@ impl Engine {
         let cleanup_partial = partial.clone();
         let failed = result.is_err();
         let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_file(&db_dump);
             let _ = std::fs::remove_dir_all(&cleanup_staging);
             if failed {
                 let _ = std::fs::remove_file(&cleanup_partial);
@@ -658,6 +673,7 @@ pub(super) fn read_backups(dir: &Path) -> (Vec<BackupEntry>, Vec<String>) {
                 files: m.files.len(),
                 content_bytes: m.total_bytes,
                 paused_ms: m.paused_ms,
+                database: m.database,
             }, modified)),
             Err(e) => {
                 tracing::warn!("cannot read backup {name}: {e}");
@@ -734,6 +750,7 @@ mod tests {
             paused_ms: None,
             total_bytes: 0,
             files: Vec::new(),
+            database: None,
         }
     }
 

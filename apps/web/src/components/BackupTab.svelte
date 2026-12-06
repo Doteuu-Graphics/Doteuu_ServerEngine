@@ -43,6 +43,8 @@
   let target = $state<'newServer' | 'overwrite'>('newServer');
   let newName = $state('');
   let acceptEula = $state(false);
+  /** 덮어쓰기 때 백업에 든 데이터베이스도 되돌리기 */
+  let restoreDb = $state(false);
   let submitting = $state(false);
 
   let taskId = $derived(list?.runningTask ?? localTask);
@@ -74,6 +76,7 @@
     download: '같은 버전의 공식 서버 파일을 받는 중',
     configure: '설정을 맞추는 중',
     register: '서버 폴더를 바꿔 넣는 중',
+    database: '데이터베이스를 되돌리는 중',
   };
 
   const timeFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -176,6 +179,8 @@
     target = 'newServer';
     newName = `${instance.name.replaceAll(';', '').slice(0, 29).trim()} 복원`;
     acceptEula = false;
+    // 서버 혼자 쓰는 데이터베이스면 함께 되돌리는 게 자연스럽다. 네트워크 것은 다른 서버에도 영향이 있어 직접 고른다
+    restoreDb = !!b.database?.startsWith('srv_');
   }
 
   async function restore(event: SubmitEvent) {
@@ -185,7 +190,7 @@
     if (target === 'overwrite') {
       const ok = await askConfirm({
         title: '이 서버를 백업 시점으로 되돌릴까요?',
-        message: `월드, 설정, 플레이어 기록, 로그가 ${timeFormat.format(new Date(b.createdAt))} 상태로 바뀌어요. 지금 상태는 먼저 자동으로 백업해 둬요.`,
+        message: `월드, 설정, 플레이어 기록, 로그${b.database && restoreDb ? ', 데이터베이스' : ''}가 ${timeFormat.format(new Date(b.createdAt))} 상태로 바뀌어요. 지금 상태는 먼저 자동으로 백업해 둬요.`,
         confirmLabel: '덮어쓰기 복원',
         danger: true,
       });
@@ -198,6 +203,7 @@
         target,
         name: target === 'newServer' ? newName.trim() : undefined,
         acceptEula: target === 'newServer' && acceptEula,
+        restoreDatabase: target === 'overwrite' && !!b.database && restoreDb,
       });
       track(t);
       if (target === 'newServer') localTask = t.id;
@@ -253,7 +259,7 @@
     <h2>지금 백업</h2>
     <p
       class="desc"
-      title={`${live ? '월드 파일을 복사하는 동안만 저장을 잠깐 멈추고, 플레이는 그대로 이어져요.' : '백업하는 동안에는 서버를 시작할 수 없어요.'}\n월드, 서버 설정, 플레이어 기록, 로그, 올린 스킨을 담아요. 디스코드 웹훅 같은 비밀값은 넣지 않아요.`}
+      title={`${live ? '월드 파일을 복사하는 동안만 저장을 잠깐 멈추고, 플레이는 그대로 이어져요.' : '백업하는 동안에는 서버를 시작할 수 없어요.'}\n월드, 서버 설정, 플레이어 기록, 로그, 올린 스킨을 담아요. 공유 데이터베이스가 켜져 있으면 그 덤프도 함께 담아요. 디스코드 웹훅 같은 비밀값은 넣지 않아요.`}
     >
       {live ? '서버를 끄지 않고 백업해요' : '월드와 설정을 바로 백업해요'}
     </p>
@@ -334,6 +340,7 @@
                   {#if b.world}<span>월드 {b.world}</span>{/if}
                   {#if b.version}<span>버전 {b.version}</span>{/if}
                   {#if b.serverSoftware === 'included'}<span>서버 프로그램 포함</span>{/if}
+                  {#if b.database}<span title="LuckPerms·CoreProtect 등이 쓰는 공유 데이터베이스({b.database})">데이터베이스 포함</span>{/if}
                   {#if b.pausedMs !== null}<span>저장 멈춤 {(b.pausedMs / 1000).toFixed(1)}초</span>{/if}
                 </p>
               </div>
@@ -394,6 +401,24 @@
                   </p>
                 {:else}
                   <p class="muted small">지금 상태를 먼저 자동으로 백업한 뒤 되돌려요. 포트와 디스코드 알림 설정은 지금 것을 유지해요.</p>
+                {/if}
+                {#if restoreOf.database}
+                  {#if target === 'overwrite'}
+                    <label class="check">
+                      <input type="checkbox" bind:checked={restoreDb} disabled={submitting} />
+                      <span class="small">
+                        <strong>데이터베이스도 이 시점으로 되돌리기</strong>
+                        <span class="muted">
+                          {restoreOf.database.startsWith('net_')
+                            ? '네트워크의 모든 서버가 같이 쓰는 데이터베이스예요. 다른 서버도 모두 멈춘 뒤에만 되돌릴 수 있어요.'
+                            : '이 서버의 권한·기록 같은 플러그인 데이터예요.'}
+                          지금 데이터베이스는 먼저 덤프로 남겨 둬요.
+                        </span>
+                      </span>
+                    </label>
+                  {:else}
+                    <p class="muted small">데이터베이스 덤프는 새 서버로 옮기지 않아요. 필요하면 설정 › 데이터베이스에서 따로 되돌려요.</p>
+                  {/if}
                 {/if}
                 {#if older}
                   <p class="warn small">

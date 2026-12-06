@@ -69,6 +69,8 @@ pub enum TaskStep {
     Countdown,
     /// 저장하고 서버를 멈춘다
     StopServer,
+    /// 데이터베이스를 되돌린다
+    Database,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

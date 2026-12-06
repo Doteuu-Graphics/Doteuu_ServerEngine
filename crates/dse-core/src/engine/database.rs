@@ -963,6 +963,64 @@ impl Engine {
         Ok(name)
     }
 
+    /// 백업에 함께 넣을 이 서버의 데이터베이스: 설치돼 있고, 이 서버(네트워크)의 것이 만들어져 있고,
+    /// 지금 돌고 있을 때만. 백업 때문에 데이터베이스를 켜지는 않는다.
+    pub(super) async fn backup_database(&self, id: &InstanceId) -> Option<String> {
+        self.db_config().version.as_ref()?;
+        let db = self.current_database(id)?;
+        if !matches!(self.db_user_password(&db), Ok(Some(_))) || !self.db_ping().await {
+            return None;
+        }
+        Some(db)
+    }
+
+    /// 이 서버가 지금 쓰는 데이터베이스 이름 (만들었는지는 따지지 않는다)
+    pub(super) fn current_database(&self, id: &InstanceId) -> Option<String> {
+        let (kind, owner, _) = self.db_owner(id).ok()?;
+        Some(db_name(&kind, &owner))
+    }
+
+    /// 덤프를 파일로 바로 쓴다 (큰 데이터베이스도 메모리에 올리지 않는다). 반환: 파일 크기
+    pub(super) async fn dump_database_to(&self, db: &str, path: &Path) -> CoreResult<u64> {
+        if !valid_db_name(db) {
+            return Err(CoreError::InvalidInput("not a database made by the engine".into()));
+        }
+        self.db_tool(
+            "mariadb-dump",
+            &[
+                "--single-transaction".to_owned(),
+                "--routines".to_owned(),
+                "--triggers".to_owned(),
+                "--default-character-set=utf8mb4".to_owned(),
+                format!("--result-file={}", path.display()),
+                db.to_owned(),
+            ],
+            None,
+            None,
+        )
+        .await?;
+        std::fs::metadata(path).map(|m| m.len()).map_err(|e| CoreError::io(path, e))
+    }
+
+    /// 백업에 든 덤프를 들여온다. 먼저 지금 상태를 덤프로 남긴다. 반환: 남긴 덤프 이름
+    pub(super) async fn import_database_file(&self, db: &str, path: &Path) -> CoreResult<String> {
+        if !valid_db_name(db) {
+            return Err(CoreError::InvalidInput("not a database made by the engine".into()));
+        }
+        let bytes = std::fs::read(path).map_err(|e| CoreError::io(path, e))?;
+        let safety = self.dump_database_quietly(db).await?;
+        self.db_tool("mariadb", &[db.to_owned()], Some(&bytes), None).await?;
+        Ok(safety)
+    }
+
+    /// [`import_database_file`]이 남긴 덤프로 되돌린다 (복원이 중간에 실패했을 때)
+    pub(super) async fn put_database_back(&self, db: &str, dump: &str) -> CoreResult<()> {
+        let path = self.dumps_dir().join(dump);
+        let bytes = std::fs::read(&path).map_err(|e| CoreError::io(&path, e))?;
+        self.db_tool("mariadb", &[db.to_owned()], Some(&bytes), None).await?;
+        Ok(())
+    }
+
     pub async fn dump_database(&self, who: &Principal, db: &str) -> CoreResult<String> {
         authorize(who, Access::Manage)?;
         if !valid_db_name(db) {

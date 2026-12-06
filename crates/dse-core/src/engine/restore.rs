@@ -24,7 +24,7 @@ use super::{
 use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
-    backup::{self, BackupManifest, BackupReason, ServerSoftware},
+    backup::{self, BackupManifest, BackupReason, DATABASE_DIR, ServerSoftware},
     instance::{Channel, EulaConsent, INSTANCE_FILE, InstanceManifest, MAX_NAME_CHARS, SERVER_DIR, ServerKind, validate_name},
     provision::{
         bedrock::{self, BedrockPlatform, BedrockRelease},
@@ -61,6 +61,10 @@ pub struct RestoreBackup {
     /// 새 서버로 복원할 때 이 기기 사용자의 Minecraft EULA 동의
     #[serde(default)]
     pub accept_eula: bool,
+    /// 덮어쓰기 때 백업에 든 공유 데이터베이스도 그 시점으로 되돌린다
+    /// (그 데이터베이스를 쓰는 서버가 모두 멈춰 있어야 한다)
+    #[serde(default)]
+    pub restore_database: bool,
 }
 
 impl Engine {
@@ -149,6 +153,33 @@ impl Engine {
                 if running.contains_key(source) {
                     return Err(CoreError::Conflict("wait until the backup finishes".into()));
                 }
+                let restore_db = if req.restore_database {
+                    let db = header
+                        .database
+                        .clone()
+                        .ok_or_else(|| CoreError::InvalidInput("this backup has no database".into()))?;
+                    if self.current_database(source).as_deref() != Some(db.as_str()) {
+                        return Err(CoreError::InvalidInput(
+                            "this backup's database is not the one this server uses now".into(),
+                        ));
+                    }
+                    // 같은 데이터베이스를 쓰는 다른 서버(네트워크)가 돌고 있으면 그 서버의 데이터가 엉킨다
+                    let busy: Vec<String> = self
+                        .db_members(source)?
+                        .into_iter()
+                        .filter(|m| m != source && self.runtime(m).is_active())
+                        .filter_map(|m| self.instances.read().expect("instances lock").get(&m).map(|r| r.manifest.name.clone()))
+                        .collect();
+                    if !busy.is_empty() {
+                        return Err(CoreError::Conflict(format!(
+                            "stop the servers sharing the database first: {}",
+                            busy.join(", ")
+                        )));
+                    }
+                    Some(db)
+                } else {
+                    None
+                };
                 let runtime = self.runtime(source);
                 if runtime.lock_for_backup()? {
                     return Err(CoreError::Conflict("stop the server before restoring over it".into()));
@@ -162,7 +193,7 @@ impl Engine {
                 let task_id = task.id.clone();
                 let backup_name = name.to_owned();
                 tokio::spawn(async move {
-                    let result = engine.restore_over(&task_id, &id, &path, &runtime, platform).await;
+                    let result = engine.restore_over(&task_id, &id, &path, &runtime, platform, restore_db.as_deref()).await;
                     runtime.unlock_after_backup();
                     engine.backups_running.lock().expect("backups lock").remove(&id);
                     match result {
@@ -173,7 +204,7 @@ impl Engine {
                                 &who,
                                 &id,
                                 "backup.restore",
-                                json!({ "backup": backup_name, "target": "overwrite", "safetyBackup": safety }),
+                                json!({ "backup": backup_name, "target": "overwrite", "safetyBackup": safety, "database": restore_db }),
                             );
                         }
                         Err(e) => {
@@ -208,6 +239,8 @@ impl Engine {
             .join(format!("{STAGING_PREFIX}{new_id}"));
         let result = async {
             let (header, mut manifest) = self.unpack(task_id, path, &staging, platform).await?;
+            // 새 서버는 데이터베이스를 따로 갖지 않는다: 덤프는 서버 폴더에 남기지 않는다
+            let _ = remove_dir_low(staging.join(DATABASE_DIR)).await;
 
             self.tasks.set_step(task_id, TaskStep::Configure);
             manifest.id = new_id.clone();
@@ -279,6 +312,7 @@ impl Engine {
         path: &Path,
         runtime: &Arc<InstanceRuntime>,
         platform: Option<BedrockPlatform>,
+        restore_db: Option<&str>,
     ) -> CoreResult<String> {
         let instances_dir = self.data_root.instances_dir();
         let dir = self.instance_dir(id);
@@ -325,9 +359,25 @@ impl Engine {
                 write_atomic(&props, next.as_bytes()).map_err(|e| CoreError::io(&props, e))?;
             }
 
-            // 4. 바꿔 넣는다
+            // 4. 데이터베이스 (고른 경우). 덤프는 서버 폴더에 남기지 않는다
+            let dumps = restoring.join(DATABASE_DIR);
+            let mut imported = None;
+            if let Some(db) = restore_db {
+                self.tasks.set_step(task_id, TaskStep::Database);
+                imported = Some(self.import_database_file(db, &dumps.join(format!("{db}.sql"))).await?);
+            }
+            let _ = remove_dir_low(dumps).await;
+
+            // 5. 바꿔 넣는다
             self.tasks.set_step(task_id, TaskStep::Register);
-            self.swap_instance_dir(id, &dir, &restoring, &replaced).await?;
+            if let Err(e) = self.swap_instance_dir(id, &dir, &restoring, &replaced).await {
+                if let (Some(db), Some(dump)) = (restore_db, imported.as_deref())
+                    && let Err(back) = self.put_database_back(db, dump).await
+                {
+                    tracing::error!("cannot put database {db} back from {dump}: {back}");
+                }
+                return Err(e);
+            }
             self.instances
                 .write()
                 .expect("instances lock")
