@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Modrinth·Hangar에서 이 서버에 맞는 플러그인 찾아 넣기 (해시 검사는 엔진이 한다)
-  import { api, ApiError, formatBytes, type InstanceSummary, type PluginHit, type PluginSource, type PluginVersion } from '../lib/api';
+  // Modrinth·Hangar에서 이 서버에 맞는 플러그인(모드 서버는 Modrinth의 모드) 찾아 넣기 (해시 검사는 엔진이 한다)
+  import { api, ApiError, formatBytes, isModLoader, type InstanceSummary, type PluginHit, type PluginSource, type PluginVersion } from '../lib/api';
   import { eul } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
@@ -11,6 +11,9 @@
     { id: 'modrinth', label: 'Modrinth', title: '모드·플러그인 저장소 Modrinth' },
     { id: 'hangar', label: 'Hangar', title: 'PaperMC의 플러그인 저장소 Hangar (Paper·Velocity 플러그인)' },
   ];
+  /** 모드 서버: Modrinth의 서버용 모드만 (Hangar는 플러그인 저장소다) */
+  const mods = $derived(isModLoader(instance.software));
+  const word = $derived(mods ? '모드' : '플러그인');
   let source = $state<PluginSource>('modrinth');
   const sourceLabel = $derived(SOURCES.find((s) => s.id === source)!.label);
   let query = $state('');
@@ -70,8 +73,8 @@
 
   async function install(v: PluginVersion) {
     const ok = await askConfirm({
-      title: `${picked?.title ?? '플러그인'} ${eul(v.versionNumber)} 넣을까요?`,
-      message: `${v.fileName} (${formatBytes(v.size)}) 파일을 ${sourceLabel}에서 받아 해시를 확인한 뒤 plugins 폴더에 넣어요.${v.required.length ? ` 함께 필요한 플러그인: ${v.required.map((r) => r[1]).join(', ')}` : ''}`,
+      title: `${picked?.title ?? word} ${eul(v.versionNumber)} 넣을까요?`,
+      message: `${v.fileName} (${formatBytes(v.size)}) 파일을 ${sourceLabel}에서 받아 해시를 확인한 뒤 ${mods ? 'mods' : 'plugins'} 폴더에 넣어요.${v.required.length ? ` 함께 필요한 ${word}: ${v.required.map((r) => r[1]).join(', ')}` : ''}${mods ? ' 서버에 넣은 모드는 접속하는 사람도 같은 판으로 설치해야 하는 경우가 많아요.' : ''}`,
       confirmLabel: '넣기',
     });
     if (!ok) return;
@@ -92,15 +95,17 @@
 
 <section class="panel store">
   <div class="head">
-    <h2>플러그인 찾기 <span class="muted small">이 서버의 버전({instance.version ?? '?'})에 맞는 것만</span></h2>
-    <div class="seg" role="tablist" aria-label="찾을 곳">
-      {#each SOURCES as s (s.id)}
-        <button role="tab" aria-selected={source === s.id} class:on={source === s.id} title={s.title} disabled={searching} onclick={() => setSource(s.id)}>{s.label}</button>
-      {/each}
-    </div>
+    <h2>{word} 찾기 <span class="muted small">이 서버의 버전({instance.version ?? '?'}){mods ? '과 로더에 맞고 서버에서 도는' : '에 맞는'} 것만</span></h2>
+    {#if !mods}
+      <div class="seg" role="tablist" aria-label="찾을 곳">
+        {#each SOURCES as s (s.id)}
+          <button role="tab" aria-selected={source === s.id} class:on={source === s.id} title={s.title} disabled={searching} onclick={() => setSource(s.id)}>{s.label}</button>
+        {/each}
+      </div>
+    {/if}
   </div>
   <form class="row" onsubmit={search}>
-    <input type="search" placeholder="예: LuckPerms, 비워 두면 인기순" bind:value={query} aria-label="플러그인 찾기" />
+    <input type="search" placeholder={mods ? '예: Lithium, 비워 두면 인기순' : '예: LuckPerms, 비워 두면 인기순'} bind:value={query} aria-label="{word} 찾기" />
     <button class="primary" type="submit" disabled={searching}>{searching ? '찾는 중…' : '찾기'}</button>
   </form>
 
@@ -138,7 +143,7 @@
     </div>
   {:else if hits}
     {#if hits.length === 0}
-      <p class="muted small">찾은 플러그인이 없어요.</p>
+      <p class="muted small">찾은 {word}이 없어요.</p>
     {:else}
       <ul class="hits">
         {#each hits as h (h.projectId)}

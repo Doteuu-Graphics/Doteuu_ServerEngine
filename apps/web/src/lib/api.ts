@@ -185,14 +185,18 @@ export interface PluginEntry {
   version?: string;
   description?: string;
   authors: string[];
-  kind?: 'paper' | 'bukkit' | 'velocity';
+  kind?: 'paper' | 'bukkit' | 'velocity' | 'fabric' | 'neoforge' | 'forge';
   size: number;
   /** 배포 연결로 들어온 파일 */
   managed: boolean;
+  /** 클라이언트 전용 모드 (서버에서는 쓸모없거나 시작을 막는다) */
+  clientOnly: boolean;
 }
 export interface PluginsView {
   plugins: PluginEntry[];
   running: boolean;
+  /** 보여 주는 폴더: plugins, 모드 서버는 mods */
+  folder: 'plugins' | 'mods';
 }
 
 export interface CreateNetworkRequest {
@@ -964,6 +968,8 @@ export interface CreateJavaRequest {
   version?: string;
   /** 모드 서버의 로더 판 (없으면 권하는 판) */
   loader?: string;
+  /** Fabric 서버에 Fabric API를 함께 넣기 (기본 켬) */
+  withFabricApi?: boolean;
   memoryMb: number;
   port?: number;
   external: boolean;

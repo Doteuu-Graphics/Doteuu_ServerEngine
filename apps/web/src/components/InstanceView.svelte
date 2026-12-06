@@ -2,7 +2,7 @@
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, type InstanceSummary } from '../lib/api';
   import { friendlyError } from '../lib/labels';
-  import { SERVER_MENU, href, router, sectionAvailable, type ServerSection } from '../lib/router.svelte';
+  import { SERVER_MENU, href, router, sectionAvailable, sectionLabel, type ServerSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import ConsoleTab from './ConsoleTab.svelte';
   import EventsTab from './EventsTab.svelte';
@@ -27,7 +27,7 @@
   let actionError = $state<string | null>(null);
 
   let active = $derived(['starting', 'running', 'stopping'].includes(instance.status));
-  let title = $derived(SERVER_MENU.find((m) => m.id === section)?.label ?? '');
+  let title = $derived(sectionLabel(section, instance));
 
   /** 로그 화면에서 실시간 따라가기를 켰는지 (로그 화면이 정한다) */
   let logsLive = $state(true);

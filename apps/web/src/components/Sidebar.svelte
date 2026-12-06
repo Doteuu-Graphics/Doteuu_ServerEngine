@@ -2,7 +2,7 @@
   import { formatBytes, type InstanceSummary } from '../lib/api';
   import { statusText } from '../lib/labels';
   import type { PixelIconName } from '../lib/pixelArt';
-  import { SERVER_MENU, SETTINGS_MENU, href, router, sectionAvailable, type Route } from '../lib/router.svelte';
+  import { SERVER_MENU, SETTINGS_MENU, href, router, sectionAvailable, sectionLabel, type Route } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import PixelIcon from './PixelIcon.svelte';
@@ -22,7 +22,7 @@
       const inst = store.instance(r.id);
       return SERVER_MENU.filter((m) => sectionAvailable(m.id, inst)).map((m) => ({
         key: m.id,
-        label: m.label,
+        label: sectionLabel(m.id, inst),
         pixel: m.pixel,
         target: href.server(r.id, m.id),
         on: r.section === m.id,

@@ -75,6 +75,8 @@
   let loaderVersion = $state('');
   let loaders = $state<LoaderVersion[] | null>(null);
   let loadersError = $state<string | null>(null);
+  /** Fabric: Fabric API를 함께 넣기 */
+  let withFabricApi = $state(true);
   /** 로더 판 목록을 받을 게임 버전 (비우면 최신) */
   let modGame = $derived(isMod ? javaVersion.trim() || latest?.version || '' : '');
   let recommendedLoader = $derived(loaders?.find((l) => l.recommended) ?? null);
@@ -286,6 +288,7 @@
     };
     if (javaVersion.trim()) req.version = javaVersion.trim();
     if (isMod && loaderVersion) req.loader = loaderVersion;
+    if (software === 'fabric') req.withFabricApi = withFabricApi;
     if (showAdvanced && javaPort) req.port = Number(javaPort);
     return req;
   }
@@ -510,6 +513,15 @@
             </select>
           </label>
           {#if loadersError}<p class="small warn">{loadersError}</p>{/if}
+          {#if software === 'fabric'}
+            <label class="check">
+              <input type="checkbox" bind:checked={withFabricApi} />
+              <span>
+                Fabric API 함께 넣기
+                <span class="muted small block">거의 모든 Fabric 모드가 필요로 하는 모드예요. Modrinth에서 이 게임 버전에 맞는 판을 받아 해시를 확인해 넣어요.</span>
+              </span>
+            </label>
+          {/if}
         {/if}
         <p class="muted small">
           {#if latest && isMod}

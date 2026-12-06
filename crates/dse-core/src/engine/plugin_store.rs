@@ -1,6 +1,7 @@
-//! 플러그인 설치 도우미 — Modrinth·Hangar (운영 로드맵 R6)
+//! 플러그인·모드 설치 도우미 — Modrinth·Hangar (운영 로드맵 R6)
 //!
-//! 퍼블리셔 없이 엔진에서 바로 플러그인을 찾아 넣는다.
+//! 퍼블리셔 없이 엔진에서 바로 플러그인을 찾아 넣는다. 모드 서버(Fabric·NeoForge·Forge)는 Modrinth에서
+//! 그 로더·게임 버전의 **서버에서 도는** 모드(`server_side`가 required·optional)를 찾아 `mods/`에 넣는다.
 //! - 찾기: 이 서버의 소프트웨어(Paper → paper·spigot·bukkit / Hangar `PAPER`, Velocity → velocity / `VELOCITY`)와
 //!   게임 버전에 맞는 플러그인만
 //! - 넣기: 출처가 알려 준 해시(Modrinth SHA-512, Hangar SHA-256)·크기로 검사한 파일만, 공식 CDN
@@ -105,6 +106,25 @@ fn loaders(software: JavaSoftware) -> CoreResult<&'static [&'static str]> {
         JavaSoftware::NeoForge => Ok(&["neoforge"]),
         JavaSoftware::Forge => Ok(&["forge"]),
         JavaSoftware::Vanilla => Err(CoreError::Unsupported("a vanilla server has no plugins".into())),
+    }
+}
+
+/// 찾을 대상: 로더 이름, 게임 버전, 모드 서버인지
+struct Target {
+    loaders: &'static [&'static str],
+    version: String,
+    mods: bool,
+}
+
+impl Target {
+    /// 넣을 폴더 (`plugins`, `mods`)
+    fn folder(&self) -> &'static str {
+        if self.mods { "mods" } else { "plugins" }
+    }
+
+    /// Modrinth 프로젝트 종류
+    fn project_type(&self) -> &'static str {
+        if self.mods { "mod" } else { "plugin" }
     }
 }
 
@@ -218,8 +238,8 @@ fn merge_hangar(releases: &[Value], all: &[Value], platform: &str) -> Vec<Plugin
     list.into_iter().take(10).map(|(_, v)| v).collect()
 }
 
-/// 검색 결과 한 줄
-fn hit(v: &Value) -> Option<PluginHit> {
+/// 검색 결과 한 줄 (`kind`는 `plugin`·`mod`, 페이지 주소에 쓴다)
+fn hit(v: &Value, kind: &str) -> Option<PluginHit> {
     Some(PluginHit {
         project_id: v["project_id"].as_str()?.to_owned(),
         slug: v["slug"].as_str().unwrap_or_default().to_owned(),
@@ -228,7 +248,7 @@ fn hit(v: &Value) -> Option<PluginHit> {
         author: v["author"].as_str().unwrap_or_default().to_owned(),
         downloads: v["downloads"].as_u64().unwrap_or(0),
         icon_url: v["icon_url"].as_str().filter(|u| u.starts_with("https://")).map(str::to_owned),
-        page_url: format!("https://modrinth.com/plugin/{}", v["slug"].as_str().unwrap_or_default()),
+        page_url: format!("https://modrinth.com/{kind}/{}", v["slug"].as_str().unwrap_or_default()),
     })
 }
 
@@ -269,8 +289,57 @@ fn sha256_hex(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Modrinth 판(`/version/{id}` 응답)이 대상에 맞는지 확인하고 대표 파일을 받아 해시를 검사한다.
+/// 반환: (파일 이름, 내용)
+async fn fetch_modrinth_file(v: &Value, target: &Target) -> CoreResult<(String, Vec<u8>)> {
+    let has = |field: &str, wanted: &str| v[field].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(wanted)));
+    let (loaders, version) = (target.loaders, target.version.as_str());
+    if !loaders.iter().any(|l| has("loaders", l)) || (loaders != ["velocity"] && !has("game_versions", version)) {
+        return Err(CoreError::Conflict(format!("this version is not for this server ({version})")));
+    }
+    let (url, file_name, sha512, size) = primary_file(v).ok_or_else(|| CoreError::Network("Modrinth gave no file".into()))?;
+    if !cdn_url(&url) || !safe_jar_name(&file_name) || size > MAX_PLUGIN_BYTES || sha512.len() != 128 {
+        return Err(CoreError::Conflict("Modrinth gave a file this engine does not accept".into()));
+    }
+    let bytes = download(&url).await?;
+    if bytes.len() as u64 != size || sha512_hex(&bytes) != sha512 {
+        return Err(CoreError::Conflict("the downloaded file does not match Modrinth's size and hash".into()));
+    }
+    Ok((file_name, bytes))
+}
+
+/// 받은 파일을 폴더에 새 파일로 넣는다 (같은 이름이 있으면 꺼진 것까지 거부)
+fn place_new(dir: &std::path::Path, folder: &str, file_name: &str, bytes: &[u8]) -> CoreResult<()> {
+    let target = dir.join(file_name);
+    if target.exists() || dir.join(format!("{file_name}.disabled")).exists() {
+        return Err(CoreError::Conflict(format!("{file_name} is already in {folder}")));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;
+    write_atomic(&target, bytes).map_err(|e| CoreError::io(&target, e))
+}
+
+/// 새 Fabric 서버에 Fabric API(거의 모든 Fabric 모드가 필요로 한다)의 이 게임 버전 최신 정식판을 넣는다.
+/// 반환: 넣은 파일 이름. 맞는 판이 아직 없으면 없음.
+pub(super) async fn add_fabric_api(server_dir: &std::path::Path, game: &str) -> CoreResult<Option<String>> {
+    let target = Target { loaders: &["fabric"], version: game.to_owned(), mods: true };
+    let list = get_json(
+        &format!("{API}/project/fabric-api/version"),
+        &[("loaders", json!(["fabric"]).to_string()), ("game_versions", json!([game]).to_string())],
+    )
+    .await?;
+    let Some(v) = list
+        .as_array()
+        .and_then(|a| a.iter().find(|v| v["version_type"] == "release").or(a.first()))
+    else {
+        return Ok(None);
+    };
+    let (file_name, bytes) = fetch_modrinth_file(v, &target).await?;
+    place_new(&server_dir.join("mods"), "mods", &file_name, &bytes)?;
+    Ok(Some(file_name))
+}
+
 impl Engine {
-    fn plugin_target(&self, id: &InstanceId) -> CoreResult<(&'static [&'static str], String)> {
+    fn plugin_target(&self, id: &InstanceId) -> CoreResult<Target> {
         let software = self.java_software(id)?;
         let loaders = loaders(software)?;
         let version = self
@@ -280,13 +349,17 @@ impl Engine {
             .get(id)
             .and_then(|r| r.manifest.source.version.clone())
             .ok_or_else(|| CoreError::Unsupported("the server version is unknown".into()))?;
-        Ok((loaders, version))
+        Ok(Target { loaders, version, mods: software.is_mod_server() })
     }
 
-    /// 이 서버에 맞는 플러그인 찾기
+    /// 이 서버에 맞는 플러그인(모드 서버는 모드) 찾기
     pub async fn search_plugins(&self, who: &Principal, id: &InstanceId, source: PluginSource, query: &str, offset: u32) -> CoreResult<PluginSearch> {
         authorize(who, Access::Manage)?;
-        let (loaders, version) = self.plugin_target(id)?;
+        let target = self.plugin_target(id)?;
+        let (loaders, version) = (target.loaders, target.version.clone());
+        if source == PluginSource::Hangar && target.mods {
+            return Err(CoreError::Unsupported("Hangar has plugins only; find mods on Modrinth".into()));
+        }
         if source == PluginSource::Hangar {
             let mut q = vec![
                 ("q", query.chars().take(100).collect::<String>()),
@@ -307,9 +380,16 @@ impl Engine {
             });
         }
         // 프록시는 게임 버전과 상관없이 맞는 경우가 많아 버전 조건을 빼다
-        let mut facets = vec![json!(["project_type:plugin"]), json!(loaders.iter().map(|l| format!("categories:{l}")).collect::<Vec<_>>())];
+        let mut facets = vec![
+            json!([format!("project_type:{}", target.project_type())]),
+            json!(loaders.iter().map(|l| format!("categories:{l}")).collect::<Vec<_>>()),
+        ];
         if loaders != ["velocity"] {
             facets.push(json!([format!("versions:{version}")]));
+        }
+        if target.mods {
+            // 클라이언트 전용 모드(미니맵·셰이더 등)는 서버에 넣어도 소용없다
+            facets.push(json!(["server_side:required", "server_side:optional"]));
         }
         let body = get_json(
             &format!("{API}/search"),
@@ -323,7 +403,7 @@ impl Engine {
         )
         .await?;
         Ok(PluginSearch {
-            hits: body["hits"].as_array().map(|h| h.iter().filter_map(hit).collect()).unwrap_or_default(),
+            hits: body["hits"].as_array().map(|h| h.iter().filter_map(|v| hit(v, target.project_type())).collect()).unwrap_or_default(),
             total: body["total_hits"].as_u64().unwrap_or(0),
         })
     }
@@ -334,7 +414,11 @@ impl Engine {
         if project.is_empty() || project.len() > 64 || !project.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(CoreError::InvalidInput("bad project id".into()));
         }
-        let (loaders, version) = self.plugin_target(id)?;
+        let target = self.plugin_target(id)?;
+        let (loaders, version) = (target.loaders, target.version.clone());
+        if source == PluginSource::Hangar && target.mods {
+            return Err(CoreError::Unsupported("Hangar has plugins only; find mods on Modrinth".into()));
+        }
         if source == PluginSource::Hangar {
             if !project.chars().all(|c| c.is_ascii_digit()) {
                 return Err(CoreError::InvalidInput("bad project id".into()));
@@ -402,7 +486,7 @@ impl Engine {
             .collect())
     }
 
-    /// 버전 하나의 대표 파일을 검사해 `plugins/`에 넣는다 (사람만)
+    /// 버전 하나의 대표 파일을 검사해 `plugins/`(모드 서버는 `mods/`)에 넣는다 (사람만)
     pub async fn install_plugin(&self, who: &Principal, id: &InstanceId, req: InstallPlugin) -> CoreResult<InstalledPlugin> {
         authorize(who, Access::Manage)?;
         if !who.is_human() {
@@ -411,36 +495,23 @@ impl Engine {
         if req.version_id.is_empty() || req.version_id.len() > 64 || !req.version_id.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(CoreError::InvalidInput("bad version id".into()));
         }
-        let (loaders, version) = self.plugin_target(id)?;
+        let target = self.plugin_target(id)?;
         if req.source == PluginSource::Hangar {
-            return self.install_hangar(who, id, loaders, &version, &req.version_id).await;
+            if target.mods {
+                return Err(CoreError::Unsupported("Hangar has plugins only; find mods on Modrinth".into()));
+            }
+            return self.install_hangar(who, id, target.loaders, &target.version, &req.version_id).await;
         }
         let v = get_json(&format!("{API}/version/{}", req.version_id), &[]).await?;
-        // 이 서버에 맞는 버전인지 다시 확인한다
-        let has = |field: &str, wanted: &str| v[field].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(wanted)));
-        if !loaders.iter().any(|l| has("loaders", l)) || (loaders != ["velocity"] && !has("game_versions", &version)) {
-            return Err(CoreError::Conflict(format!("this version is not for this server ({version})")));
-        }
-        let (url, file_name, sha512, size) = primary_file(&v).ok_or_else(|| CoreError::Network("Modrinth gave no file".into()))?;
-        if !cdn_url(&url) || !safe_jar_name(&file_name) || size > MAX_PLUGIN_BYTES || sha512.len() != 128 {
-            return Err(CoreError::Conflict("Modrinth gave a file this engine does not accept".into()));
-        }
-        let plugins = self.instance_dir(id).join(SERVER_DIR).join("plugins");
-        let target = plugins.join(&file_name);
-        if target.exists() || plugins.join(format!("{file_name}.disabled")).exists() {
-            return Err(CoreError::Conflict(format!("{file_name} is already in plugins")));
-        }
-        let bytes = download(&url).await?;
-        if bytes.len() as u64 != size || sha512_hex(&bytes) != sha512 {
-            return Err(CoreError::Conflict("the downloaded file does not match Modrinth's size and hash".into()));
-        }
-        std::fs::create_dir_all(&plugins).map_err(|e| CoreError::io(&plugins, e))?;
-        write_atomic(&target, &bytes).map_err(|e| CoreError::io(&target, e))?;
+        // 이 서버에 맞는 버전인지 다시 확인하고 받는다
+        let (file_name, bytes) = fetch_modrinth_file(&v, &target).await?;
+        let folder = target.folder();
+        place_new(&self.instance_dir(id).join(SERVER_DIR).join(folder), folder, &file_name, &bytes)?;
         let runtime = self.runtime(id);
         self.admin_log(
             who,
             id,
-            "plugin.install",
+            if target.mods { "mod.install" } else { "plugin.install" },
             json!({ "source": "modrinth", "file": file_name, "project": v["project_id"], "version": v["version_number"] }),
         );
         Ok(InstalledPlugin { file: file_name, after_restart: runtime.is_active() })
@@ -463,16 +534,14 @@ impl Engine {
             return Err(CoreError::Conflict("Hangar gave a file this engine does not accept".into()));
         }
         let plugins = self.instance_dir(id).join(SERVER_DIR).join("plugins");
-        let target = plugins.join(&file_name);
-        if target.exists() || plugins.join(format!("{file_name}.disabled")).exists() {
+        if plugins.join(&file_name).exists() || plugins.join(format!("{file_name}.disabled")).exists() {
             return Err(CoreError::Conflict(format!("{file_name} is already in plugins")));
         }
         let bytes = download(&url).await?;
         if bytes.len() as u64 != size || sha256_hex(&bytes) != sha256 {
             return Err(CoreError::Conflict("the downloaded file does not match Hangar's size and hash".into()));
         }
-        std::fs::create_dir_all(&plugins).map_err(|e| CoreError::io(&plugins, e))?;
-        write_atomic(&target, &bytes).map_err(|e| CoreError::io(&target, e))?;
+        place_new(&plugins, "plugins", &file_name, &bytes)?;
         let runtime = self.runtime(id);
         self.admin_log(
             who,

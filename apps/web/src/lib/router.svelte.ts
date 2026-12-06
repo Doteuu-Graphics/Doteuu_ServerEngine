@@ -25,6 +25,12 @@ const JAVA_ONLY: ServerSection[] = ['plugins'];
 /** 프록시(Velocity)에 없는 화면 */
 const NOT_FOR_PROXY: ServerSection[] = ['properties'];
 
+/** 메뉴 이름 (모드 서버의 플러그인 화면은 "모드") */
+export function sectionLabel(section: ServerSection, instance: { software?: string } | null): string {
+  if (section === 'plugins' && ['fabric', 'neoforge', 'forge'].includes(instance?.software ?? '')) return '모드';
+  return SERVER_MENU.find((m) => m.id === section)?.label ?? '';
+}
+
 /** 이 서버에서 쓸 수 있는 화면인지 */
 export function sectionAvailable(
   section: ServerSection,

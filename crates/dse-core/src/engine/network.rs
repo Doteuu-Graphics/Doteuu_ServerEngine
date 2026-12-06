@@ -188,6 +188,7 @@ impl Engine {
             software,
             version: if software == JavaSoftware::Paper { req.version.clone() } else { None },
             loader: None,
+            with_fabric_api: false,
             memory_mb,
             port,
             external,

@@ -53,6 +53,9 @@ pub struct CreateJavaRequest {
     /// 모드 서버의 로더 판. 없으면 권하는 판.
     #[serde(default)]
     pub loader: Option<String>,
+    /// Fabric 서버에 Fabric API를 함께 넣는다 (기본 켬, 다른 종류는 무시)
+    #[serde(default = "default_true")]
+    pub with_fabric_api: bool,
     /// 없으면 종류별 기본값
     #[serde(default)]
     pub memory_mb: Option<u32>,
@@ -78,6 +81,10 @@ pub struct CreateJavaRequest {
 
 fn default_max_players() -> u32 {
     DEFAULT_MAX_PLAYERS
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 자바 생성 마법사 기본값
@@ -110,6 +117,7 @@ pub(super) struct JavaSettings {
     software: JavaSoftware,
     version: Option<String>,
     loader: Option<String>,
+    with_fabric_api: bool,
     server_name: String,
     memory_mb: u32,
     pub(super) ports: (u16, u16),
@@ -280,6 +288,7 @@ impl Engine {
             software: req.software,
             version: req.version.clone(),
             loader: req.loader.clone().filter(|_| req.software.is_mod_server()),
+            with_fabric_api: req.with_fabric_api && req.software == JavaSoftware::Fabric,
             server_name: name,
             memory_mb,
             ports,
@@ -354,6 +363,14 @@ impl Engine {
             .await
             .map_err(|e| CoreError::io(&server_dir, e))?;
         self.put_server_files(task_id, &release, &files, &server_dir).await?;
+        if s.with_fabric_api {
+            // 맞는 판이 아직 없거나 Modrinth에 닿지 않아도 서버는 만든다 (모드 탭에서 넣을 수 있다)
+            match super::plugin_store::add_fabric_api(&server_dir, &release.version).await {
+                Ok(Some(file)) => tracing::info!("added {file} to the new Fabric server"),
+                Ok(None) => tracing::info!("no Fabric API release for {} yet", release.version),
+                Err(e) => tracing::warn!("Fabric API was not added: {e}"),
+            }
+        }
 
         // 5. configure
         self.tasks.set_step(task_id, TaskStep::Configure);
@@ -688,6 +705,7 @@ mod tests {
             software,
             version: None,
             loader: None,
+            with_fabric_api: false,
             memory_mb: Some(1024),
             port: None,
             external: false,
@@ -742,6 +760,7 @@ mod tests {
             software: JavaSoftware::Paper,
             version: None,
             loader: None,
+            with_fabric_api: false,
             server_name: "도트 a\\b".into(),
             memory_mb: 1024,
             ports: (19_400, 19_401),

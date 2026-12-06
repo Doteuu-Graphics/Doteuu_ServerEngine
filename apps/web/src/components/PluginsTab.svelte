@@ -1,6 +1,6 @@
 <script lang="ts">
-  // 자바 서버의 플러그인 (Paper·Velocity plugins/): 이름·판·만든 사람, 켜고 끄기, 치우기.
-  import { api, ApiError, formatBytes, type InstanceSummary, type PluginEntry, type PluginsView } from '../lib/api';
+  // 자바 서버의 플러그인 (Paper·Velocity plugins/)·모드 (Fabric·NeoForge·Forge mods/): 이름·판·만든 사람, 켜고 끄기, 치우기.
+  import { api, ApiError, formatBytes, isModLoader, type InstanceSummary, type PluginEntry, type PluginsView } from '../lib/api';
   import { eul } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
@@ -14,6 +14,10 @@
   let notice = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let filter = $state('');
+  /** 모드 서버면 "모드", 아니면 "플러그인" */
+  let mods = $derived(isModLoader(instance.software));
+  let word = $derived(mods ? '모드' : '플러그인');
+  let folder = $derived(mods ? 'mods' : 'plugins');
 
   async function load() {
     try {
@@ -55,7 +59,7 @@
     if (p.managed && !on) {
       const ok = await askConfirm({
         title: `${eul(label(p))} 끌까요?`,
-        message: '배포 연결로 들어온 플러그인이에요. 다음에 배포를 적용하면 다시 켜져요. 계속 빼려면 퍼블리셔에서 빼세요.',
+        message: `배포 연결로 들어온 ${word}이에요. 다음에 배포를 적용하면 다시 켜져요. 계속 빼려면 퍼블리셔에서 빼세요.`,
         confirmLabel: '끄기',
       });
       if (!ok) return;
@@ -66,8 +70,8 @@
   async function remove(p: PluginEntry) {
     const ok = await askConfirm({
       title: `${eul(label(p))} 치울까요?`,
-      message: '지우지 않고 서버 옆 plugins-removed 폴더로 옮겨요. 플러그인의 설정 폴더는 그대로 둬요.'
-        + (p.managed ? ' 배포 연결로 들어온 플러그인이라 다음 배포 적용 때 다시 놓여요.' : ''),
+      message: `지우지 않고 서버 옆 ${folder}-removed 폴더로 옮겨요. ${word}의 설정은 그대로 둬요.`
+        + (p.managed ? ` 배포 연결로 들어온 ${word}이라 다음 배포 적용 때 다시 놓여요.` : ''),
       confirmLabel: '치우기',
       danger: true,
     });
@@ -86,7 +90,7 @@
 <section class="panel">
   <div class="head">
     <div class="grow">
-      <h2>플러그인</h2>
+      <h2>{word}</h2>
       <p class="desc">
         {#if view}켜짐 {enabledCount}개 · 전체 {view.plugins.length}개{/if}
         {#if view?.running} · 바꾸려면 서버를 멈춰 주세요{/if}
@@ -97,8 +101,8 @@
 
   {#if view && view.plugins.length === 0}
     <p class="muted small">
-      아직 플러그인이 없어요. 도트 퍼블리셔에서 플러그인을 정해 게시한 뒤 <a href={href.server(instance.id, 'manage')}>관리 → 배포 연결</a>로 받거나,
-      서버 폴더의 <code>plugins</code>에 jar 파일을 넣고 다시 시작하세요.
+      아직 {word}이 없어요. 아래에서 찾아 넣거나, 도트 퍼블리셔에서 정해 게시한 뒤 <a href={href.server(instance.id, 'manage')}>관리 → 배포 연결</a>로 받거나,
+      서버 폴더의 <code>{folder}</code>에 jar 파일을 넣고 다시 시작하세요.
     </p>
   {/if}
 
@@ -117,8 +121,10 @@
           <div class="line">
             <strong>{label(p)}</strong>
             {#if p.version}<code>{p.version}</code>{/if}
-            {#if p.managed}<span class="tag" title="도트 퍼블리셔 배포로 들어온 플러그인">배포</span>{/if}
+            {#if p.managed}<span class="tag" title="도트 퍼블리셔 배포로 들어온 {word}">배포</span>{/if}
             {#if p.kind === 'velocity'}<span class="tag">Velocity</span>{/if}
+            {#if p.clientOnly}<span class="tag warn" title="게임 화면에서만 쓰는 모드예요. 서버에서는 쓸모없고 시작을 막을 수도 있어요.">클라이언트 전용</span>{/if}
+            {#if mods && p.kind && ['fabric', 'neoforge', 'forge'].includes(p.kind) && p.kind !== instance.software}<span class="tag warn" title="이 서버와 다른 로더용 모드예요">{p.kind}</span>{/if}
           </div>
           <div class="muted small">
             {p.description ?? ''}{p.description && p.authors.length ? ' · ' : ''}{p.authors.length ? p.authors.join(', ') : ''}
@@ -187,6 +193,9 @@
     border-radius: 99px;
     background: var(--surface-3, var(--surface));
     color: var(--muted);
+  }
+  .tag.warn {
+    color: var(--warn);
   }
   .file {
     overflow: hidden;
