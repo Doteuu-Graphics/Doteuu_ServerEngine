@@ -728,7 +728,10 @@ export interface DatabaseLinks {
   plugins: { id: string; name: string; servers: { instanceId: string; name: string; present: boolean; linked: boolean }[] }[];
 }
 
-/** Modrinth 플러그인 찾기 */
+/** 플러그인을 찾을 곳 */
+export type PluginSource = 'modrinth' | 'hangar';
+
+/** 플러그인 찾기 (Modrinth·Hangar) */
 export interface PluginHit {
   projectId: string;
   slug: string;
@@ -737,6 +740,8 @@ export interface PluginHit {
   author: string;
   downloads: number;
   iconUrl: string | null;
+  /** 출처 사이트의 플러그인 페이지 */
+  pageUrl: string;
 }
 
 export interface PluginVersion {
@@ -1190,12 +1195,12 @@ export const api = {
   databaseLinks: (i: string) => request<DatabaseLinks>(`/instances/${id(i)}/database/links`),
   setDatabaseLink: (i: string, plugin: string, enabled: boolean) =>
     put<DatabaseLinks>(`/instances/${id(i)}/database/links`, { plugin, enabled }),
-  searchPlugins: (i: string, q: string) =>
-    request<{ hits: PluginHit[]; total: number }>(`/instances/${id(i)}/plugin-store/search?q=${encodeURIComponent(q)}`),
-  pluginVersions: (i: string, project: string) =>
-    request<PluginVersion[]>(`/instances/${id(i)}/plugin-store/projects/${encodeURIComponent(project)}/versions`),
-  installPlugin: (i: string, versionId: string) =>
-    post<{ file: string; afterRestart: boolean }>(`/instances/${id(i)}/plugin-store/install`, { versionId }),
+  searchPlugins: (i: string, q: string, source: PluginSource = 'modrinth') =>
+    request<{ hits: PluginHit[]; total: number }>(`/instances/${id(i)}/plugin-store/search?q=${encodeURIComponent(q)}&source=${source}`),
+  pluginVersions: (i: string, project: string, source: PluginSource = 'modrinth') =>
+    request<PluginVersion[]>(`/instances/${id(i)}/plugin-store/projects/${encodeURIComponent(project)}/versions?source=${source}`),
+  installPlugin: (i: string, versionId: string, source: PluginSource = 'modrinth') =>
+    post<{ file: string; afterRestart: boolean }>(`/instances/${id(i)}/plugin-store/install`, { versionId, source }),
   serverFiles: (i: string) => request<ServerFileEntry[]>(`/instances/${id(i)}/files`),
   serverFile: (i: string, path: string) => request<ServerFile>(`/instances/${id(i)}/files/content?path=${encodeURIComponent(path)}`),
   saveServerFile: (i: string, body: { path: string; text: string; revision: string; force?: boolean; alsoTo?: string[] }) =>

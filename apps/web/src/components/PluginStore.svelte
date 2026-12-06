@@ -1,12 +1,18 @@
 <script lang="ts">
-  // Modrinth에서 이 서버에 맞는 플러그인 찾아 넣기 (해시 검사는 엔진이 한다)
-  import { api, ApiError, formatBytes, type InstanceSummary, type PluginHit, type PluginVersion } from '../lib/api';
+  // Modrinth·Hangar에서 이 서버에 맞는 플러그인 찾아 넣기 (해시 검사는 엔진이 한다)
+  import { api, ApiError, formatBytes, type InstanceSummary, type PluginHit, type PluginSource, type PluginVersion } from '../lib/api';
   import { eul } from '../lib/josa';
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
 
   let { instance, oninstalled }: { instance: InstanceSummary; oninstalled: () => void } = $props();
 
+  const SOURCES: { id: PluginSource; label: string; title: string }[] = [
+    { id: 'modrinth', label: 'Modrinth', title: '모드·플러그인 저장소 Modrinth' },
+    { id: 'hangar', label: 'Hangar', title: 'PaperMC의 플러그인 저장소 Hangar (Paper·Velocity 플러그인)' },
+  ];
+  let source = $state<PluginSource>('modrinth');
+  const sourceLabel = $derived(SOURCES.find((s) => s.id === source)!.label);
   let query = $state('');
   let hits = $state<PluginHit[] | null>(null);
   let total = $state(0);
@@ -17,11 +23,22 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
 
+  // 시험판이 앞에 있어도 '최신' 표시는 가장 새 정식 판에
+  const newest = $derived(versions ? Math.max(0, versions.findIndex((v) => v.versionType === 'release')) : -1);
   const count = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`);
   const TYPE: Record<string, string> = { beta: '베타', alpha: '알파' };
 
   function describe(e: unknown): string {
-    return e instanceof ApiError ? `${friendlyError(e.code)} (${e.message})` : 'Modrinth에 연결하지 못했어요.';
+    return e instanceof ApiError ? `${friendlyError(e.code)} (${e.message})` : `${sourceLabel}에 연결하지 못했어요.`;
+  }
+
+  function setSource(s: PluginSource) {
+    if (s === source) return;
+    source = s;
+    picked = null;
+    notice = null;
+    // 이미 찾은 적이 있으면 같은 말로 새 출처에서 다시 찾는다
+    if (hits !== null) void search();
   }
 
   async function search(event?: SubmitEvent) {
@@ -30,7 +47,7 @@
     error = null;
     picked = null;
     try {
-      const r = await api.searchPlugins(instance.id, query.trim());
+      const r = await api.searchPlugins(instance.id, query.trim(), source);
       hits = r.hits;
       total = r.total;
     } catch (e) {
@@ -45,7 +62,7 @@
     versions = null;
     error = null;
     try {
-      versions = await api.pluginVersions(instance.id, hit.projectId);
+      versions = await api.pluginVersions(instance.id, hit.projectId, source);
     } catch (e) {
       error = describe(e);
     }
@@ -54,7 +71,7 @@
   async function install(v: PluginVersion) {
     const ok = await askConfirm({
       title: `${picked?.title ?? '플러그인'} ${eul(v.versionNumber)} 넣을까요?`,
-      message: `${v.fileName} (${formatBytes(v.size)}) 파일을 Modrinth에서 받아 해시를 확인한 뒤 plugins 폴더에 넣어요.${v.required.length ? ` 함께 필요한 플러그인: ${v.required.map((r) => r[1]).join(', ')}` : ''}`,
+      message: `${v.fileName} (${formatBytes(v.size)}) 파일을 ${sourceLabel}에서 받아 해시를 확인한 뒤 plugins 폴더에 넣어요.${v.required.length ? ` 함께 필요한 플러그인: ${v.required.map((r) => r[1]).join(', ')}` : ''}`,
       confirmLabel: '넣기',
     });
     if (!ok) return;
@@ -62,7 +79,7 @@
     error = null;
     notice = null;
     try {
-      const r = await api.installPlugin(instance.id, v.id);
+      const r = await api.installPlugin(instance.id, v.id, source);
       notice = `${eul(r.file)} 넣었어요.${r.afterRestart ? ' 서버를 다시 시작하면 적용돼요.' : ''}`;
       oninstalled();
     } catch (e) {
@@ -74,7 +91,14 @@
 </script>
 
 <section class="panel store">
-  <h2>플러그인 찾기 <span class="muted small">Modrinth · 이 서버의 버전({instance.version ?? '?'})에 맞는 것만</span></h2>
+  <div class="head">
+    <h2>플러그인 찾기 <span class="muted small">이 서버의 버전({instance.version ?? '?'})에 맞는 것만</span></h2>
+    <div class="seg" role="tablist" aria-label="찾을 곳">
+      {#each SOURCES as s (s.id)}
+        <button role="tab" aria-selected={source === s.id} class:on={source === s.id} title={s.title} disabled={searching} onclick={() => setSource(s.id)}>{s.label}</button>
+      {/each}
+    </div>
+  </div>
   <form class="row" onsubmit={search}>
     <input type="search" placeholder="예: LuckPerms, 비워 두면 인기순" bind:value={query} aria-label="플러그인 찾기" />
     <button class="primary" type="submit" disabled={searching}>{searching ? '찾는 중…' : '찾기'}</button>
@@ -87,12 +111,12 @@
       <div class="row">
         <button onclick={() => (picked = null)}>← 결과로</button>
         <strong class="grow">{picked.title}</strong>
-        <a href={`https://modrinth.com/plugin/${picked.slug}`} target="_blank" rel="noopener noreferrer" class="small">Modrinth에서 보기</a>
+        <a href={picked.pageUrl} target="_blank" rel="noopener noreferrer" class="small">{sourceLabel}에서 보기</a>
       </div>
       {#if versions === null}
         <p class="muted small">버전을 불러오는 중…</p>
       {:else if versions.length === 0}
-        <p class="muted small">이 서버의 버전에 맞는 파일이 없어요.</p>
+        <p class="muted small">이 서버의 버전에 맞는 파일이 없어요.{source === 'hangar' ? ' 다른 사이트에서만 받는 판은 해시를 확인할 수 없어 여기에 보이지 않아요.' : ''}</p>
       {:else}
         <ul class="versions">
           {#each versions as v, i (v.id)}
@@ -100,7 +124,7 @@
               <span class="grow">
                 <strong>{v.versionNumber}</strong>
                 {#if TYPE[v.versionType]}<span class="tag">{TYPE[v.versionType]}</span>{/if}
-                {#if i === 0}<span class="tag new">최신</span>{/if}
+                {#if i === newest}<span class="tag new" title="가장 새 정식 판">최신</span>{/if}
                 <span class="muted small"> · {v.published.slice(0, 10)} · {formatBytes(v.size)}</span>
                 {#if v.required.length}
                   <span class="small need">함께 필요: {#each v.required as r, j (r[0])}{j ? ', ' : ''}<button class="link" onclick={() => { query = r[1]; void search(); }}>{r[1]}</button>{/each}</span>
@@ -144,6 +168,41 @@
   h2,
   p {
     margin: 0;
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .head h2 {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+
+  .seg button {
+    min-height: 28px;
+    padding: 2px 12px;
+    border: 0;
+    background: transparent;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .seg button.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm, none);
   }
 
   .row {

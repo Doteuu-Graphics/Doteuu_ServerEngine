@@ -998,6 +998,14 @@ struct PluginQuery {
     q: String,
     #[serde(default)]
     offset: u32,
+    #[serde(default)]
+    source: dse_core::PluginSource,
+}
+
+#[derive(serde::Deserialize)]
+struct PluginSourceQuery {
+    #[serde(default)]
+    source: dse_core::PluginSource,
 }
 
 async fn search_plugins(
@@ -1007,16 +1015,17 @@ async fn search_plugins(
     Query(q): Query<PluginQuery>,
 ) -> ApiResult<Json<PluginSearch>> {
     let id = InstanceId::parse(&id)?;
-    Ok(Json(state.engine.search_plugins(&who, &id, &q.q, q.offset).await?))
+    Ok(Json(state.engine.search_plugins(&who, &id, q.source, &q.q, q.offset).await?))
 }
 
 async fn plugin_versions(
     State(state): State<ApiState>,
     Extension(who): Extension<Principal>,
     Path((id, project)): Path<(String, String)>,
+    Query(q): Query<PluginSourceQuery>,
 ) -> ApiResult<Json<Vec<PluginVersion>>> {
     let id = InstanceId::parse(&id)?;
-    Ok(Json(state.engine.plugin_versions(&who, &id, &project).await?))
+    Ok(Json(state.engine.plugin_versions(&who, &id, q.source, &project).await?))
 }
 
 async fn install_plugin(

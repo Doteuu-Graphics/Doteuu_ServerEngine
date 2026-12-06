@@ -78,7 +78,7 @@ pub use server_files::{
     CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SaveServerFile, ServerFile, ServerFileEntry, SiblingSave,
     SyntaxProblem,
 };
-pub use plugin_store::{InstallPlugin, InstalledPlugin, PluginSearch, PluginVersion};
+pub use plugin_store::{InstallPlugin, InstalledPlugin, PluginSearch, PluginSource, PluginVersion};
 pub use logs::{ExportFormat, ExportLogs, ExportTicket, LogDownload, LogsGuard, ReadLogs};
 pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
