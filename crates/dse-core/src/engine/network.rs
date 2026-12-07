@@ -1,4 +1,6 @@
 //! 자바 네트워크 템플릿 (M6-d): Velocity 프록시 하나와 Paper 서버 여러 대를 한 번에 만들고 잇는다.
+//! 서버는 모드 서버(Fabric·NeoForge·Forge)일 수도 있다(2026-12-07, D-066): 모든 서버가 같은 게임·로더 판이고,
+//! Modrinth의 전달 모드(FabricProxy-Lite, Proxy Compatible Forge)를 해시 확인 뒤 넣어 `modern` 전달을 받는다.
 //! 명세: docs/specs/M6_JAVA.md §12
 //!
 //! 순서: 만들기(프록시는 공개 포트, 서버는 비공개 포트) → 한 번씩 실행해 설정 파일 만들기 → 잇기
@@ -17,7 +19,7 @@ use crate::{
     authz::{Access, authorize},
     instance::{INSTANCE_FILE, JavaSoftware, NetworkMember, NetworkRole, SERVER_DIR, validate_name},
     provision::{
-        download_to, http_client, java, network, properties,
+        download_to, http_client, java, mod_loader, network, properties,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
     util::{new_ulid, write_atomic},
@@ -46,9 +48,15 @@ pub struct CreateNetworkRequest {
     /// 비우면 로비·생활·야생. 첫 서버가 처음 접속하는 곳이다.
     #[serde(default)]
     pub servers: Vec<NetworkServerSpec>,
-    /// Paper 버전 (없으면 최신 정식)
+    /// 서버 종류: Paper(기본) 또는 모드 서버 Fabric·NeoForge·Forge
+    #[serde(default)]
+    pub software: Option<JavaSoftware>,
+    /// 게임 버전 (없으면 최신 정식, 모드 서버는 그 로더가 지원하는 최신)
     #[serde(default)]
     pub version: Option<String>,
+    /// 모드 서버의 로더 판 (없으면 권하는 판)
+    #[serde(default)]
+    pub loader: Option<String>,
     /// 프록시를 인터넷에 공개
     #[serde(default)]
     pub external: bool,
@@ -168,6 +176,10 @@ impl Engine {
             return Err(CoreError::InvalidInput("the Minecraft EULA must be accepted by the user".into()));
         }
         let name = validate_name(&req.name)?;
+        let backend = req.software.unwrap_or(JavaSoftware::Paper);
+        if backend != JavaSoftware::Paper && network::proxy_mod(backend).is_none() {
+            return Err(CoreError::InvalidInput(format!("{} servers cannot be network servers", backend.as_str())));
+        }
         let servers = if req.servers.is_empty() { default_servers() } else { req.servers.clone() };
         if servers.len() > MAX_SERVERS {
             return Err(CoreError::InvalidInput(format!("a network can have up to {MAX_SERVERS} servers")));
@@ -186,9 +198,10 @@ impl Engine {
         let java_req = |software, display: String, external, port, memory_mb| CreateJavaRequest {
             name: display,
             software,
-            version: if software == JavaSoftware::Paper { req.version.clone() } else { None },
-            loader: None,
-            with_fabric_api: false,
+            version: if software == JavaSoftware::Velocity { None } else { req.version.clone() },
+            loader: if software.is_mod_server() { req.loader.clone() } else { None },
+            // FabricProxy-Lite가 Fabric API를 필요로 한다
+            with_fabric_api: software == JavaSoftware::Fabric,
             memory_mb,
             port,
             external,
@@ -215,7 +228,7 @@ impl Engine {
         for spec in &servers {
             match self.prepare_java(
                 who,
-                java_req(JavaSoftware::Paper, format!("{name} {}", spec.name), false, None, spec.memory_mb),
+                java_req(backend, format!("{name} {}", spec.name), false, None, spec.memory_mb),
             ) {
                 Ok((m, s)) => prepared.push((Some(spec.clone()), m, s)),
                 Err(e) => {
@@ -228,7 +241,7 @@ impl Engine {
         self.engine_admin_log(
             who,
             "network.create",
-            json!({ "name": name, "servers": servers.iter().map(|s| &s.key).collect::<Vec<_>>(), "geyser": req.geyser, "external": req.external }),
+            json!({ "name": name, "software": backend.as_str(), "servers": servers.iter().map(|s| &s.key).collect::<Vec<_>>(), "geyser": req.geyser, "external": req.external }),
         );
         let task = self.tasks.start(TaskKind::CreateNetwork, None);
         let (engine, task_id) = (Arc::clone(self), task.id.clone());
@@ -250,10 +263,58 @@ impl Engine {
         task_id: &str,
         network_id: &str,
         name: &str,
-        prepared: Vec<(Option<NetworkServerSpec>, crate::instance::InstanceManifest, super::create_java::JavaSettings)>,
+        mut prepared: Vec<(Option<NetworkServerSpec>, crate::instance::InstanceManifest, super::create_java::JavaSettings)>,
         geyser: bool,
     ) -> CoreResult<()> {
         let detail = |text: String| self.tasks.update(task_id, |t| t.detail = Some(text));
+        // 0. 모드 서버: 모든 서버를 같은 게임·로더 판으로 정하고, 그 판에 맞는 전달 모드가 있는지 먼저 본다
+        let backend = prepared.get(1).map_or(JavaSoftware::Paper, |(_, _, s)| s.software);
+        let proxy_mod = network::proxy_mod(backend);
+        let mut game = String::new();
+        if let Some(m) = proxy_mod {
+            detail(format!("{} 판 확인 중", backend.as_str()));
+            let checked = async {
+                let first = &prepared[1].2;
+                let client = http_client()?;
+                // 게임 버전을 비우면: 이 로더가 지원하는 최근 판 가운데 전달 모드가 있는 가장 새 판
+                let game = match first.version.clone() {
+                    Some(g) => Some(g),
+                    None => {
+                        let mut found = None;
+                        for g in mod_loader::game_versions(client, backend, 6).await? {
+                            if super::plugin_store::mod_version(m.project, m.loader, &g).await?.is_some() {
+                                found = Some(g);
+                                break;
+                            }
+                        }
+                        found
+                    }
+                };
+                let release = mod_loader::resolve(client, backend, game.as_deref(), first.loader.as_deref()).await?;
+                if super::plugin_store::mod_version(m.project, m.loader, &release.version).await?.is_none() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "{} has no version for Minecraft {} yet; choose an older game version",
+                        m.title, release.version
+                    )));
+                }
+                Ok(release)
+            }
+            .await;
+            let release = match checked {
+                Ok(r) => r,
+                Err(e) => {
+                    for (_, _, s) in &prepared {
+                        self.release_ports(s.ports);
+                    }
+                    return Err(e);
+                }
+            };
+            for (_, _, s) in prepared.iter_mut().skip(1) {
+                s.version = Some(release.version.clone());
+                s.loader = release.build.clone();
+            }
+            game = release.version;
+        }
         // 1. 만들기 (실패하면 아직 만들지 않은 것의 예약을 푼다)
         let mut built: Vec<(Option<NetworkServerSpec>, InstanceId, (u16, u16))> = Vec::new();
         let mut rest = prepared.into_iter();
@@ -277,6 +338,18 @@ impl Engine {
             .map(|(spec, id, ports)| (spec.clone().expect("servers have specs"), id.clone(), ports.0))
             .collect();
 
+        // 1-1. 모드 서버에 전달 모드 (처음 실행 때 설정 파일을 만든다)
+        if let Some(m) = proxy_mod {
+            self.tasks.set_step(task_id, TaskStep::Install);
+            for (spec, id, _) in &servers {
+                detail(format!("{} {} 넣는 중", spec.name, m.title));
+                let dir = self.instance_dir(id).join(SERVER_DIR);
+                super::plugin_store::add_mod(&dir, m.project, m.loader, &game)
+                    .await?
+                    .ok_or_else(|| CoreError::Network(format!("{} for Minecraft {game} is no longer on Modrinth", m.title)))?;
+            }
+        }
+
         // 2. 한 번씩 실행해 설정 파일을 만든다
         self.tasks.set_step(task_id, TaskStep::Configure);
         for (spec, id, _) in &servers {
@@ -299,10 +372,24 @@ impl Engine {
         write_atomic(&toml_path, linked.as_bytes()).map_err(|e| CoreError::io(&toml_path, e))?;
         for (_, id, _) in &servers {
             let dir = self.instance_dir(id).join(SERVER_DIR);
-            let yml = dir.join("config").join("paper-global.yml");
-            let text = std::fs::read_to_string(&yml).map_err(|e| CoreError::io(&yml, e))?;
-            let updated = network::paper_velocity(&text, secret)?;
-            write_atomic(&yml, updated.as_bytes()).map_err(|e| CoreError::io(&yml, e))?;
+            if let Some(m) = proxy_mod {
+                let cfg = dir.join(m.config);
+                let text = match std::fs::read_to_string(&cfg) {
+                    Ok(t) => t,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                    Err(e) => return Err(CoreError::io(&cfg, e)),
+                };
+                let updated = network::mod_velocity(backend, &text, secret)?;
+                if let Some(parent) = cfg.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| CoreError::io(parent, e))?;
+                }
+                write_atomic(&cfg, updated.as_bytes()).map_err(|e| CoreError::io(&cfg, e))?;
+            } else {
+                let yml = dir.join("config").join("paper-global.yml");
+                let text = std::fs::read_to_string(&yml).map_err(|e| CoreError::io(&yml, e))?;
+                let updated = network::paper_velocity(&text, secret)?;
+                write_atomic(&yml, updated.as_bytes()).map_err(|e| CoreError::io(&yml, e))?;
+            }
             // 정품 확인은 프록시가 한다. 서버는 이 PC 안에서만 받아 프록시를 거치지 않는 접속을 막는다.
             let props = dir.join("server.properties");
             let text = std::fs::read_to_string(&props).map_err(|e| CoreError::io(&props, e))?;
@@ -401,7 +488,9 @@ mod tests {
         CreateNetworkRequest {
             name: "도트".into(),
             servers: Vec::new(),
+            software: None,
             version: None,
+            loader: None,
             external: false,
             proxy_port: None,
             proxy_memory_mb: None,
@@ -433,8 +522,24 @@ mod tests {
         let mut r = request();
         r.servers = vec![NetworkServerSpec { name: "a".into(), key: "a".into(), memory_mb: Some(10) }];
         assert!(engine.create_network(&who, r).is_err());
+        for software in [JavaSoftware::Vanilla, JavaSoftware::Velocity] {
+            let mut r = request();
+            r.software = Some(software);
+            assert!(engine.create_network(&who, r).is_err());
+        }
         // 실패한 검증은 포트를 예약한 채로 남기지 않는다
         assert!(engine.reserved_ports.lock().unwrap().is_empty());
+    }
+
+    /// Modrinth에 실제로 묻는다: 전달 모드가 그 게임 버전에 있는지 (2026-12-07: FabricProxy-Lite 26.3 있음, PCF 26.3 없음·26.2 있음)
+    #[tokio::test]
+    #[ignore = "asks Modrinth"]
+    async fn proxy_mods_on_modrinth() {
+        for (software, game) in [(JavaSoftware::Fabric, "26.3"), (JavaSoftware::NeoForge, "26.3"), (JavaSoftware::NeoForge, "26.2"), (JavaSoftware::Forge, "26.2")] {
+            let m = network::proxy_mod(software).unwrap();
+            let v = super::super::plugin_store::mod_version(m.project, m.loader, game).await.unwrap();
+            println!("{} {game}: {:?}", m.title, v.as_ref().and_then(|v| v["version_number"].as_str()));
+        }
     }
 
     #[test]

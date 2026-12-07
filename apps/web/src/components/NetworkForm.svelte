@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 네트워크 만들기 입력 (M6-d): Velocity 프록시 + Paper 서버 여러 대
+  // 네트워크 만들기 입력 (M6-d): Velocity 프록시 + Paper(또는 Fabric·NeoForge·Forge 모드) 서버 여러 대
   import type { CreateNetworkRequest, Difficulty, GameMode, JavaRelease } from '../lib/api';
   import { DIFFICULTY_LABEL, GAMEMODE_LABEL } from '../lib/labels';
 
@@ -19,6 +19,17 @@
     { name: '생활', key: 'life', memoryMb: 2048 },
     { name: '야생', key: 'wild', memoryMb: 2048 },
   ]);
+  type Backend = NonNullable<CreateNetworkRequest['software']>;
+  const BACKENDS: { value: Backend; label: string; forwarding: string }[] = [
+    { value: 'paper', label: 'Paper (플러그인)', forwarding: '' },
+    { value: 'fabric', label: 'Fabric (모드)', forwarding: 'FabricProxy-Lite' },
+    { value: 'neoforge', label: 'NeoForge (모드)', forwarding: 'Proxy Compatible Forge' },
+    { value: 'forge', label: 'Forge (모드)', forwarding: 'Proxy Compatible Forge' },
+  ];
+  let software = $state<Backend>('paper');
+  let loader = $state('');
+  const backend = $derived(BACKENDS.find((b) => b.value === software)!);
+  const modded = $derived(software !== 'paper');
   let version = $state('');
   let external = $state(false);
   let geyser = $state(true);
@@ -49,11 +60,14 @@
       if (!(s.memoryMb >= 512)) return void (error = '메모리는 512MB 이상이어야 해요.');
     }
     if (version.trim() && !/^[A-Za-z0-9._+-]{1,64}$/.test(version.trim())) return void (error = '버전 형식이 올바르지 않아요.');
+    if (modded && loader.trim() && !/^[A-Za-z0-9._+-]{1,64}$/.test(loader.trim())) return void (error = '로더 판 형식이 올바르지 않아요.');
     error = null;
     onNext({
       name: n,
       servers: servers.map((s) => ({ name: s.name.trim(), key: s.key, memoryMb: Number(s.memoryMb) })),
+      software,
       version: version.trim() || undefined,
+      loader: modded ? loader.trim() || undefined : undefined,
       external,
       geyser,
       gamemode,
@@ -67,8 +81,23 @@
     <span>네트워크 이름</span>
     <input bind:value={name} maxlength="24" required />
   </label>
+  <label>
+    <span>서버 종류</span>
+    <select bind:value={software}>
+      {#each BACKENDS as b (b.value)}
+        <option value={b.value}>{b.label}</option>
+      {/each}
+    </select>
+  </label>
+  {#if modded}
+    <p class="muted small">
+      모든 서버가 같은 게임·{backend.label.split(' ')[0]} 판으로 만들어지고, 프록시와 잇는 모드 <b>{backend.forwarding}</b>를 Modrinth에서 받아
+      해시를 확인한 뒤 넣어요{software === 'fabric' ? '(Fabric API 포함)' : ''}. 그 모드가 아직 없는 게임 버전이면 만들기 전에 알려 줘요.
+      플레이어는 서버와 같은 모드를 깔아야 접속할 수 있어요(도트 런처는 배포로 맞춰 줘요).
+    </p>
+  {/if}
   <p class="muted small">
-    Velocity 프록시 하나와 아래 Paper 서버들을 만들고 서로 이어요. 플레이어는 프록시 주소 하나로 들어와 첫 서버에서 시작해요.
+    Velocity 프록시 하나와 아래 {modded ? '모드' : 'Paper'} 서버들을 만들고 서로 이어요. 플레이어는 프록시 주소 하나로 들어와 첫 서버에서 시작해요.
     서버들은 이 PC 안에서만 접속을 받아요.
   </p>
 
@@ -88,9 +117,19 @@
 
   <div class="row2">
     <label>
-      <span>Paper 버전</span>
-      <input bind:value={version} maxlength="64" placeholder={latest ? `최신 ${latest.version}` : '비우면 최신 정식 버전'} />
+      <span>{modded ? '게임 버전' : 'Paper 버전'}</span>
+      <input
+        bind:value={version}
+        maxlength="64"
+        placeholder={modded ? '비우면 프록시 모드가 있는 최신' : latest ? `최신 ${latest.version}` : '비우면 최신 정식 버전'}
+      />
     </label>
+    {#if modded}
+      <label>
+        <span>로더 판</span>
+        <input bind:value={loader} maxlength="64" placeholder="비우면 권하는 판" />
+      </label>
+    {/if}
     <label>
       <span>게임 모드</span>
       <select bind:value={gamemode}>

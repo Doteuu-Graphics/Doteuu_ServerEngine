@@ -4,6 +4,9 @@
 //! - `velocity.toml`: 서버 목록·기본 서버·`modern` 전달 (주석·순서 보존, toml_edit)
 //! - Paper `config/paper-global.yml`: `proxies.velocity` (줄 단위 편집 — 서버가 만든 블록 형식만 다룬다)
 //! - Geyser `config.yml`: 베드락 포트, 인증 방식
+//! - 모드 서버(2026-12-07): Fabric은 FabricProxy-Lite(`config/FabricProxy-Lite.toml`의 `secret`), NeoForge·Forge는
+//!   Proxy Compatible Forge(`config/proxy-compatible-forge.toml`의 `[forwarding]` `enabled`·`mode`·`secret`).
+//!   키 이름은 두 모드의 jar(FabricProxy-Lite 2.12.0, PCF 1.3.1)에서 확인했다.
 //!
 //! 전달 비밀값(`forwarding.secret`)은 파일 사이에서만 옮기고 로그·API에 내보내지 않는다 (Core C-3).
 
@@ -11,7 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
-use crate::{CoreError, CoreResult};
+use crate::{CoreError, CoreResult, instance::JavaSoftware};
 
 const GEYSER_API: &str = "https://download.geysermc.org/v2/projects";
 
@@ -172,6 +175,62 @@ pub fn paper_velocity(text: &str, secret: &str) -> CoreResult<String> {
     yaml_set(&text, &["proxies", "velocity", "secret"], &yaml_quote(secret), file)
 }
 
+/// 모드 서버가 Velocity `modern` 전달을 받게 하는 Modrinth 모드
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProxyMod {
+    pub project: &'static str,
+    pub title: &'static str,
+    pub loader: &'static str,
+    /// 서버 폴더 기준 설정 파일 (전달 비밀값이 들어간다)
+    pub config: &'static str,
+}
+
+/// 네트워크 백엔드로 쓸 수 있는 서버 종류의 전달 모드. Paper는 내장이라 없음.
+pub fn proxy_mod(software: JavaSoftware) -> Option<ProxyMod> {
+    let pcf = |loader| ProxyMod {
+        project: "proxy-compatible-forge",
+        title: "Proxy Compatible Forge",
+        loader,
+        config: "config/proxy-compatible-forge.toml",
+    };
+    match software {
+        JavaSoftware::Fabric => Some(ProxyMod {
+            project: "fabricproxy-lite",
+            title: "FabricProxy-Lite",
+            loader: "fabric",
+            config: "config/FabricProxy-Lite.toml",
+        }),
+        JavaSoftware::NeoForge => Some(pcf("neoforge")),
+        JavaSoftware::Forge => Some(pcf("forge")),
+        _ => None,
+    }
+}
+
+/// 모드 서버의 전달 모드 설정에 비밀값을 넣는다. 파일이 없거나 비어 있으면 새로 만든다. 다른 값·주석은 그대로.
+pub fn mod_velocity(software: JavaSoftware, text: &str, secret: &str) -> CoreResult<String> {
+    let Some(m) = proxy_mod(software) else {
+        return Err(CoreError::Unsupported(format!("{} has no proxy forwarding mod", software.as_str())));
+    };
+    let file = m.config;
+    if secret.is_empty() || secret.chars().any(char::is_control) {
+        return Err(invalid(file, "bad forwarding secret"));
+    }
+    let mut doc: DocumentMut = text.parse().map_err(|e| invalid(file, e))?;
+    if software == JavaSoftware::Fabric {
+        doc["secret"] = value(secret);
+    } else {
+        let table = doc
+            .entry("forwarding")
+            .or_insert(Item::Table(Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| invalid(file, "forwarding is not a table"))?;
+        table["enabled"] = value(true);
+        table["mode"] = value("MODERN");
+        table["secret"] = value(secret);
+    }
+    Ok(doc.to_string())
+}
+
 /// Geyser를 프록시에 맞춘다: 베드락 포트, Floodgate 인증
 pub fn geyser_configure(text: &str, bedrock_port: u16) -> CoreResult<String> {
     let file = "Geyser config.yml";
@@ -241,6 +300,51 @@ pub async fn resolve_geyser(client: &reqwest::Client, project: &str) -> CoreResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mod_servers_receive_velocity_forwarding() {
+        // FabricProxy-Lite가 처음 만드는 파일
+        let fabric = "hackOnlineMode = true
+hackEarlySend = false
+hackMessageChain = true
+disconnectMessage = \"This server requires you to connect with Velocity.\"
+secret = \"\"
+";
+        let out = mod_velocity(JavaSoftware::Fabric, fabric, "abcDEF123").unwrap();
+        assert!(out.contains("secret = \"abcDEF123\""));
+        assert!(out.contains("hackOnlineMode = true") && out.contains("disconnectMessage"));
+        assert_eq!(mod_velocity(JavaSoftware::Fabric, "", "s1").unwrap().trim(), "secret = \"s1\"");
+
+        // 모드 설정 형식(nightconfig): 들여쓴 절, 주석
+        let pcf = "#Config version, DO NOT CHANGE THIS
+version = 1.0
+
+#Player Info Forwarding Settings
+[forwarding]
+	#Enable or disable player info forwarding.
+	enabled = false
+	#The type of forwarding to use
+	mode = \"LEGACY\"
+	secret = \"\"
+
+[crossStitch]
+	enabled = true
+";
+        let out = mod_velocity(JavaSoftware::NeoForge, pcf, "abc").unwrap();
+        let doc: DocumentMut = out.parse().unwrap();
+        assert_eq!(doc["forwarding"]["enabled"].as_bool(), Some(true));
+        assert_eq!(doc["forwarding"]["mode"].as_str(), Some("MODERN"));
+        assert_eq!(doc["forwarding"]["secret"].as_str(), Some("abc"));
+        assert_eq!(doc["crossStitch"]["enabled"].as_bool(), Some(true));
+        assert!(out.contains("#The type of forwarding to use"));
+        let fresh: DocumentMut = mod_velocity(JavaSoftware::Forge, "", "x").unwrap().parse().unwrap();
+        assert_eq!(fresh["forwarding"]["secret"].as_str(), Some("x"));
+
+        assert!(mod_velocity(JavaSoftware::Paper, "", "x").is_err());
+        assert!(mod_velocity(JavaSoftware::Fabric, "", "").is_err());
+        assert_eq!(proxy_mod(JavaSoftware::Forge).unwrap().loader, "forge");
+        assert!(proxy_mod(JavaSoftware::Vanilla).is_none());
+    }
 
     #[test]
     fn velocity_bind_follows_the_real_port() {

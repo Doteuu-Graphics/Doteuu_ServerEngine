@@ -355,9 +355,20 @@ pub fn is_secret_name(name: &str) -> bool {
     dot_manifest::is_secret(name)
 }
 
+/// 네트워크 모드 서버의 전달 모드 설정 (전달 비밀값이 들어 있고 엔진이 맞춘다)
+pub const PROXY_MOD_CONFIGS: [&str; 2] = ["config/FabricProxy-Lite.toml", "config/proxy-compatible-forge.toml"];
+
 /// §5.3 예약 경로 + 엔진 자신의 예약 (명세로 쓸 수 없는 곳이면 이유)
 pub fn reserved(path: &str, software: JavaSoftware) -> Option<&'static str> {
+    if PROXY_MOD_CONFIGS.iter().any(|c| path.eq_ignore_ascii_case(c)) {
+        return Some("the proxy forwarding settings hold a secret and are managed by the engine");
+    }
     dot_manifest::server_reserved(path, software == JavaSoftware::Velocity).map(dot_manifest::Reserved::message)
+}
+
+/// 관리 폴더 안이어도 치우지 않는 파일: 명세로 쓸 수 없는 곳(엔진·서버가 관리하는 설정, 비밀 파일)
+fn never_removed(rel: &str) -> bool {
+    reserved(rel, JavaSoftware::Paper).is_some() || reserved(rel, JavaSoftware::Velocity).is_some() || bedrock_reserved(rel).is_some()
 }
 
 /// 명세를 적용할 서버
@@ -908,6 +919,7 @@ pub fn plan(server_dir: &Path, state: &State, m: &ServerManifest) -> Plan {
                 if !wanted.contains(&l)
                     && !archive_dirs.iter().any(|a| l.starts_with(a))
                     && !protected(&rel)
+                    && !never_removed(&rel)
                     && !out.remove.contains(&rel)
                 {
                     out.remove.push(rel);
@@ -1149,6 +1161,10 @@ mod tests {
         let m = parse_server_manifest(neo.as_bytes(), &base(), JavaSoftware::NeoForge).unwrap();
         assert_eq!(m.loader, Some(("neoforge".into(), Some("26.3.0.119".into()))));
         assert_eq!(m.managed, ["mods"]);
+        // 네트워크 모드 서버의 전달 설정(비밀값)은 명세로 쓸 수 없다
+        assert!(reserved("config/fabricproxy-lite.toml", JavaSoftware::Fabric).is_some());
+        assert!(reserved("config/proxy-compatible-forge.toml", JavaSoftware::NeoForge).is_some());
+        assert!(reserved("config/other-mod.toml", JavaSoftware::NeoForge).is_none());
         assert!(parse_server_manifest(neo.as_bytes(), &base(), JavaSoftware::Forge).is_err());
         assert!(parse_server_manifest(neo.as_bytes(), &base(), JavaSoftware::Vanilla).is_err());
         // 로더 판이 다르면 경고만
@@ -1219,6 +1235,8 @@ mod tests {
         std::fs::write(tmp.join("plugins/old.jar"), b"old").unwrap(); // placed by the engine before
         std::fs::write(tmp.join("plugins/mine.jar"), b"mine").unwrap(); // put by a person, managed folder
         std::fs::write(tmp.join("plugins/LuckPerms/config.yml"), b"x").unwrap(); // protected
+        std::fs::create_dir_all(tmp.join("plugins/floodgate")).unwrap();
+        std::fs::write(tmp.join("plugins/floodgate/key.pem"), b"k").unwrap(); // secret: never removed
         std::fs::write(tmp.join("config.yml"), b"edited").unwrap(); // engine placed "orig", person edited
         let mut state = State::default();
         state

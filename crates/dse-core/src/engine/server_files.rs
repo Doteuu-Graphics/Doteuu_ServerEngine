@@ -3,7 +3,7 @@
 //! 플러그인·서버 설정(`plugins/…`, `config/…`, 서버 폴더 바로 아래 설정 파일) 가운데 **글자 파일만** 보여 주고 고친다.
 //! Forge·NeoForge 모드의 서버 설정(`defaultconfigs/…` = 새 월드에 복사되는 기본값, `<월드>/serverconfig/…` = 지금
 //! 월드의 값)도 다룬다. 월드 폴더의 다른 파일은 보이지 않는다.
-//! - 비밀 파일(`*.pem`, `forwarding.secret` 등)은 목록에도 없다.
+//! - 비밀 파일(`*.pem`, `forwarding.secret` 등)과 네트워크 모드 서버의 전달 모드 설정(비밀값이 든다)은 목록에도 없다.
 //! - `server.properties`는 서버 설정 화면이, `eula.txt`·권한·월드 파일은 다른 화면이 다룬다.
 //! - 엔진이 맞추는 값(네트워크 전달 설정, 공유 DB 접속 등)은 바꿀 수 없고 비밀값은 가려서 보낸다 (`file_guards`).
 //! - 저장하기 전 파일을 `file-edits/<시각>/<경로>`에 남기고(최근 30번), 다른 곳에서 바뀌었으면 저장하지 않는다.
@@ -173,7 +173,11 @@ pub(super) fn editable(path: &str) -> bool {
         return false;
     }
     let name = path.rsplit('/').next().unwrap_or(path);
-    if manifest::is_secret_name(name) || name.starts_with('.') || OTHER_SCREENS.contains(&path) {
+    if manifest::is_secret_name(name)
+        || name.starts_with('.')
+        || OTHER_SCREENS.contains(&path)
+        || manifest::PROXY_MOD_CONFIGS.iter().any(|c| path.eq_ignore_ascii_case(c))
+    {
         return false;
     }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -733,6 +737,8 @@ mod tests {
             "world/serverconfig.toml",
             "mods/a.toml",
             "libraries/x.json",
+            "config/FabricProxy-Lite.toml",
+            "config/proxy-compatible-forge.toml",
         ] {
             assert!(!editable(no), "{no}");
         }

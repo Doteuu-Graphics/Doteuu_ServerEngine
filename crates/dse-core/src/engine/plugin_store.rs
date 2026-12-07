@@ -321,19 +321,35 @@ fn place_new(dir: &std::path::Path, folder: &str, file_name: &str, bytes: &[u8])
 /// 새 Fabric 서버에 Fabric API(거의 모든 Fabric 모드가 필요로 한다)의 이 게임 버전 최신 정식판을 넣는다.
 /// 반환: 넣은 파일 이름. 맞는 판이 아직 없으면 없음.
 pub(super) async fn add_fabric_api(server_dir: &std::path::Path, game: &str) -> CoreResult<Option<String>> {
-    let target = Target { loaders: &["fabric"], version: game.to_owned(), mods: true };
+    add_mod(server_dir, "fabric-api", "fabric", game).await
+}
+
+/// Modrinth 프로젝트의 이 로더·게임 버전 최신 정식판(없으면 가장 새 판). 없으면 없음.
+pub(super) async fn mod_version(project: &str, loader: &str, game: &str) -> CoreResult<Option<Value>> {
     let list = get_json(
-        &format!("{API}/project/fabric-api/version"),
-        &[("loaders", json!(["fabric"]).to_string()), ("game_versions", json!([game]).to_string())],
+        &format!("{API}/project/{project}/version"),
+        &[("loaders", json!([loader]).to_string()), ("game_versions", json!([game]).to_string())],
     )
     .await?;
-    let Some(v) = list
+    Ok(list
         .as_array()
         .and_then(|a| a.iter().find(|v| v["version_type"] == "release").or(a.first()))
-    else {
+        .cloned())
+}
+
+/// 모드 서버에 Modrinth 모드 하나를 넣는다 (해시 확인). 반환: 넣은 파일 이름. 맞는 판이 없으면 없음.
+pub(super) async fn add_mod(server_dir: &std::path::Path, project: &str, loader: &'static str, game: &str) -> CoreResult<Option<String>> {
+    let loaders: &'static [&'static str] = match loader {
+        "fabric" => &["fabric"],
+        "neoforge" => &["neoforge"],
+        "forge" => &["forge"],
+        _ => return Err(CoreError::Internal(format!("unknown mod loader {loader}"))),
+    };
+    let Some(v) = mod_version(project, loader, game).await? else {
         return Ok(None);
     };
-    let (file_name, bytes) = fetch_modrinth_file(v, &target).await?;
+    let target = Target { loaders, version: game.to_owned(), mods: true };
+    let (file_name, bytes) = fetch_modrinth_file(&v, &target).await?;
     place_new(&server_dir.join("mods"), "mods", &file_name, &bytes)?;
     Ok(Some(file_name))
 }

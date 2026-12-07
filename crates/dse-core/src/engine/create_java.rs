@@ -114,9 +114,9 @@ pub struct JavaDefaults {
 /// 검증을 마친 생성 설정
 #[derive(Debug, Clone)]
 pub(super) struct JavaSettings {
-    software: JavaSoftware,
-    version: Option<String>,
-    loader: Option<String>,
+    pub(super) software: JavaSoftware,
+    pub(super) version: Option<String>,
+    pub(super) loader: Option<String>,
     with_fabric_api: bool,
     server_name: String,
     memory_mb: u32,

@@ -421,7 +421,7 @@
       <button class="kind" disabled={!javaDefaults?.supported} onclick={pickNetwork}>
         <PixelIcon name="block" size={32} />
         <strong>자바 · 네트워크</strong>
-        <span class="muted small">Velocity 프록시 + Paper 서버 여러 대(로비·생활·야생)를 한 번에 만들고 이어요. 베드락 접속(Geyser)도 넣을 수 있어요.</span>
+        <span class="muted small">Velocity 프록시 + Paper(또는 Fabric·NeoForge·Forge 모드) 서버 여러 대(로비·생활·야생)를 한 번에 만들고 이어요. 베드락 접속(Geyser)도 넣을 수 있어요.</span>
       </button>
       <button class="kind" disabled={!javaDefaults?.supported} onclick={() => pickJava('fabric')}>
         <PixelIcon name="pickaxe" size={32} />
@@ -665,7 +665,13 @@
     <div class="form">
       <p>
         {#if edition === 'network'}
-          Velocity 프록시와 Paper 서버는 PaperMC 공식 배포처에서{networkReq?.geyser ? ', Geyser·Floodgate는 GeyserMC 공식 배포처에서' : ''},
+          {#if networkReq?.software && networkReq.software !== 'paper'}
+            Velocity 프록시는 PaperMC 공식 배포처에서, {SOFTWARE_LABEL[networkReq.software]} 설치 파일은
+            {MOD_LOADERS.find((l) => l.id === networkReq?.software)?.source} 공식 배포처에서, 마인크래프트 서버는 Mojang 공식 서버에서,
+            프록시와 잇는 모드{networkReq.software === 'fabric' ? '(FabricProxy-Lite·Fabric API)' : '(Proxy Compatible Forge)'}는 Modrinth에서(해시 확인){networkReq?.geyser ? ', Geyser·Floodgate는 GeyserMC 공식 배포처에서' : ''},
+          {:else}
+            Velocity 프록시와 Paper 서버는 PaperMC 공식 배포처에서{networkReq?.geyser ? ', Geyser·Floodgate는 GeyserMC 공식 배포처에서' : ''},
+          {/if}
           자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요. 마인크래프트 서버를 실행하려면 아래 약관에 동의해야 해요.
         {:else if edition !== 'bedrock' && software === 'paper'}
           Paper 서버는 PaperMC 공식 배포처에서, 자바 런타임은 Eclipse Adoptium에서 이 기기로 직접 받아요.

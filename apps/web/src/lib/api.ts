@@ -206,7 +206,11 @@ export interface PluginsView {
 export interface CreateNetworkRequest {
   name: string;
   servers: { name: string; key: string; memoryMb?: number }[];
+  /** 서버 종류 (없으면 Paper). 모드 서버는 모두 같은 게임·로더 판이고 전달 모드가 들어간다 */
+  software?: 'paper' | 'fabric' | 'neoforge' | 'forge';
   version?: string;
+  /** 모드 서버의 로더 판 (없으면 권하는 판) */
+  loader?: string;
   external: boolean;
   proxyPort?: number;
   geyser: boolean;
