@@ -181,7 +181,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package-portable.ps1   # → ta
 
 ## Code signing policy
 
-Windows 릴리스는 [SignPath Foundation](https://signpath.org)의 무료 오픈소스 서명으로 서명해요(신청 중). 서명 범위·승인자·개인정보 처리: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)
+Windows 릴리스는 아직 코드 서명이 없어요(SignPath Foundation 무료 서명은 받지 못해 다른 방법을 고르는 중). 릴리스마다 `SHA256SUMS.txt`로 파일을 확인할 수 있어요. 서명 정책·연결하는 곳·개인정보 처리: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)
 
 ## 라이선스
 
