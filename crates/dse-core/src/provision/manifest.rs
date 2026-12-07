@@ -16,9 +16,9 @@ pub const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
 /// distribution.json 한도
 pub const MAX_DISTRIBUTION: u64 = 1024 * 1024;
 /// 파일 하나 한도
-pub const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_FILE: u64 = dot_manifest::MAX_FILE;
 /// 묶음을 푼 전체 크기 기본 한도 (§3.2)
-pub const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_UNPACKED: u64 = dot_manifest::MAX_UNPACKED;
 /// 상태 기록에서 묶음 폴더를 표시하는 앞말
 pub const ARCHIVE_MARK: &str = "archive:";
 
@@ -292,137 +292,24 @@ pub struct ServerManifest {
     pub protected: Vec<String>,
 }
 
-const WINDOWS_RESERVED: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
+// 경로·패턴·예약 경로·묶음 규칙은 Doteuu_Core `dot-manifest` (퍼블리셔·런처와 같은 규칙)
 
 /// §2.4 (`wildcards`면 §2.5 패턴의 `*`를 허용)
 pub fn check_path(path: &str, wildcards: bool) -> Result<(), String> {
-    if path.is_empty() || path.len() > 1024 {
-        return Err(format!("bad path length: {path:?}"));
-    }
-    if path.contains('\\') || path.contains(':') || path.starts_with('/') {
-        return Err(format!("bad path: {path:?}"));
-    }
-    for seg in path.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." || seg.len() > 255 {
-            return Err(format!("bad path segment in {path:?}"));
-        }
-        if seg.ends_with(' ') || seg.ends_with('.') {
-            return Err(format!("segment ends with a space or dot in {path:?}"));
-        }
-        let banned = |c: char| c.is_control() || "\"<>|?".contains(c) || (!wildcards && c == '*');
-        if seg.chars().any(banned) {
-            return Err(format!("bad character in {path:?}"));
-        }
-        let stem = seg.split('.').next().unwrap_or("").to_ascii_lowercase();
-        if WINDOWS_RESERVED.contains(&stem.as_str()) {
-            return Err(format!("reserved name in {path:?}"));
-        }
-    }
-    Ok(())
+    dot_manifest::check_path(path, wildcards).map_err(|e| e.to_string())
 }
 
 /// §2.5: `*`(한 조각 안), `**`(여러 조각), 폴더 이름은 그 아래 전체. 대소문자 무시.
-pub fn pattern_matches(pattern: &str, path: &str) -> bool {
-    fn segs(p: &[&str], s: &[&str]) -> bool {
-        match (p.first(), s.first()) {
-            (None, None) => true,
-            (Some(&"**"), _) => segs(&p[1..], s) || (!s.is_empty() && segs(p, &s[1..])),
-            (Some(pp), Some(ss)) => glob(pp, ss) && segs(&p[1..], &s[1..]),
-            _ => false,
-        }
-    }
-    fn glob(p: &str, s: &str) -> bool {
-        match p.split_once('*') {
-            None => p == s,
-            Some((head, tail)) => {
-                s.starts_with(head)
-                    && (head.len()..=s.len()).any(|i| s.is_char_boundary(i) && glob(tail, &s[i..]))
-            }
-        }
-    }
-    let pattern = pattern.to_lowercase();
-    let path = path.to_lowercase();
-    let p: Vec<&str> = pattern.split('/').collect();
-    let s: Vec<&str> = path.split('/').collect();
-    segs(&p, &s) || (!pattern.contains('*') && path.starts_with(&format!("{pattern}/")))
-}
-
-const SECRET_NAMES: &[&str] = &[
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.jks",
-    ".env",
-    ".env.*",
-    "forwarding.secret",
-];
+pub use dot_manifest::pattern_matches;
 
 /// 비밀 파일 이름인지 (`*.pem`, `forwarding.secret` 등)
 pub fn is_secret_name(name: &str) -> bool {
-    SECRET_NAMES.iter().any(|p| pattern_matches(p, name))
+    dot_manifest::is_secret(name)
 }
 
 /// §5.3 예약 경로 + 엔진 자신의 예약 (명세로 쓸 수 없는 곳이면 이유)
 pub fn reserved(path: &str, software: JavaSoftware) -> Option<&'static str> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if SECRET_NAMES.iter().any(|p| pattern_matches(p, name)) {
-        return Some("secret files are never carried by a manifest");
-    }
-    if pattern_matches("server.properties", path) {
-        return Some("server.properties is managed by the engine");
-    }
-    if pattern_matches("eula.txt", path) {
-        return Some("the EULA is accepted by a person");
-    }
-    if (!path.contains('/') && pattern_matches("*.jar", path))
-        || pattern_matches("libraries", path)
-        || pattern_matches("versions", path)
-    {
-        return Some("server programs come from official sources");
-    }
-    if pattern_matches("dse-*", path)
-        || pattern_matches("plugins/.paper-remapped", path)
-        || pattern_matches("cache", path)
-        || pattern_matches(".fabric", path)
-    {
-        return Some("managed by the engine or the server itself");
-    }
-    // 모드 로더 설치 파일이 만드는 시작 파일 (엔진이 메모리·인자를 정한다)
-    if ["run.bat", "run.sh", "user_jvm_args.txt"].iter().any(|p| pattern_matches(p, path)) {
-        return Some("the engine starts the server with its own settings");
-    }
-    match software {
-        JavaSoftware::Velocity => {
-            if pattern_matches("velocity.toml", path) {
-                return Some("proxy settings are managed by the engine");
-            }
-        }
-        _ => {
-            const WORLD: &[&str] = &[
-                "world",
-                "world_nether",
-                "world_the_end",
-                "ops.json",
-                "whitelist.json",
-                "banned-players.json",
-                "banned-ips.json",
-                "usercache.json",
-            ];
-            if WORLD.iter().any(|d| pattern_matches(d, path)) {
-                return Some("worlds and permissions are managed by people");
-            }
-            if pattern_matches("config/paper-global.yml", path) {
-                return Some(
-                    "paper-global.yml holds the proxy secret and is managed by the engine",
-                );
-            }
-        }
-    }
-    None
+    dot_manifest::server_reserved(path, software == JavaSoftware::Velocity).map(dot_manifest::Reserved::message)
 }
 
 /// 서버 명세를 읽고 검사한다 (§4.1 1단계, §5)
@@ -570,12 +457,9 @@ pub fn parse_server_manifest(
         });
     }
     // §2.4: 같은 경로 두 번, 다른 경로의 상위 폴더 금지 (대소문자 무시)
-    let mut lower: Vec<String> = files.iter().map(|f| f.path.to_lowercase()).collect();
-    lower.sort();
-    for w in lower.windows(2) {
-        if w[0] == w[1] || w[1].starts_with(&format!("{}/", w[0])) {
-            return Err(bad(format!("{} and {} overlap", w[0], w[1])));
-        }
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    if let Some((a, b)) = dot_manifest::overlap(&paths) {
+        return Err(bad(format!("{a} and {b} overlap")));
     }
     Ok(ServerManifest {
         id,
@@ -835,31 +719,7 @@ pub fn unknown_hosts(files: &[FileEntry], trusted: &[String]) -> Vec<String> {
 }
 
 /// §3.2: 모든 항목 경로가 §2.4를 지키고, 링크가 없고, 풀린 크기가 한도 안
-pub fn check_zip(bytes: &[u8], limit: u64) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-        .map_err(|e| format!("not a ZIP ({e})"))?;
-    let mut total = 0u64;
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        if entry.is_symlink() {
-            return Err("link entries are not allowed".into());
-        }
-        let name = entry
-            .name()
-            .map_err(|e| e.to_string())?
-            .trim_end_matches('/')
-            .to_owned();
-        if name.is_empty() {
-            continue;
-        }
-        check_path(&name, false)?;
-        total = total.saturating_add(entry.size());
-        if total > limit {
-            return Err("unpacks to more than allowed".into());
-        }
-    }
-    Ok(())
-}
+pub use dot_manifest::check_zip;
 
 /// 검사한 ZIP을 `dest`에 푼다
 pub fn extract_zip(bytes: &[u8], dest: &Path) -> CoreResult<()> {

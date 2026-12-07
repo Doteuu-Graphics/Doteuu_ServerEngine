@@ -9,248 +9,44 @@
 //!
 //! 실행은 엔진이 정한 메모리·플래그 뒤에 로더의 시작 방법을 붙인다 (`user_jvm_args.txt`·`run.bat`은 쓰지 않는다).
 
-use std::{collections::HashMap, path::Path, process::Stdio, time::Duration};
+use std::{path::Path, process::Stdio, time::Duration};
 
-use serde::Serialize;
-use serde_json::Value;
+use dot_loader::{fabric, forge, neoforge};
 
-use super::java::{self, FileHash, JavaRelease, bad_response, compare_versions, get_json, get_text, is_hex, is_official_url};
+use super::java::{self, FileHash, JavaRelease, bad_response, compare_versions, get_json, get_text, is_official_url};
 use crate::{CoreError, CoreResult, instance::JavaSoftware};
 
-const FABRIC_META: &str = "https://meta.fabricmc.net/v2/versions";
-const NEOFORGE_VERSIONS: &str = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
-const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
-const FORGE_PROMOTIONS: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
-const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
-/// Forge는 1.17부터 지금의 설치 형식(인자 파일)을 쓴다
-const FORGE_MIN_GAME: &str = "1.17";
+/// 고를 수 있는 로더 버전 (Doteuu_Core `dot-loader` — 퍼블리셔·런처와 같은 규칙으로 고른다)
+pub use dot_loader::LoaderVersion;
+
 /// 설치 파일이 끝날 때까지 (라이브러리를 수십 개 받는다)
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// 고르는 목록에 보일 로더 버전 수
 const LOADER_LIST_LIMIT: usize = 30;
 
-/// 고를 수 있는 로더 버전
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LoaderVersion {
-    pub version: String,
-    /// 정식판 (베타가 아님)
-    pub stable: bool,
-    /// 기본으로 고를 판 (Forge recommended, 그 밖에는 가장 새 정식판)
-    pub recommended: bool,
-}
-
 /// 로더 버전 문자열이 안전한지 (파일 이름·경로에 쓰인다)
 pub fn is_valid_loader(v: &str) -> bool {
-    java::is_valid_version(v)
+    java::is_valid_version(v) && dot_loader::is_safe_version(v)
 }
 
-// ---------- Fabric ----------
-
-/// 게임 버전 목록에서 정식판만, 받은 순서(최신부터) 그대로
-pub fn parse_fabric_games(json: &Value) -> CoreResult<Vec<String>> {
-    Ok(json
-        .as_array()
-        .ok_or_else(|| bad_response("Fabric"))?
-        .iter()
-        .filter(|g| g["stable"].as_bool() == Some(true))
-        .filter_map(|g| g["version"].as_str())
-        .filter(|v| java::is_stable_version(v))
-        .map(str::to_owned)
-        .collect())
-}
-
-/// 로더 목록 (`/versions/loader` 또는 `/versions/loader/<mc>`) → 베타가 아닌 판, 최신부터.
-/// Fabric은 가장 새 판 하나에만 `stable`을 붙이므로 그 판을 권한다.
-pub fn parse_fabric_loaders(json: &Value) -> CoreResult<Vec<LoaderVersion>> {
-    let list = json.as_array().ok_or_else(|| bad_response("Fabric"))?;
-    let mut out: Vec<LoaderVersion> = list
-        .iter()
-        // 게임 버전별 목록은 `{loader: {...}}`, 전체 목록은 `{...}`
-        .map(|e| if e["loader"].is_object() { &e["loader"] } else { e })
-        .filter_map(|l| Some((l["version"].as_str()?, l["stable"].as_bool() == Some(true))))
-        .filter(|(v, _)| is_valid_loader(v) && java::is_stable_version(v))
-        .map(|(v, flagged)| LoaderVersion { version: v.to_owned(), stable: true, recommended: flagged })
-        .collect();
-    out.sort_by(|a, b| compare_versions(&b.version, &a.version));
-    out.dedup_by(|a, b| a.version == b.version);
-    if !out.iter().any(|l| l.recommended)
-        && let Some(first) = out.first_mut()
-    {
-        first.recommended = true;
-    }
-    Ok(out)
-}
-
-/// 가장 새 정식 설치 파일의 (버전, 주소)
-pub fn parse_fabric_installer(json: &Value) -> CoreResult<(String, String)> {
-    let what = "Fabric installer";
-    let best = json
-        .as_array()
-        .ok_or_else(|| bad_response(what))?
-        .iter()
-        .filter(|i| i["stable"].as_bool() == Some(true))
-        .filter_map(|i| Some((i["version"].as_str()?, i["url"].as_str()?)))
-        .filter(|(v, _)| is_valid_loader(v))
-        .max_by(|a, b| compare_versions(a.0, b.0))
-        .ok_or_else(|| bad_response(what))?;
-    if !is_official_url(best.1, &["maven.fabricmc.net"]) || !best.1.ends_with(".jar") {
-        return Err(bad_response(what));
-    }
-    Ok((best.0.to_owned(), best.1.to_owned()))
-}
-
-// ---------- NeoForge ----------
-
-/// 게임 버전 → NeoForge 버전 앞부분 (`1.21.1` → `21.1.`, `1.21` → `21.0.`, `26.3` → `26.3.0.`, `26.1.2` → `26.1.2.`)
-pub fn neoforge_prefix(game: &str) -> Option<String> {
-    if !java::is_stable_version(game) {
-        return None;
-    }
-    let parts: Vec<&str> = game.split('.').collect();
-    match parts.as_slice() {
-        ["1", minor] => Some(format!("{minor}.0.")),
-        ["1", minor, patch] => Some(format!("{minor}.{patch}.")),
-        [year, drop] => Some(format!("{year}.{drop}.0.")),
-        [year, drop, hotfix] => Some(format!("{year}.{drop}.{hotfix}.")),
-        _ => None,
-    }
-}
-
-/// NeoForge 버전 → 게임 버전 (`21.1.268` → `1.21.1`, `26.3.0.119` → `26.3`). 알 수 없는 형식은 없음.
-pub fn neoforge_game(version: &str) -> Option<String> {
-    let base = version.split(['-', '+']).next()?;
-    let nums: Vec<u32> = base.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
-    match nums.as_slice() {
-        // 25년 이전 형식: <minor>.<patch>.<build>
-        [minor, patch, _] if *minor >= 20 && *minor < 25 => Some(if *patch == 0 {
-            format!("1.{minor}")
-        } else {
-            format!("1.{minor}.{patch}")
-        }),
-        // 26.1 이후: <year>.<drop>.<hotfix>.<build>
-        [year, drop, hotfix, _] if *year >= 25 => Some(if *hotfix == 0 {
-            format!("{year}.{drop}")
-        } else {
-            format!("{year}.{drop}.{hotfix}")
-        }),
-        _ => None,
-    }
-}
-
-/// 알파·스냅숏이 아닌 판 (베타는 넣는다 — 새 게임 버전 초기에는 베타뿐이다)
-fn neoforge_usable(v: &str) -> bool {
-    !v.contains("alpha") && !v.contains("snapshot") && !v.contains('+') && is_valid_loader(v)
-}
-
-/// 버전 목록 응답 (`{versions: [...]}`)
-pub fn parse_neoforge_versions(json: &Value) -> CoreResult<Vec<String>> {
-    Ok(json["versions"]
-        .as_array()
-        .ok_or_else(|| bad_response("NeoForge"))?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|v| neoforge_usable(v) && neoforge_game(v).is_some())
-        .map(str::to_owned)
-        .collect())
-}
-
-/// 이 게임 버전의 NeoForge 판, 최신부터. 정식판이 있으면 가장 새 정식판을 권한다.
-pub fn neoforge_loaders(all: &[String], game: &str) -> Vec<LoaderVersion> {
-    let Some(prefix) = neoforge_prefix(game) else { return Vec::new() };
-    let mut out: Vec<LoaderVersion> = all
-        .iter()
-        .filter(|v| v.starts_with(&prefix) && neoforge_game(v).as_deref() == Some(game))
-        .map(|v| LoaderVersion { version: v.clone(), stable: !v.contains('-'), recommended: false })
-        .collect();
-    out.sort_by(|a, b| compare_versions(numeric(&b.version), numeric(&a.version)));
-    recommend_first_stable(&mut out);
-    out
-}
-
-/// 정식판 중 첫째, 없으면 맨 앞을 권한다
-fn recommend_first_stable(list: &mut [LoaderVersion]) {
-    let pick = list.iter().position(|l| l.stable).unwrap_or(0);
-    if let Some(l) = list.get_mut(pick) {
-        l.recommended = true;
-    }
-}
-
-/// 비교용 숫자 부분 (`21.0.0-beta` → `21.0.0`)
-fn numeric(v: &str) -> &str {
-    v.split(['-', '+']).next().unwrap_or(v)
-}
-
-// ---------- Forge ----------
-
-/// `maven-metadata.xml`의 `<version>mc-forge</version>` → (게임, Forge) 목록
-pub fn parse_forge_metadata(xml: &str) -> Vec<(String, String)> {
-    xml.split("<version>")
-        .skip(1)
-        .filter_map(|s| s.split("</version>").next())
-        .filter_map(|v| {
-            let (game, forge) = v.trim().split_once('-')?;
-            // `1.7.10-10.13.4.1614-1.7.10` 같은 옛 형식은 빼고 정식 숫자 버전만
-            (java::is_stable_version(game) && java::is_stable_version(forge)).then(|| (game.to_owned(), forge.to_owned()))
-        })
-        .collect()
-}
-
-/// `promotions_slim.json` → 게임 버전별 (recommended, latest)
-pub fn parse_forge_promotions(json: &Value) -> CoreResult<HashMap<String, (Option<String>, Option<String>)>> {
-    let promos = json["promos"].as_object().ok_or_else(|| bad_response("Forge"))?;
-    let mut out: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    for (key, value) in promos {
-        let (Some((game, kind)), Some(v)) = (key.rsplit_once('-'), value.as_str()) else { continue };
-        if !java::is_stable_version(game) || !java::is_stable_version(v) {
-            continue;
-        }
-        let entry = out.entry(game.to_owned()).or_default();
-        match kind {
-            "recommended" => entry.0 = Some(v.to_owned()),
-            "latest" => entry.1 = Some(v.to_owned()),
-            _ => {}
-        }
-    }
-    Ok(out)
-}
-
-/// 지금 설치 형식을 쓰는 게임 버전인지
-fn forge_supported_game(game: &str) -> bool {
-    compare_versions(game, FORGE_MIN_GAME) != std::cmp::Ordering::Less
-}
-
-/// 이 게임 버전의 Forge 판, 최신부터. recommended(없으면 latest)를 권한다.
-pub fn forge_loaders(all: &[(String, String)], promos: Option<&(Option<String>, Option<String>)>, game: &str) -> Vec<LoaderVersion> {
-    let pick = promos.and_then(|(r, l)| r.clone().or_else(|| l.clone()));
-    let mut out: Vec<LoaderVersion> = all
-        .iter()
-        .filter(|(g, _)| g == game)
-        .map(|(_, f)| LoaderVersion { version: f.clone(), stable: true, recommended: pick.as_deref() == Some(f) })
-        .collect();
-    out.sort_by(|a, b| compare_versions(&b.version, &a.version));
-    out.dedup_by(|a, b| a.version == b.version);
-    if !out.iter().any(|l| l.recommended)
-        && let Some(first) = out.first_mut()
-    {
-        first.recommended = true;
-    }
-    out
-}
-
-// ---------- 목록·설치 정보 (네트워크) ----------
+// ---------- 목록·설치 정보 (네트워크). 어떤 판을 고르는지는 dot-loader가 정한다 ----------
 
 /// 이 로더로 만들 수 있는 정식 게임 버전, 최신부터
 pub async fn game_versions(client: &reqwest::Client, software: JavaSoftware, limit: usize) -> CoreResult<Vec<String>> {
     let mut games = match software {
-        JavaSoftware::Fabric => parse_fabric_games(&get_json(client, &format!("{FABRIC_META}/game"), "Fabric").await?)?,
+        JavaSoftware::Fabric => {
+            let json = get_json(client, &format!("{}/game", fabric::META_URL), "Fabric").await?;
+            fabric::games(&json).ok_or_else(|| bad_response("Fabric"))?
+        }
         JavaSoftware::NeoForge => {
-            let all = parse_neoforge_versions(&get_json(client, NEOFORGE_VERSIONS, "NeoForge").await?)?;
-            all.iter().filter_map(|v| neoforge_game(v)).collect()
+            let json = get_json(client, neoforge::VERSIONS_URL, "NeoForge").await?;
+            let all = neoforge::versions(&json).ok_or_else(|| bad_response("NeoForge"))?;
+            all.iter().filter_map(|v| neoforge::game_of(v)).collect()
         }
         JavaSoftware::Forge => {
-            let promos = parse_forge_promotions(&get_json(client, FORGE_PROMOTIONS, "Forge").await?)?;
-            promos.into_keys().filter(|g| forge_supported_game(g)).collect()
+            let json = get_json(client, forge::PROMOTIONS_URL, "Forge").await?;
+            let promos = forge::promotions(&json).ok_or_else(|| bad_response("Forge"))?;
+            promos.into_keys().filter(|g| forge::supported(g)).collect()
         }
         _ => return Err(CoreError::InvalidInput(format!("{} is not a mod loader", software.as_str()))),
     };
@@ -269,24 +65,24 @@ pub async fn loader_versions(client: &reqwest::Client, software: JavaSoftware, g
     let mut list = match software {
         JavaSoftware::Fabric => {
             // 게임 버전별 목록이 비어 있으면 Fabric이 그 버전을 아직 지원하지 않는 것이다
-            let url = format!("{FABRIC_META}/loader/{game}");
-            match get_json(client, &url, "Fabric").await {
-                Ok(json) => parse_fabric_loaders(&json)?,
+            match get_json(client, &fabric::loaders_url(game), "Fabric").await {
+                Ok(json) => fabric::loaders(&json).ok_or_else(|| bad_response("Fabric"))?,
                 Err(CoreError::InvalidInput(_)) => Vec::new(),
                 Err(e) => return Err(e),
             }
         }
         JavaSoftware::NeoForge => {
-            let all = parse_neoforge_versions(&get_json(client, NEOFORGE_VERSIONS, "NeoForge").await?)?;
-            neoforge_loaders(&all, game)
+            let json = get_json(client, neoforge::VERSIONS_URL, "NeoForge").await?;
+            neoforge::loaders(&neoforge::versions(&json).ok_or_else(|| bad_response("NeoForge"))?, game)
         }
         JavaSoftware::Forge => {
-            if !forge_supported_game(game) {
-                return Err(CoreError::Unsupported(format!("Forge servers before {FORGE_MIN_GAME} are not supported")));
+            if !forge::supported(game) {
+                return Err(CoreError::Unsupported(format!("Forge servers before {} are not supported", forge::MIN_GAME)));
             }
-            let xml = get_text(client, &format!("{FORGE_MAVEN}/maven-metadata.xml"), "Forge").await?;
-            let promos = parse_forge_promotions(&get_json(client, FORGE_PROMOTIONS, "Forge").await?)?;
-            forge_loaders(&parse_forge_metadata(&xml), promos.get(game), game)
+            let xml = get_text(client, forge::METADATA_URL, "Forge").await?;
+            let json = get_json(client, forge::PROMOTIONS_URL, "Forge").await?;
+            let promos = forge::promotions(&json).ok_or_else(|| bad_response("Forge"))?;
+            forge::loaders(&forge::metadata(&xml), promos.get(game), game)
         }
         _ => return Err(CoreError::InvalidInput(format!("{} is not a mod loader", software.as_str()))),
     };
@@ -297,23 +93,11 @@ pub async fn loader_versions(client: &reqwest::Client, software: JavaSoftware, g
     Ok(list)
 }
 
-/// `.sha256` 파일의 해시 (앞 64자)
-pub fn parse_sha256_file(text: &str) -> Option<String> {
-    let h = text.split_whitespace().next()?;
-    is_hex(h, 64).then(|| h.to_ascii_lowercase())
-}
-
 /// 설치 파일의 (주소, 공식 호스트)
 fn installer_url(software: JavaSoftware, game: &str, loader: &str) -> Option<(String, &'static str)> {
     match software {
-        JavaSoftware::NeoForge => Some((
-            format!("{NEOFORGE_MAVEN}/{loader}/neoforge-{loader}-installer.jar"),
-            "maven.neoforged.net",
-        )),
-        JavaSoftware::Forge => Some((
-            format!("{FORGE_MAVEN}/{game}-{loader}/forge-{game}-{loader}-installer.jar"),
-            "maven.minecraftforge.net",
-        )),
+        JavaSoftware::NeoForge => Some((neoforge::installer_url(loader), neoforge::HOST)),
+        JavaSoftware::Forge => Some((forge::installer_url(game, loader), forge::HOST)),
         _ => None,
     }
 }
@@ -357,8 +141,9 @@ pub async fn resolve(
     let vanilla = java::resolve_vanilla(client, Some(&game)).await?;
     let (url, host) = match software {
         JavaSoftware::Fabric => {
-            let (_, url) = parse_fabric_installer(&get_json(client, &format!("{FABRIC_META}/installer"), "Fabric").await?)?;
-            (url, "maven.fabricmc.net")
+            let json = get_json(client, &format!("{}/installer", fabric::META_URL), "Fabric").await?;
+            let (_, url) = fabric::installer(&json).ok_or_else(|| bad_response("Fabric installer"))?;
+            (url, fabric::HOST)
         }
         _ => installer_url(software, &game, &loader)
             .ok_or_else(|| CoreError::InvalidInput(format!("{} is not a mod loader", software.as_str())))?,
@@ -366,7 +151,7 @@ pub async fn resolve(
     if !is_official_url(&url, &[host]) {
         return Err(bad_response("mod loader"));
     }
-    let sha256 = parse_sha256_file(&get_text(client, &format!("{url}.sha256"), "mod loader checksum").await?)
+    let sha256 = dot_loader::checksum_file(&get_text(client, &format!("{url}.sha256"), "mod loader checksum").await?, 64)
         .ok_or_else(|| bad_response("mod loader checksum"))?;
     Ok(JavaRelease {
         software,
@@ -477,7 +262,6 @@ pub async fn run_installer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     /// 실제 공식 설치 파일로 세 로더를 임시 폴더에 설치한다 (네트워크·수백 MB, 서버는 돌리지 않으므로 EULA 없음).
     /// `cargo test -p dse-core --lib -- --ignored real_loader_installs --nocapture`
@@ -520,80 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn neoforge_versions_map_to_games() {
-        assert_eq!(neoforge_prefix("1.21.1").as_deref(), Some("21.1."));
-        assert_eq!(neoforge_prefix("1.21").as_deref(), Some("21.0."));
-        assert_eq!(neoforge_prefix("26.3").as_deref(), Some("26.3.0."));
-        assert_eq!(neoforge_prefix("26.1.2").as_deref(), Some("26.1.2."));
-        assert_eq!(neoforge_prefix("26.3-rc-1"), None);
-        assert_eq!(neoforge_game("21.1.268").as_deref(), Some("1.21.1"));
-        assert_eq!(neoforge_game("21.0.0-beta").as_deref(), Some("1.21"));
-        assert_eq!(neoforge_game("26.3.0.119").as_deref(), Some("26.3"));
-        assert_eq!(neoforge_game("26.1.2.130").as_deref(), Some("26.1.2"));
-        assert_eq!(neoforge_game("0.25w14craftmine.3-beta"), None);
-
-        let json = json!({"isSnapshot":false,"versions":["0.25w14craftmine.3-beta","21.1.1","21.1.268","26.1.0.0-alpha.1+snapshot-1",
-            "26.3.0.0-beta","26.3.0.1-beta","26.3.0.2","26.3.0.119","26.3.1.0-beta"]});
-        let all = parse_neoforge_versions(&json).unwrap();
-        assert!(!all.iter().any(|v| v.contains("alpha") || v.contains("craftmine")));
-        let l = neoforge_loaders(&all, "26.3");
-        assert_eq!(l.iter().map(|l| l.version.as_str()).collect::<Vec<_>>(), ["26.3.0.119", "26.3.0.2", "26.3.0.1-beta", "26.3.0.0-beta"]);
-        assert!(l[0].recommended && l[0].stable && !l[2].stable);
-        // 베타뿐이면 가장 새 베타를 권한다
-        let l = neoforge_loaders(&all, "26.3.1");
-        assert_eq!(l.len(), 1);
-        assert!(l[0].recommended && !l[0].stable);
-        assert!(neoforge_loaders(&all, "1.20.1").is_empty());
-    }
-
-    #[test]
-    fn forge_lists_and_promotions() {
-        let xml = "<metadata><versioning><versions><version>1.21-51.0.33</version><version>26.3-66.1.9</version>\
-                   <version>26.3-66.1.10</version><version>26.3-66.1.8</version>\
-                   <version>1.7.10-10.13.4.1614-1.7.10</version></versions></versioning></metadata>";
-        let all = parse_forge_metadata(xml);
-        assert_eq!(all.len(), 4);
-        let promos = parse_forge_promotions(&json!({"homepage":"x","promos":{
-            "26.3-latest":"66.1.10","26.3-recommended":"66.1.9","1.21-latest":"51.0.33","1.7.10-latest":"10.13.4.1614"}}))
-        .unwrap();
-        let l = forge_loaders(&all, promos.get("26.3"), "26.3");
-        assert_eq!(l.iter().map(|l| l.version.as_str()).collect::<Vec<_>>(), ["66.1.10", "66.1.9", "66.1.8"]);
-        assert!(l[1].recommended && !l[0].recommended);
-        let l = forge_loaders(&all, promos.get("1.21"), "1.21");
-        assert!(l[0].recommended);
-        assert!(forge_supported_game("1.17") && forge_supported_game("26.3") && !forge_supported_game("1.16.5"));
-    }
-
-    #[test]
-    fn fabric_lists() {
-        let games = parse_fabric_games(&json!([{"version":"26.4-rc-1","stable":false},{"version":"26.3","stable":true},
-            {"version":"1.21.11","stable":true}]))
-        .unwrap();
-        assert_eq!(games, ["26.3", "1.21.11"]);
-        let loaders = parse_fabric_loaders(&json!([
-            {"loader":{"version":"0.20.1","stable":true}},{"loader":{"version":"0.20.0","stable":false}},
-            {"loader":{"version":"0.20.2-beta.1","stable":false}},{"loader":{"version":"0.19.2","stable":false}}]))
-        .unwrap();
-        assert_eq!(loaders.iter().map(|l| l.version.as_str()).collect::<Vec<_>>(), ["0.20.1", "0.20.0", "0.19.2"]);
-        assert!(loaders[0].recommended && !loaders[1].recommended);
-        let flat = parse_fabric_loaders(&json!([{"version":"0.20.1","stable":true}])).unwrap();
-        assert_eq!(flat[0].version, "0.20.1");
-
-        let (v, url) = parse_fabric_installer(&json!([
-            {"url":"https://maven.fabricmc.net/net/fabricmc/fabric-installer/1.1.2/fabric-installer-1.1.2.jar","version":"1.1.2","stable":true},
-            {"url":"https://maven.fabricmc.net/net/fabricmc/fabric-installer/1.2.0/fabric-installer-1.2.0.jar","version":"1.2.0","stable":false}]))
-        .unwrap();
-        assert_eq!(v, "1.1.2");
-        assert!(url.ends_with("fabric-installer-1.1.2.jar"));
-        assert!(parse_fabric_installer(&json!([{"url":"https://example.com/x.jar","version":"1.0.0","stable":true}])).is_err());
-    }
-
-    #[test]
-    fn hashes_and_launch() {
-        let h = "61e035bf7bf70153e127440ce34de47c9036f0a2d0c65d1529454bd35ceefe4f";
-        assert_eq!(parse_sha256_file(&format!("{h}  fabric-installer.jar\n")).as_deref(), Some(h));
-        assert_eq!(parse_sha256_file("<html>"), None);
-
+    fn launch_and_installer() {
         assert_eq!(launch_tail(JavaSoftware::Fabric, "26.3", "0.20.1"), ["-jar", "fabric-server-launch.jar", "nogui"]);
         let neo = launch_tail(JavaSoftware::NeoForge, "26.3", "26.3.0.119");
         assert!(neo[0].starts_with("@libraries/net/neoforged/neoforge/26.3.0.119/") && neo[0].ends_with("_args.txt"));
