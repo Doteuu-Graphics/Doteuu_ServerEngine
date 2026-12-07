@@ -50,7 +50,8 @@
   });
 </script>
 
-{#if instance.kind === 'java'}
+<!-- Bedrock 서버는 배포에 연결한 뒤에만 개요에 보인다 (연결은 관리 탭) -->
+{#if instance.kind === 'java' || link}
   <section class="panel dist">
     <div class="text">
       <h2>배포</h2>

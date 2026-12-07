@@ -290,6 +290,54 @@ pub struct ServerManifest {
     pub files: Vec<FileEntry>,
     pub managed: Vec<String>,
     pub protected: Vec<String>,
+    /// Bedrock 팩 (§5.2)
+    pub bedrock: Option<BedrockSettings>,
+}
+
+/// Bedrock 팩 종류 (§5.2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PackKind {
+    Behavior,
+    Resource,
+}
+
+impl PackKind {
+    /// 서버 맨 위의 팩 폴더
+    pub fn folder(self) -> &'static str {
+        match self {
+            PackKind::Behavior => "behavior_packs",
+            PackKind::Resource => "resource_packs",
+        }
+    }
+    /// 월드에서 팩을 켜는 목록 파일
+    pub fn world_file(self) -> &'static str {
+        match self {
+            PackKind::Behavior => "world_behavior_packs.json",
+            PackKind::Resource => "world_resource_packs.json",
+        }
+    }
+}
+
+/// 명세의 팩 하나 (§5.2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BedrockPack {
+    pub kind: PackKind,
+    /// 소문자 UUID (`header.uuid`)
+    pub uuid: String,
+    /// 있으면 `header.version`과 같아야 한다
+    pub version: Option<[u64; 3]>,
+    /// 팩 폴더 (`behavior_packs/<이름>` 또는 `resource_packs/<이름>`)
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BedrockSettings {
+    pub packs: Vec<BedrockPack>,
+    /// 있으면 `server.properties`의 `texturepack-required`
+    pub require_client_packs: Option<bool>,
 }
 
 // 경로·패턴·예약 경로·묶음 규칙은 Doteuu_Core `dot-manifest` (퍼블리셔·런처와 같은 규칙)
@@ -312,12 +360,150 @@ pub fn reserved(path: &str, software: JavaSoftware) -> Option<&'static str> {
     dot_manifest::server_reserved(path, software == JavaSoftware::Velocity).map(dot_manifest::Reserved::message)
 }
 
+/// 명세를 적용할 서버
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Java(JavaSoftware),
+    Bedrock,
+}
+
+impl From<JavaSoftware> for Target {
+    fn from(software: JavaSoftware) -> Self {
+        Target::Java(software)
+    }
+}
+
+/// Bedrock 공식 서버 묶음에 든 프로그램·팩·데이터. 엔진의 서버 업데이트가 통째로 바꾸므로 명세로 쓸 수 없다.
+/// (`*`가 든 것은 경로의 앞 두 조각에 맞춘다)
+const BEDROCK_OFFICIAL: &[&str] = &[
+    "behavior_packs/vanilla*",
+    "behavior_packs/chemistry*",
+    "behavior_packs/experimental*",
+    "behavior_packs/editor",
+    "behavior_packs/server_*",
+    "resource_packs/vanilla*",
+    "resource_packs/chemistry*",
+    "resource_packs/experimental*",
+    "resource_packs/editor",
+    "definitions",
+    "config/default",
+    "data",
+    "packetlimitconfig.json",
+    "profanity_filter.wlist",
+];
+
+/// Bedrock 서버 명세의 예약 경로 (§5.3 + 엔진 자신의 예약). 명세로 쓸 수 없는 곳이면 이유.
+pub fn bedrock_reserved(path: &str) -> Option<&'static str> {
+    let head: String = path.splitn(3, '/').take(2).collect::<Vec<_>>().join("/");
+    let any = |list: &[&str]| list.iter().any(|p| pattern_matches(p, path) || pattern_matches(p, &head));
+    if is_secret_name(path.rsplit('/').next().unwrap_or(path)) {
+        return Some("secret files are never carried by a manifest");
+    }
+    if pattern_matches("server.properties", path) {
+        return Some("server.properties is managed by the engine");
+    }
+    if any(&["bedrock_server", "bedrock_server.exe", "*.dll", "bedrock_server_how_to.html", "release-notes.txt"]) {
+        return Some("server programs come from official sources");
+    }
+    if ["behavior_packs", "resource_packs"].iter().any(|d| path.eq_ignore_ascii_case(d)) || any(BEDROCK_OFFICIAL) {
+        return Some("files of the official server are replaced by engine updates");
+    }
+    if any(&["worlds", "allowlist.json", "permissions.json"]) {
+        return Some("worlds and permissions are managed by people");
+    }
+    if any(&["behavior_packs/dse_collector", "dse-*"]) {
+        return Some("managed by the engine or the server itself");
+    }
+    None
+}
+
+/// `1.0.0` 또는 `[1, 0, 0]`
+fn pack_version(v: &Value) -> Option<[u64; 3]> {
+    let parts: Vec<u64> = match v {
+        Value::String(s) => s.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?,
+        Value::Array(a) => a.iter().map(Value::as_u64).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    parts.try_into().ok()
+}
+
+fn is_uuid(s: &str) -> bool {
+    let groups: Vec<&str> = s.split('-').collect();
+    groups.len() == 5
+        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// §5.2 `bedrock` — 팩마다 같은 경로의 `archive` 파일 항목이 있어야 한다
+fn parse_bedrock(v: &Value, files: &[FileEntry]) -> CoreResult<BedrockSettings> {
+    let mut packs: Vec<BedrockPack> = Vec::new();
+    for p in v["packs"].as_array().into_iter().flatten() {
+        let kind = match p["type"].as_str() {
+            Some("behavior") => PackKind::Behavior,
+            Some("resource") => PackKind::Resource,
+            other => return Err(bad(format!("unknown pack type {}", other.unwrap_or("(none)")))),
+        };
+        let path = p["path"].as_str().ok_or_else(|| bad("pack without path"))?.to_owned();
+        let uuid = p["uuid"].as_str().unwrap_or("").to_ascii_lowercase();
+        if !is_uuid(&uuid) {
+            return Err(bad(format!("{path}: pack uuid is not a UUID")));
+        }
+        let version = match &p["version"] {
+            Value::Null => None,
+            v => Some(pack_version(v).ok_or_else(|| bad(format!("{path}: pack version must look like 1.0.0")))?),
+        };
+        let in_folder = path
+            .split_once('/')
+            .is_some_and(|(top, name)| top == kind.folder() && !name.is_empty() && !name.contains('/'));
+        if !in_folder {
+            return Err(bad(format!("{path}: a {} pack goes in {}/<name>", p["type"].as_str().unwrap_or(""), kind.folder())));
+        }
+        if !files.iter().any(|f| f.archive && f.path.eq_ignore_ascii_case(&path)) {
+            return Err(bad(format!("{path}: no archive file for this pack")));
+        }
+        if packs.iter().any(|q| q.uuid == uuid || q.path.eq_ignore_ascii_case(&path)) {
+            return Err(bad(format!("{path}: pack listed twice")));
+        }
+        packs.push(BedrockPack { kind, uuid, version, path });
+    }
+    let require_client_packs = match &v["requireClientPacks"] {
+        Value::Null => None,
+        Value::Bool(b) => Some(*b),
+        _ => return Err(bad("requireClientPacks must be true or false")),
+    };
+    Ok(BedrockSettings { packs, require_client_packs })
+}
+
+/// 풀어낸 팩의 `manifest.json`에서 (uuid, version)
+pub fn pack_header(manifest_json: &[u8]) -> Option<(String, [u64; 3])> {
+    let bytes = manifest_json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(manifest_json);
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let uuid = v["header"]["uuid"].as_str()?.to_ascii_lowercase();
+    Some((uuid, pack_version(&v["header"]["version"])?))
+}
+
+/// 명세의 팩이 풀어낸 팩과 같은지 (§5.2: 다르면 거부)
+pub fn check_pack(pack: &BedrockPack, manifest_json: Option<&[u8]>) -> CoreResult<[u64; 3]> {
+    let (uuid, version) = manifest_json
+        .and_then(pack_header)
+        .ok_or_else(|| bad(format!("{}: the pack has no readable manifest.json", pack.path)))?;
+    if uuid != pack.uuid {
+        return Err(bad(format!("{}: the pack is {uuid}, not {}", pack.path, pack.uuid)));
+    }
+    if let Some(want) = pack.version
+        && want != version
+    {
+        return Err(bad(format!("{}: the pack is version {version:?}, not {want:?}", pack.path)));
+    }
+    Ok(version)
+}
+
 /// 서버 명세를 읽고 검사한다 (§4.1 1단계, §5)
 pub fn parse_server_manifest(
     bytes: &[u8],
     base: &Url,
-    software: JavaSoftware,
+    target: impl Into<Target>,
 ) -> CoreResult<ServerManifest> {
+    let target = target.into();
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let v: Value =
         serde_json::from_slice(bytes).map_err(|e| bad(format!("server manifest: {e}")))?;
@@ -327,58 +513,73 @@ pub fn parse_server_manifest(
     if v["schemaVersion"].as_u64().is_none_or(|s| s > 1) {
         return Err(bad("this manifest needs a newer Doteuu Server Engine"));
     }
-    if v["minecraft"]["edition"] != "java" {
-        return Err(CoreError::Unsupported(
-            "Bedrock manifests are not supported yet".into(),
-        ));
+    match (target, v["minecraft"]["edition"].as_str()) {
+        (Target::Java(_), Some("java")) | (Target::Bedrock, Some("bedrock")) => {}
+        (Target::Java(_), Some("bedrock")) => return Err(bad("this manifest is for a Bedrock server")),
+        (Target::Bedrock, Some("java")) => return Err(bad("this manifest is for a Java server")),
+        _ => return Err(bad("minecraft.edition must be java or bedrock")),
     }
     let id = v["id"]
         .as_str()
         .ok_or_else(|| bad("id is missing"))?
         .to_owned();
-    let declared = v["software"]["name"].as_str().map(str::to_owned);
-    if let Some(d) = declared.as_deref()
-        && !["vanilla", "paper", "purpur", "velocity", "fabric"].contains(&d)
-    {
-        return Err(bad(format!("unknown server software {d}")));
-    }
-    // §5.1 loader, §5.4 `software: fabric`은 `loader: fabric`과 같은 뜻
-    let loader = match (&v["loader"], declared.as_deref()) {
-        (l, _) if l.is_object() => {
-            let kind = l["type"].as_str().ok_or_else(|| bad("loader.type is missing"))?;
-            if !["fabric", "quilt", "forge", "neoforge"].contains(&kind) {
-                return Err(bad(format!("unknown mod loader {kind}")));
+    let (declared, loader) = match target {
+        Target::Bedrock => {
+            if !v["software"].is_null() || !v["loader"].is_null() {
+                return Err(bad("a Bedrock manifest names no server software or mod loader"));
             }
-            let version = l["version"].as_str().map(str::to_owned);
-            if let Some(d) = declared.as_deref()
-                && d != "vanilla"
-                && d != kind
-            {
-                return Err(bad(format!("software {d} and loader {kind} disagree")));
-            }
-            if declared.as_deref() == Some("fabric")
-                && let (Some(a), Some(b)) = (v["software"]["version"].as_str(), version.as_deref())
-                && a != b
-            {
-                return Err(bad("software and loader name different Fabric versions"));
-            }
-            Some((kind.to_owned(), version))
+            (None, None)
         }
-        (_, Some("fabric")) => Some(("fabric".to_owned(), v["software"]["version"].as_str().map(str::to_owned))),
-        _ => None,
+        Target::Java(software) => {
+            if !v["bedrock"].is_null() {
+                return Err(bad("bedrock packs are for Bedrock servers"));
+            }
+        let declared = v["software"]["name"].as_str().map(str::to_owned);
+        if let Some(d) = declared.as_deref()
+            && !["vanilla", "paper", "purpur", "velocity", "fabric"].contains(&d)
+        {
+            return Err(bad(format!("unknown server software {d}")));
+        }
+        // §5.1 loader, §5.4 `software: fabric`은 `loader: fabric`과 같은 뜻
+        let loader = match (&v["loader"], declared.as_deref()) {
+            (l, _) if l.is_object() => {
+                let kind = l["type"].as_str().ok_or_else(|| bad("loader.type is missing"))?;
+                if !["fabric", "quilt", "forge", "neoforge"].contains(&kind) {
+                    return Err(bad(format!("unknown mod loader {kind}")));
+                }
+                let version = l["version"].as_str().map(str::to_owned);
+                if let Some(d) = declared.as_deref()
+                    && d != "vanilla"
+                    && d != kind
+                {
+                    return Err(bad(format!("software {d} and loader {kind} disagree")));
+                }
+                if declared.as_deref() == Some("fabric")
+                    && let (Some(a), Some(b)) = (v["software"]["version"].as_str(), version.as_deref())
+                    && a != b
+                {
+                    return Err(bad("software and loader name different Fabric versions"));
+                }
+                Some((kind.to_owned(), version))
+            }
+            (_, Some("fabric")) => Some(("fabric".to_owned(), v["software"]["version"].as_str().map(str::to_owned))),
+            _ => None,
+        };
+        let ours = software.as_str();
+        let theirs = match (&loader, declared.as_deref()) {
+            (Some((kind, _)), _) => kind.as_str(),
+            (None, Some(d)) => d,
+            (None, None) => "vanilla",
+        };
+        if theirs == "quilt" {
+            return Err(CoreError::Unsupported("Quilt servers are not supported yet".into()));
+        }
+        if theirs != ours {
+            return Err(bad(format!("this manifest is for {theirs} but this server runs {ours}")));
+        }
+            (declared, loader)
+        }
     };
-    let ours = software.as_str();
-    let theirs = match (&loader, declared.as_deref()) {
-        (Some((kind, _)), _) => kind.as_str(),
-        (None, Some(d)) => d,
-        (None, None) => "vanilla",
-    };
-    if theirs == "quilt" {
-        return Err(CoreError::Unsupported("Quilt servers are not supported yet".into()));
-    }
-    if theirs != ours {
-        return Err(bad(format!("this manifest is for {theirs} but this server runs {ours}")));
-    }
     let list = |key: &str| -> CoreResult<Vec<String>> {
         let mut out = Vec::new();
         for p in v[key].as_array().into_iter().flatten() {
@@ -386,6 +587,12 @@ pub fn parse_server_manifest(
                 .as_str()
                 .ok_or_else(|| bad(format!("{key}: not a string")))?;
             check_path(p, key == "protectedPaths").map_err(bad)?;
+            if key == "managedDirectories"
+                && target == Target::Bedrock
+                && let Some(why) = bedrock_reserved(p)
+            {
+                return Err(bad(format!("{key} {p}: {why}")));
+            }
             out.push(p.to_owned());
         }
         Ok(out)
@@ -407,7 +614,11 @@ pub fn parse_server_manifest(
                 "{path}: optional groups are for client manifests"
             )));
         }
-        if let Some(why) = reserved(&path, software) {
+        let why = match target {
+            Target::Java(software) => reserved(&path, software),
+            Target::Bedrock => bedrock_reserved(&path),
+        };
+        if let Some(why) = why {
             return Err(bad(format!("{path}: {why}")));
         }
         if protected.iter().any(|p| pattern_matches(p, &path)) {
@@ -461,6 +672,10 @@ pub fn parse_server_manifest(
     if let Some((a, b)) = dot_manifest::overlap(&paths) {
         return Err(bad(format!("{a} and {b} overlap")));
     }
+    let bedrock = match target {
+        Target::Bedrock => Some(parse_bedrock(&v["bedrock"], &files)?),
+        Target::Java(_) => None,
+    };
     Ok(ServerManifest {
         id,
         version: v["version"].as_str().unwrap_or("").to_owned(),
@@ -470,6 +685,7 @@ pub fn parse_server_manifest(
         files,
         managed,
         protected,
+        bedrock,
     })
 }
 
@@ -484,6 +700,9 @@ pub struct State {
     /// 경로 → 명세의 이름·판 (예전 기록에는 없음)
     #[serde(default)]
     pub meta: BTreeMap<String, FileMeta>,
+    /// 엔진이 월드에서 켠 Bedrock 팩 (UUID → 종류). 명세에서 빠지면 이것만 끈다 (§5.2)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub packs: BTreeMap<String, PackKind>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -760,9 +979,14 @@ pub fn warnings(
     m: &ServerManifest,
     instance_version: Option<&str>,
     instance_build: Option<&str>,
-    software: JavaSoftware,
+    target: impl Into<Target>,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    let software = match target.into() {
+        Target::Java(software) => software,
+        // Bedrock은 버전만 본다 (프록시가 아니고 로더도 없다)
+        Target::Bedrock => JavaSoftware::Vanilla,
+    };
     if software != JavaSoftware::Velocity
         && let Some(v) = instance_version
         && !m.minecraft_version.is_empty()
@@ -846,6 +1070,71 @@ mod tests {
             sha(bytes),
             sha(bytes)
         )
+    }
+
+    fn bedrock_json(files: &str, extra: &str) -> String {
+        format!(
+            r#"{{"format":"dot.server-manifest","schemaVersion":1,"id":"be","version":"1","minecraft":{{"edition":"bedrock","version":"1.26.66"}}{extra},"files":[{files}]}}"#
+        )
+    }
+
+    #[test]
+    fn bedrock_manifests_carry_packs() {
+        const UUID: &str = "1F6A9C2E-1111-2222-3333-444455556666";
+        let pack = file("behavior_packs/dot_bp", b"zip", r#","type":"archive""#);
+        let packs = format!(
+            r#","bedrock":{{"packs":[{{"type":"behavior","uuid":"{UUID}","version":"1.0.0","path":"behavior_packs/dot_bp"}}],"requireClientPacks":true}}"#
+        );
+        let json = bedrock_json(&pack, &packs);
+        let m = parse_server_manifest(json.as_bytes(), &base(), Target::Bedrock).unwrap();
+        let b = m.bedrock.as_ref().unwrap();
+        assert_eq!(b.packs[0].uuid, UUID.to_ascii_lowercase());
+        assert_eq!(b.packs[0].version, Some([1, 0, 0]));
+        assert_eq!(b.require_client_packs, Some(true));
+        // 에디션이 다르면 거부
+        assert!(parse_server_manifest(json.as_bytes(), &base(), JavaSoftware::Paper).is_err());
+        assert!(parse_server_manifest(manifest_json("", "").as_bytes(), &base(), Target::Bedrock).is_err());
+        // 팩 폴더는 종류에 맞는 곳에, 같은 경로의 archive 항목이 있어야 한다
+        let wrong = packs.replace(r#""type":"behavior""#, r#""type":"resource""#);
+        assert!(parse_server_manifest(bedrock_json(&pack, &wrong).as_bytes(), &base(), Target::Bedrock).is_err());
+        let plain = file("behavior_packs/dot_bp", b"zip", "");
+        assert!(parse_server_manifest(bedrock_json(&plain, &packs).as_bytes(), &base(), Target::Bedrock).is_err());
+        let bad_uuid = packs.replace(UUID, "not-a-uuid");
+        assert!(parse_server_manifest(bedrock_json(&pack, &bad_uuid).as_bytes(), &base(), Target::Bedrock).is_err());
+        let with_loader = bedrock_json(&pack, r#","loader":{"type":"fabric"}"#);
+        assert!(parse_server_manifest(with_loader.as_bytes(), &base(), Target::Bedrock).is_err());
+        // 공식 서버의 파일·월드·권한·엔진의 애드온은 쓸 수 없다
+        for path in [
+            "bedrock_server.exe",
+            "a.dll",
+            "behavior_packs/vanilla_1.21.0/manifest.json",
+            "resource_packs/chemistry",
+            "definitions/x.json",
+            "worlds/Bedrock level/db/CURRENT",
+            "permissions.json",
+            "behavior_packs/dse_collector",
+            "server.properties",
+            "keys/a.pem",
+        ] {
+            assert!(bedrock_reserved(path).is_some(), "{path}");
+            let one = bedrock_json(&file(path, b"x", ""), "");
+            assert!(parse_server_manifest(one.as_bytes(), &base(), Target::Bedrock).is_err(), "{path}");
+        }
+        assert!(bedrock_reserved("behavior_packs/dot_bp/manifest.json").is_none());
+        assert!(bedrock_reserved("config/my_addon/settings.json").is_none());
+        // 공식 팩이 든 폴더 전체를 관리 폴더로 둘 수 없다
+        let managed = bedrock_json(&pack, r#","managedDirectories":["behavior_packs"]"#);
+        assert!(parse_server_manifest(managed.as_bytes(), &base(), Target::Bedrock).is_err());
+        // 버전이 다르면 경고
+        assert_eq!(warnings(&m, Some("1.26.60.1"), None, Target::Bedrock).len(), 1);
+        assert!(warnings(&m, Some("1.26.66"), None, Target::Bedrock).is_empty());
+        // 풀어낸 팩의 manifest.json과 맞춰 본다 (배열 판도 같은 값이면 맞다)
+        let header = |uuid: &str, v: &str| format!(r#"{{"format_version":2,"header":{{"uuid":"{uuid}","version":{v}}}}}"#);
+        let p = &b.packs[0];
+        assert_eq!(check_pack(p, Some(header(UUID, "[1,0,0]").as_bytes())).unwrap(), [1, 0, 0]);
+        assert!(check_pack(p, Some(header(UUID, "[1,0,1]").as_bytes())).is_err());
+        assert!(check_pack(p, Some(header("1f6a9c2e-1111-2222-3333-000000000000", "[1,0,0]").as_bytes())).is_err());
+        assert!(check_pack(p, None).is_err());
     }
 
     #[test]

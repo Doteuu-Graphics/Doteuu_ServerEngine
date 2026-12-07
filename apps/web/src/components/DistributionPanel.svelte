@@ -151,7 +151,7 @@
 <section class="panel">
   <h2>배포 연결</h2>
   <p class="desc" title="받는 파일은 크기와 해시를 모두 확인하고, 처음 보는 주소는 허락을 받아요.">
-    퍼블리셔가 게시한 배포대로 플러그인·설정 파일을 맞춰요
+    {instance.kind === 'java' ? '퍼블리셔가 게시한 배포대로 플러그인·설정 파일을 맞춰요' : '배포의 서버 명세대로 행동 팩·리소스 팩을 놓고 지금 월드에서 켜요'}
   </p>
 
   {#if link && !editing}
@@ -217,6 +217,15 @@
         {#if check.upToDate}— 이미 적용돼 있어요.{/if}
       </p>
       {#each check.warnings as w}<p class="warn small">{w}</p>{/each}
+      {#if check.packs?.length}
+        <p class="small">
+          지금 월드에서 켤 팩 {check.packs.length}개:
+          {#each check.packs as p, i}{i > 0 ? ', ' : ''}<code>{p.path}</code> ({p.kind === 'behavior' ? '행동' : '리소스'}){/each}
+        </p>
+      {/if}
+      {#if check.requireClientPacks !== undefined}
+        <p class="small muted">접속하는 플레이어의 리소스 팩 받기: {check.requireClientPacks ? '반드시 받아야 접속' : '고를 수 있음'}</p>
+      {/if}
       {#each [['updated', '업데이트'], ['added', '새로 넣음'], ['repaired', '원래대로 맞춤'], ['removed', '치움']] as [kind, title]}
         {@const list = check.changes.filter((c) => c.kind === kind)}
         {#if list.length > 0}

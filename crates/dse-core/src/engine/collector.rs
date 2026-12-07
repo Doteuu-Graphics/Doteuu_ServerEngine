@@ -96,7 +96,7 @@ fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> CoreError + '_ {
     move |e| CoreError::io(path, e)
 }
 
-fn read_world_packs(path: &Path) -> CoreResult<Vec<Value>> {
+pub(super) fn read_world_packs(path: &Path) -> CoreResult<Vec<Value>> {
     match std::fs::read_to_string(path) {
         Ok(text) if text.trim().is_empty() => Ok(Vec::new()),
         Ok(text) => match serde_json::from_str(text.trim_start_matches('\u{feff}')) {

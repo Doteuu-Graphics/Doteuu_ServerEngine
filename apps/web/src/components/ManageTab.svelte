@@ -167,8 +167,8 @@
   <VersionPanel {instance} />
   {#if instance.kind === 'java'}
     <JavaRuntimePanel {instance} />
-    <DistributionPanel {instance} />
   {/if}
+  <DistributionPanel {instance} />
   <DatabasePanel {instance} />
   <RestartSchedulePanel {instance} />
   <WorldResetPanel {instance} />

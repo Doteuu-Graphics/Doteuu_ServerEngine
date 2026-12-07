@@ -1,7 +1,7 @@
 //! 배포 연결·확인·적용 (M7). 명세: docs/specs/M7_MANIFEST.md, 결정 D-063
 //!
 //! 사람이 연결한 `distribution.json`에서 이 서버의 서버 명세를 찾아, 정지 상태에서 플러그인·설정 파일을
-//! 명세대로 맞춘다. 받는 파일은 공식 출처가 아니어도 되지만 https·크기·해시를 모두 확인하고, 처음 보는 호스트는
+//! 명세대로 맞춘다. Bedrock 서버는 팩 폴더를 풀고 지금 월드에서 팩을 켠다(M7-2, MANIFEST_V1 §5.2). 받는 파일은 공식 출처가 아니어도 되지만 https·크기·해시를 모두 확인하고, 처음 보는 호스트는
 //! 사람이 허락해야 하며, 적용 전에 자동 백업하고, 치운 파일은 지우지 않고 보관 폴더로 옮긴다.
 
 use std::path::{Path, PathBuf};
@@ -9,20 +9,21 @@ use std::sync::Arc;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Engine, backup::CreateBackup, logs::actor};
 use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
     backup::BackupReason,
-    instance::{AppliedManifest, INSTANCE_FILE, JavaSoftware, PublisherLink, SERVER_DIR},
+    instance::{AppliedManifest, INSTANCE_FILE, JavaSoftware, PublisherLink, SERVER_DIR, ServerKind},
     provision::{
         http_client,
-        manifest::{self, DistServer, FileEntry, Plan, Reference, ServerManifest, State},
+        manifest::{self, BedrockPack, BedrockSettings, DistServer, FileEntry, PackKind, Plan, Reference, ServerManifest, State, Target},
+        properties, settings,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
-    util::now_rfc3339,
+    util::{now_rfc3339, write_atomic},
 };
 
 const STATE_FILE: &str = "manifest-state.json";
@@ -62,6 +63,12 @@ pub struct ManifestCheck {
     pub kept_applies: usize,
     pub unknown_hosts: Vec<String>,
     pub warnings: Vec<String>,
+    /// Bedrock: 지금 월드에서 켤 팩 (§5.2)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packs: Vec<BedrockPack>,
+    /// Bedrock: `texturepack-required`로 둘 값
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_client_packs: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -129,16 +136,19 @@ fn check_https(url: &str) -> CoreResult<Url> {
 }
 
 impl Engine {
-    /// (서버 종류, 게임 버전, 빌드 — 모드 서버는 로더 판)
-    fn manifest_software(&self, id: &InstanceId) -> CoreResult<(JavaSoftware, Option<String>, Option<String>)> {
-        let source = self.java_source(id).ok_or_else(|| {
-            CoreError::Unsupported("Bedrock servers cannot apply manifests yet".into())
-        })?;
-        Ok((
-            source.software.unwrap_or(JavaSoftware::Vanilla),
-            source.version,
-            source.build,
-        ))
+    /// (명세를 적용할 서버, 게임 버전, 빌드 — 모드 서버는 로더 판)
+    fn manifest_software(&self, id: &InstanceId) -> CoreResult<(Target, Option<String>, Option<String>)> {
+        let instances = self.instances.read().expect("instances lock");
+        let m = &instances
+            .get(id)
+            .ok_or_else(|| CoreError::InstanceNotFound(id.to_string()))?
+            .manifest;
+        let source = m.source.clone();
+        let target = match m.kind {
+            ServerKind::Java => Target::Java(source.software.unwrap_or(JavaSoftware::Vanilla)),
+            _ => Target::Bedrock,
+        };
+        Ok((target, source.version, source.build))
     }
 
     fn publisher_link(&self, id: &InstanceId) -> CoreResult<PublisherLink> {
@@ -295,6 +305,8 @@ impl Engine {
                 && p.remove.is_empty(),
             unknown_hosts: manifest::unknown_hosts(&p.fetch, &link.trusted_hosts),
             warnings: manifest::warnings(&m, version.as_deref(), build.as_deref(), software),
+            packs: m.bedrock.as_ref().map(|b| b.packs.clone()).unwrap_or_default(),
+            require_client_packs: m.bedrock.as_ref().and_then(|b| b.require_client_packs),
             fetch: p.fetch.iter().map(planned).collect(),
             keep: p.keep,
             remove: p.remove,
@@ -579,6 +591,18 @@ fn place(
         }
         loaded.push((f, bytes));
     }
+    // Bedrock 팩: 풀어낸(또는 이미 놓인) 팩이 명세의 UUID·판과 같아야 한다 (§5.2). 아직 아무것도 바꾸지 않았다.
+    let mut pack_versions = Vec::new();
+    if let Some(b) = &m.bedrock {
+        for pack in &b.packs {
+            let fresh = loaded.iter().find(|(f, _)| f.archive && f.path.eq_ignore_ascii_case(&pack.path));
+            let json = match fresh {
+                Some((_, bytes)) => zip_entry(bytes, "manifest.json"),
+                None => std::fs::read(server_dir.join(&pack.path).join("manifest.json")).ok(),
+            };
+            pack_versions.push(manifest::check_pack(pack, json.as_deref())?);
+        }
+    }
     for rel in &p.remove {
         move_aside(server_dir, removed_dir, rel)?;
         state.files.remove(rel);
@@ -598,6 +622,9 @@ fn place(
             std::fs::rename(&tmp, &target).map_err(io(&target))?;
         }
         placed += 1;
+    }
+    if let Some(b) = &m.bedrock {
+        enable_packs(server_dir, &mut state, b, &pack_versions)?;
     }
     // 상태: enforce만 기록 (initial은 그 뒤로 사람이 관리)
     let wanted: std::collections::HashSet<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
@@ -624,6 +651,58 @@ fn place(
         .map_err(io(&tmp))?;
     std::fs::rename(&tmp, state_path).map_err(io(state_path))?;
     Ok(placed)
+}
+
+/// ZIP 안 파일 하나 (팩의 `manifest.json`)
+fn zip_entry(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let entry = zip.by_name(name).ok()?;
+    let mut out = Vec::new();
+    entry.take(1024 * 1024).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+/// 지금 월드(`level-name`)에서 명세의 팩을 켜고, 예전에 엔진이 켰는데 빠진 팩은 끈다. 다른 팩은 건드리지 않는다.
+/// `requireClientPacks`가 있으면 `texturepack-required`를 맞춘다 (§5.2).
+fn enable_packs(server_dir: &Path, state: &mut State, b: &BedrockSettings, versions: &[[u64; 3]]) -> CoreResult<()> {
+    let props_path = server_dir.join("server.properties");
+    let text = std::fs::read_to_string(&props_path).unwrap_or_default();
+    let level = settings::validate_level_name(properties::get(&text, "level-name").unwrap_or("Bedrock level"))?;
+    let world = server_dir.join("worlds").join(&level);
+    for kind in [PackKind::Behavior, PackKind::Resource] {
+        let wanted: Vec<(&BedrockPack, &[u64; 3])> =
+            b.packs.iter().zip(versions).filter(|(p, _)| p.kind == kind).collect();
+        let before: Vec<&String> = state.packs.iter().filter(|(_, k)| **k == kind).map(|(u, _)| u).collect();
+        let list = world.join(kind.world_file());
+        if wanted.is_empty() && (before.is_empty() || !list.is_file()) {
+            continue;
+        }
+        let mut items = super::collector::read_world_packs(&list)?;
+        let original = items.clone();
+        items.retain(|i| {
+            let id = i["pack_id"].as_str().unwrap_or("").to_ascii_lowercase();
+            !before.contains(&&id) && !wanted.iter().any(|(p, _)| p.uuid == id)
+        });
+        for (p, v) in &wanted {
+            items.push(json!({ "pack_id": p.uuid, "version": v }));
+        }
+        if items == original {
+            continue;
+        }
+        std::fs::create_dir_all(&world).map_err(io(&world))?;
+        let out = serde_json::to_string_pretty(&Value::Array(items)).expect("pack list serializes");
+        write_atomic(&list, out.as_bytes()).map_err(io(&list))?;
+    }
+    if let Some(required) = b.require_client_packs {
+        let value = if required { "true" } else { "false" };
+        if properties::get(&text, "texturepack-required") != Some(value) {
+            let next = properties::apply(&text, &[("texturepack-required", value.to_owned())]);
+            write_atomic(&props_path, next.as_bytes()).map_err(io(&props_path))?;
+        }
+    }
+    state.packs = b.packs.iter().map(|p| (p.uuid.clone(), p.kind)).collect();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -689,6 +768,101 @@ mod tests {
         // applying again changes nothing
         let p2 = manifest::plan(&server, &saved, &m);
         assert!(p2.fetch.is_empty() && p2.remove.is_empty() && p2.changes.is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn pack_zip(uuid: &str, version: [u64; 3]) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(&mut out);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("manifest.json", opts).unwrap();
+        let header = json!({"format_version": 2, "header": {"uuid": uuid, "version": version}, "modules": []});
+        zip.write_all(header.to_string().as_bytes()).unwrap();
+        zip.start_file("scripts/main.js", opts).unwrap();
+        zip.write_all(b"// pack").unwrap();
+        zip.finish().unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn bedrock_packs_are_unpacked_and_turned_on_in_the_world() {
+        const BP: &str = "1f6a9c2e-1111-2222-3333-444455556666";
+        const RP: &str = "8b3d0e47-1111-2222-3333-444455556666";
+        const OTHER: &str = "11111111-2222-3333-4444-555555555555";
+        let tmp = std::env::temp_dir().join(format!("dse-m7-bedrock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let server = tmp.join("server");
+        let world = server.join("worlds/My World");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(server.join("server.properties"), "level-name=My World\ntexturepack-required=false\n").unwrap();
+        // 사람이 켠 팩은 그대로 남는다
+        std::fs::write(world.join("world_behavior_packs.json"), json!([{"pack_id": OTHER, "version": [2, 0, 0]}]).to_string()).unwrap();
+        let (bp, rp) = (pack_zip(BP, [1, 0, 0]), pack_zip(RP, [1, 2, 0]));
+        let base = Url::parse("https://example.com/d/distribution.json").unwrap();
+        let entry = |path: &str, bytes: &[u8]| {
+            format!(
+                r#"{{"path":"{path}","type":"archive","size":{},"hashes":{{"sha256":"{}"}},"sources":[{{"url":"{}"}}]}}"#,
+                bytes.len(),
+                sha(bytes),
+                sha(bytes)
+            )
+        };
+        let manifest_of = |files: String, packs: &str| {
+            let json = format!(
+                r#"{{"format":"dot.server-manifest","schemaVersion":1,"id":"be","version":"1","minecraft":{{"edition":"bedrock","version":"1.26.66"}},"files":[{files}],"bedrock":{{"packs":[{packs}],"requireClientPacks":true}}}}"#
+            );
+            manifest::parse_server_manifest(json.as_bytes(), &base, Target::Bedrock).unwrap()
+        };
+        let both = format!(
+            r#"{{"type":"behavior","uuid":"{BP}","version":"1.0.0","path":"behavior_packs/dot_bp"}},{{"type":"resource","uuid":"{RP}","path":"resource_packs/dot_rp"}}"#
+        );
+        let m = manifest_of(format!("{},{}", entry("behavior_packs/dot_bp", &bp), entry("resource_packs/dot_rp", &rp)), &both);
+        let cache = tmp.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let fetch = |m: &ServerManifest, state: &State| {
+            let p = manifest::plan(&server, state, m);
+            let mut fetched = Vec::new();
+            for f in &p.fetch {
+                let bytes = if f.path.starts_with("behavior") { &bp } else { &rp };
+                let path = cache.join(manifest::cache_name(&f.reference));
+                std::fs::write(&path, bytes).unwrap();
+                fetched.push((f.clone(), path));
+            }
+            (p, fetched)
+        };
+        let state_path = tmp.join("state.json");
+        let (p, fetched) = fetch(&m, &State::default());
+        place(&server, &tmp.join("removed"), &state_path, State::default(), &m, &p, &fetched).unwrap();
+        assert!(server.join("behavior_packs/dot_bp/scripts/main.js").is_file());
+        let list = |name: &str| -> Vec<Value> {
+            serde_json::from_slice(&std::fs::read(world.join(name)).unwrap()).unwrap()
+        };
+        let behavior = list("world_behavior_packs.json");
+        assert_eq!(behavior, vec![json!({"pack_id": OTHER, "version": [2, 0, 0]}), json!({"pack_id": BP, "version": [1, 0, 0]})]);
+        assert_eq!(list("world_resource_packs.json"), vec![json!({"pack_id": RP, "version": [1, 2, 0]})]);
+        let props = std::fs::read_to_string(server.join("server.properties")).unwrap();
+        assert!(props.contains("texturepack-required=true"));
+        let saved: State = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+        assert_eq!(saved.packs.len(), 2);
+
+        // 명세에서 빠진 팩은 엔진이 켠 것만 끄고 폴더는 보관 폴더로 옮긴다
+        let only_bp = format!(r#"{{"type":"behavior","uuid":"{BP}","path":"behavior_packs/dot_bp"}}"#);
+        let m2 = manifest_of(entry("behavior_packs/dot_bp", &bp), &only_bp);
+        let (p2, fetched2) = fetch(&m2, &saved);
+        assert_eq!(p2.remove, vec!["resource_packs/dot_rp".to_string()]);
+        place(&server, &tmp.join("removed2"), &state_path, saved, &m2, &p2, &fetched2).unwrap();
+        assert!(!server.join("resource_packs/dot_rp").exists());
+        assert!(list("world_resource_packs.json").is_empty());
+        assert_eq!(list("world_behavior_packs.json").len(), 2);
+
+        // 풀어낸 팩이 명세의 UUID와 다르면 아무것도 바꾸지 않는다
+        let wrong = format!(r#"{{"type":"resource","uuid":"{OTHER}","path":"resource_packs/dot_rp"}}"#);
+        let m3 = manifest_of(entry("resource_packs/dot_rp", &rp), &wrong);
+        let saved: State = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+        let (p3, fetched3) = fetch(&m3, &saved);
+        assert!(place(&server, &tmp.join("removed3"), &state_path, saved, &m3, &p3, &fetched3).is_err());
+        assert!(server.join("behavior_packs/dot_bp").is_dir(), "nothing moved");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

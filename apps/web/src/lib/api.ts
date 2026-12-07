@@ -176,6 +176,10 @@ export interface ManifestCheck {
   keptApplies: number;
   unknownHosts: string[];
   warnings: string[];
+  /** Bedrock: 지금 월드에서 켤 팩 (MANIFEST_V1 §5.2) */
+  packs?: { kind: 'behavior' | 'resource'; uuid: string; version?: [number, number, number]; path: string }[];
+  /** Bedrock: server.properties `texturepack-required`로 둘 값 */
+  requireClientPacks?: boolean;
 }
 
 export interface PluginEntry {
