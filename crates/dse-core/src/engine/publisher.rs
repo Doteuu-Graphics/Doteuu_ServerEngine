@@ -19,7 +19,7 @@ use crate::{
     instance::{AppliedManifest, INSTANCE_FILE, JavaSoftware, PublisherLink, SERVER_DIR, ServerKind},
     provision::{
         http_client,
-        manifest::{self, BedrockPack, BedrockSettings, DistServer, FileEntry, PackKind, Plan, Reference, ServerManifest, State, Target},
+        manifest::{self, BedrockPack, BedrockSettings, DistServer, FileEntry, PackKind, Plan, Reference, ServerManifest, SourceArchive, State, Target},
         properties, settings,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
@@ -123,6 +123,45 @@ async fn fetch_ref(r: &Reference) -> CoreResult<Vec<u8>> {
         )));
     }
     Ok(bytes)
+}
+
+/// 받은 파일의 캐시 자리에 크기·해시가 맞는 파일이 있게 한다 (받을 곳을 차례로)
+async fn fetch_cached(cache: &Path, r: &Reference, sources: &[String]) -> CoreResult<()> {
+    let path = cache.join(manifest::cache_name(r));
+    if tokio::fs::read(&path).await.is_ok_and(|b| r.matches(&b)) {
+        return Ok(());
+    }
+    let mut last = None;
+    for url in sources {
+        match fetch_ref(&Reference { url: url.clone(), ..r.clone() }).await {
+            Ok(bytes) => return tokio::fs::write(&path, &bytes).await.map_err(|e| CoreError::io(&path, e)),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| CoreError::Network("no source".into())))
+}
+
+/// 놓을 파일마다 캐시에 있는 확인된 파일. 원본 ZIP 안의 것은 여기서 꺼내 확인한다 (§2.9)
+fn collect_fetched(cache: &Path, archives: &[SourceArchive], fetch: Vec<FileEntry>) -> CoreResult<Vec<(FileEntry, PathBuf)>> {
+    let mut open = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for f in fetch {
+        let path = cache.join(manifest::cache_name(&f.reference));
+        if !std::fs::read(&path).is_ok_and(|b| f.reference.matches(&b)) {
+            let (id, _) = f.inside.as_ref().ok_or_else(|| CoreError::Network(format!("{}: not downloaded", f.path)))?;
+            if !open.contains_key(id) {
+                let a = archives.iter().find(|a| &a.id == id).ok_or_else(|| CoreError::InvalidInput(format!("unknown archive {id}")))?;
+                let zip_path = cache.join(manifest::cache_name(&a.reference));
+                let bytes = std::fs::read(&zip_path).map_err(|e| CoreError::io(&zip_path, e))?;
+                let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| CoreError::InvalidInput(format!("{id}: not a ZIP ({e})")))?;
+                open.insert(id.clone(), zip);
+            }
+            let bytes = manifest::take_from_archive(open.get_mut(id).expect("opened above"), &f)?;
+            std::fs::write(&path, &bytes).map_err(|e| CoreError::io(&path, e))?;
+        }
+        out.push((f, path));
+    }
+    Ok(out)
 }
 
 fn check_https(url: &str) -> CoreResult<Url> {
@@ -434,49 +473,34 @@ impl Engine {
         tokio::fs::create_dir_all(&cache)
             .await
             .map_err(|e| CoreError::io(&cache, e))?;
-        let total: u64 = p.fetch.iter().map(|f| f.reference.size).sum();
+        // 원본 ZIP(§2.9)은 거기서 꺼낼 파일이 있을 때만 받는다
+        let archives: Vec<&SourceArchive> = m
+            .archives
+            .iter()
+            .filter(|a| p.fetch.iter().any(|f| f.inside.as_ref().is_some_and(|(id, _)| *id == a.id)))
+            .collect();
+        let total: u64 = p.fetch.iter().filter(|f| f.direct).map(|f| f.reference.size).sum::<u64>()
+            + archives.iter().map(|a| a.reference.size).sum::<u64>();
         let mut done = 0u64;
-        let mut fetched: Vec<(FileEntry, PathBuf)> = Vec::new();
-        for f in &p.fetch {
-            let path = cache.join(manifest::cache_name(&f.reference));
-            let cached = tokio::fs::read(&path)
-                .await
-                .ok()
-                .filter(|b| f.reference.matches(b))
-                .is_some();
-            if !cached {
-                let mut last = None;
-                let mut ok = false;
-                for url in &f.sources {
-                    let r = Reference {
-                        url: url.clone(),
-                        ..f.reference.clone()
-                    };
-                    match fetch_ref(&r).await {
-                        Ok(bytes) => {
-                            tokio::fs::write(&path, &bytes)
-                                .await
-                                .map_err(|e| CoreError::io(&path, e))?;
-                            ok = true;
-                            break;
-                        }
-                        Err(e) => last = Some(e),
-                    }
-                }
-                if !ok {
-                    return Err(last
-                        .unwrap_or_else(|| CoreError::Network(format!("{}: no source", f.path))));
-                }
-            }
-            done += f.reference.size;
-            self.tasks.update(task_id, |t| {
-                t.progress = Some(Progress {
-                    done,
-                    total: Some(total),
-                })
-            });
-            fetched.push((f.clone(), path));
+        let mut step = |size: u64| {
+            done += size;
+            self.tasks.update(task_id, |t| t.progress = Some(Progress { done, total: Some(total) }));
+        };
+        for a in archives {
+            fetch_cached(&cache, &a.reference, &a.sources).await?;
+            step(a.reference.size);
         }
+        for f in p.fetch.iter().filter(|f| f.direct) {
+            match fetch_cached(&cache, &f.reference, &f.sources).await {
+                Err(e) if f.inside.is_none() => return Err(e),
+                _ => step(f.reference.size),
+            }
+        }
+        // ZIP에서 꺼낸 것도 받은 파일처럼 해시 이름으로 캐시에 둔다 (모두 확인한 뒤에 바꾸기 시작)
+        let (fetch, sources, dir) = (p.fetch.clone(), m.archives.clone(), cache.clone());
+        let fetched = tokio::task::spawn_blocking(move || collect_fetched(&dir, &sources, fetch))
+            .await
+            .map_err(|e| CoreError::Internal(e.to_string()))??;
 
         // 4. 바꾸기 (옮겨 두고 놓기, 묶음은 폴더째)
         self.tasks.set_step(task_id, TaskStep::Install);
@@ -578,10 +602,9 @@ fn place(
     fetched: &[(FileEntry, PathBuf)],
 ) -> CoreResult<usize> {
     // 먼저 모든 묶음을 검사한다 (하나라도 틀리면 아무것도 바꾸지 않는다)
-    let mut loaded = Vec::new();
     for (f, path) in fetched {
-        let bytes = std::fs::read(path).map_err(io(path))?;
         if f.archive {
+            let bytes = std::fs::read(path).map_err(io(path))?;
             let limit = f
                 .unpacked_size
                 .unwrap_or(manifest::MAX_UNPACKED)
@@ -589,15 +612,14 @@ fn place(
             manifest::check_zip(&bytes, limit)
                 .map_err(|msg| CoreError::InvalidInput(format!("{}: {msg}", f.path)))?;
         }
-        loaded.push((f, bytes));
     }
     // Bedrock 팩: 풀어낸(또는 이미 놓인) 팩이 명세의 UUID·판과 같아야 한다 (§5.2). 아직 아무것도 바꾸지 않았다.
     let mut pack_versions = Vec::new();
     if let Some(b) = &m.bedrock {
         for pack in &b.packs {
-            let fresh = loaded.iter().find(|(f, _)| f.archive && f.path.eq_ignore_ascii_case(&pack.path));
+            let fresh = fetched.iter().find(|(f, _)| f.archive && f.path.eq_ignore_ascii_case(&pack.path));
             let json = match fresh {
-                Some((_, bytes)) => zip_entry(bytes, "manifest.json"),
+                Some((_, path)) => zip_entry(&std::fs::read(path).map_err(io(path))?, "manifest.json"),
                 None => std::fs::read(server_dir.join(&pack.path).join("manifest.json")).ok(),
             };
             pack_versions.push(manifest::check_pack(pack, json.as_deref())?);
@@ -615,7 +637,9 @@ fn place(
         state.files.remove(rel);
     }
     let mut placed = 0;
-    for (f, bytes) in loaded {
+    for (f, path) in fetched {
+        // 하나씩 읽는다: 모드팩은 수백 MB라 한꺼번에 메모리에 올리지 않는다
+        let bytes = std::fs::read(path).map_err(io(path))?;
         let target = server_dir.join(&f.path);
         move_aside(server_dir, removed_dir, &f.path)?;
         if f.archive {
@@ -633,7 +657,7 @@ fn place(
     if let Some(b) = &m.bedrock {
         enable_packs(server_dir, &mut state, b, &pack_versions)?;
     }
-    // 상태: enforce만 기록 (initial은 그 뒤로 사람이 관리)
+    // 상태: enforce·update만 기록 (initial은 그 뒤로 사람이 관리)
     let wanted: std::collections::HashSet<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
     state
         .files
@@ -641,7 +665,7 @@ fn place(
     let files = state.files.clone();
     state.meta.retain(|k, _| files.contains_key(k));
     for f in &m.files {
-        if f.sync == manifest::SyncPolicy::Enforce {
+        if f.sync != manifest::SyncPolicy::Initial {
             state.meta.insert(f.path.clone(), manifest::FileMeta::of(f));
             let mark = if f.archive {
                 manifest::ARCHIVE_MARK

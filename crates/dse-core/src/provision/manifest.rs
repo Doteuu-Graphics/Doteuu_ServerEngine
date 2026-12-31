@@ -259,7 +259,21 @@ pub fn find_server_manifest(
 pub enum SyncPolicy {
     Enforce,
     Initial,
+    /// 명세의 파일이 지난번에 놓은 것과 다를 때만 놓는다 (모드팩 설정, C-9)
+    Update,
 }
+
+/// 원본 주소에 있는 ZIP (§2.9). 파일 항목이 그 안의 파일을 가리킨다.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceArchive {
+    pub id: String,
+    pub reference: Reference,
+    pub sources: Vec<String>,
+}
+
+/// 명세 하나가 쓸 수 있는 원본 ZIP 수 (§2.9)
+const MAX_ARCHIVES: usize = 16;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -267,8 +281,14 @@ pub struct FileEntry {
     pub path: String,
     pub archive: bool,
     pub reference: Reference,
-    /// 차례로 시도할 주소 (첫 것이 `reference.url`)
+    /// 차례로 시도할 주소 (첫 것이 `reference.url`). `inside`만 있으면 그 ZIP의 주소다
     pub sources: Vec<String>,
+    /// 원본 ZIP의 id와 그 안의 파일 이름 (§2.9)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside: Option<(String, String)>,
+    /// 파일 자체의 주소도 있는지
+    #[serde(skip)]
+    pub direct: bool,
     pub sync: SyncPolicy,
     pub unpacked_size: Option<u64>,
     pub name: Option<String>,
@@ -288,6 +308,7 @@ pub struct ServerManifest {
     /// 모드 로더 (`fabric`·`forge`·`neoforge`, 판) — §5.1 `loader`, `software: fabric`도 여기에 들어온다
     pub loader: Option<(String, Option<String>)>,
     pub files: Vec<FileEntry>,
+    pub archives: Vec<SourceArchive>,
     pub managed: Vec<String>,
     pub protected: Vec<String>,
     /// Bedrock 팩 (§5.2)
@@ -508,6 +529,45 @@ pub fn check_pack(pack: &BedrockPack, manifest_json: Option<&[u8]>) -> CoreResul
     Ok(version)
 }
 
+/// 최상위 `archives` (§2.9)
+fn source_archives(v: &Value, base: &Url) -> CoreResult<Vec<SourceArchive>> {
+    let mut out: Vec<SourceArchive> = Vec::new();
+    for a in v["archives"].as_array().into_iter().flatten() {
+        let id = a["id"].as_str().ok_or_else(|| bad("archive without id"))?;
+        if out.len() == MAX_ARCHIVES || out.iter().any(|x| x.id == id) {
+            return Err(bad(format!("archives: too many, or {id} listed twice")));
+        }
+        let size = a["size"]
+            .as_u64()
+            .filter(|s| *s <= MAX_FILE)
+            .ok_or_else(|| bad(format!("archive {id}: size is missing or too large")))?;
+        let (sha256, sha512) = hashes(&a["hashes"], id)?;
+        let mut sources = Vec::new();
+        for u in a["sources"].as_array().into_iter().flatten().filter_map(|s| s["url"].as_str()) {
+            sources.push(resolve_url(base, u)?.to_string());
+        }
+        let url = sources.first().cloned().ok_or_else(|| bad(format!("archive {id}: no source")))?;
+        out.push(SourceArchive { id: id.to_owned(), reference: Reference { url, size, sha256, sha512 }, sources });
+    }
+    Ok(out)
+}
+
+/// 원본 ZIP에서 파일 하나를 꺼내 크기·해시를 확인한다 (§2.9)
+pub fn take_from_archive(zip: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, f: &FileEntry) -> CoreResult<Vec<u8>> {
+    use std::io::Read;
+    let (id, name) = f.inside.as_ref().ok_or_else(|| bad(format!("{}: not inside an archive", f.path)))?;
+    let entry = zip.by_name(name).map_err(|e| bad(format!("{}: {name} in {id}: {e}", f.path)))?;
+    let mut out = Vec::new();
+    entry
+        .take(f.reference.size + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| bad(format!("{}: {name} in {id}: {e}", f.path)))?;
+    if !f.reference.matches(&out) {
+        return Err(bad(format!("{}: {name} in {id} does not match its size or hash", f.path)));
+    }
+    Ok(out)
+}
+
 /// 서버 명세를 읽고 검사한다 (§4.1 1단계, §5)
 pub fn parse_server_manifest(
     bytes: &[u8],
@@ -610,6 +670,7 @@ pub fn parse_server_manifest(
     };
     let managed = list("managedDirectories")?;
     let protected = list("protectedPaths")?;
+    let archives = source_archives(&v, base)?;
     let mut files = Vec::new();
     for f in v["files"]
         .as_array()
@@ -643,6 +704,7 @@ pub fn parse_server_manifest(
         let sync = match f["sync"].as_str() {
             None | Some("enforce") => SyncPolicy::Enforce,
             Some("initial") => SyncPolicy::Initial,
+            Some("update") if !archive => SyncPolicy::Update,
             Some(s) => return Err(bad(format!("{path}: unknown sync {s}"))),
         };
         let size = f["size"]
@@ -653,10 +715,21 @@ pub fn parse_server_manifest(
         }
         let (sha256, sha512) = hashes(&f["hashes"], &path)?;
         let mut sources = Vec::new();
+        let mut inside = None;
         for s in f["sources"].as_array().into_iter().flatten() {
             if let Some(u) = s["url"].as_str() {
                 sources.push(resolve_url(base, u)?.to_string());
+            } else if let (Some(id), Some(entry)) = (s["archive"].as_str(), s["entry"].as_str()) {
+                check_path(entry, false).map_err(bad)?;
+                if !archives.iter().any(|a| a.id == id) {
+                    return Err(bad(format!("{path}: unknown archive {id}")));
+                }
+                inside = inside.or(Some((id.to_owned(), entry.to_owned())));
             }
+        }
+        let direct = !sources.is_empty();
+        if let (false, Some((id, _))) = (direct, &inside) {
+            sources = archives.iter().find(|a| &a.id == id).expect("checked above").sources.clone();
         }
         if sources.is_empty() {
             return Err(bad(format!("{path}: no source")));
@@ -669,6 +742,8 @@ pub fn parse_server_manifest(
                 sha512,
             },
             sources,
+            inside,
+            direct,
             path,
             archive,
             sync,
@@ -694,6 +769,7 @@ pub fn parse_server_manifest(
         software: declared,
         loader,
         files,
+        archives,
         managed,
         protected,
         bedrock,
@@ -816,6 +892,9 @@ fn changes(state: &State, fetch: &[FileEntry], remove: &[String]) -> Vec<Change>
             to: None,
         });
     }
+    // 모드팩의 작은 파일들은 이름·판이 같다: 한 번만 알린다
+    let mut said = HashSet::new();
+    out.retain(|c| said.insert((c.kind, c.name.clone(), c.from.clone(), c.to.clone())));
     out
 }
 
@@ -853,6 +932,12 @@ pub fn plan(server_dir: &Path, state: &State, m: &ServerManifest) -> Plan {
                 SyncPolicy::Initial => target.is_file(),
                 SyncPolicy::Enforce => {
                     file_key(&target, &f.reference).as_deref() == Some(f.reference.key().as_str())
+                }
+                // 놓은 뒤 서버나 사람이 고친 것은 명세의 파일이 바뀔 때까지 그대로 둔다
+                SyncPolicy::Update => {
+                    target.is_file()
+                        && (state.files.get(&f.path) == Some(&f.reference.key())
+                            || file_key(&target, &f.reference).as_deref() == Some(f.reference.key().as_str()))
                 }
             }
         };
@@ -1276,6 +1361,50 @@ mod tests {
             unknown_hosts(&m.files, &[]),
             vec!["example.github.io".to_string()]
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// 모드팩 ZIP 안의 파일과 `update` 정책 (C-9)
+    #[test]
+    fn modpack_files_come_from_the_original_archive() {
+        use std::io::Write;
+        let tmp = std::env::temp_dir().join(format!("dse-m7-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("config")).unwrap();
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut w = zip::ZipWriter::new(&mut buf);
+        w.start_file("overrides/config/a.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(b"a=1").unwrap();
+        w.finish().unwrap();
+        let zip = buf.into_inner();
+        let archives = format!(
+            r#","archives":[{{"id":"pack","size":{},"hashes":{{"sha256":"{}"}},"sources":[{{"url":"https://cdn.example.org/p.mrpack"}}]}}]"#,
+            zip.len(),
+            sha(&zip)
+        );
+        let entry = |bytes: &[u8], name: &str| {
+            format!(
+                r#"{{"path":"config/a.toml","size":{},"hashes":{{"sha256":"{}"}},"sync":"update","sources":[{{"archive":"pack","entry":"{name}"}}]}}"#,
+                bytes.len(),
+                sha(bytes)
+            )
+        };
+        let parse = |f: &str, extra: &str| parse_server_manifest(manifest_json(f, extra).as_bytes(), &base(), JavaSoftware::Paper);
+        let m = parse(&entry(b"a=1", "overrides/config/a.toml"), &archives).unwrap();
+        assert_eq!(unknown_hosts(&m.files, &[]), vec!["cdn.example.org".to_string()]);
+        let mut open = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+        assert_eq!(take_from_archive(&mut open, &m.files[0]).unwrap(), b"a=1");
+        let wrong = parse(&entry(b"a=2", "overrides/config/a.toml"), &archives).unwrap();
+        assert!(take_from_archive(&mut open, &wrong.files[0]).is_err());
+        // no such archive, or a path that climbs out: the whole manifest is refused
+        assert!(parse(&entry(b"a=1", "overrides/config/a.toml"), "").is_err());
+        assert!(parse(&entry(b"a=1", "../a.toml"), &archives).is_err());
+        // the server rewrote it: kept until the manifest's file changes
+        std::fs::write(tmp.join("config/a.toml"), b"a=mine").unwrap();
+        let mut state = State::default();
+        state.files.insert("config/a.toml".into(), m.files[0].reference.key());
+        assert_eq!(plan(&tmp, &state, &m).keep, 1);
+        assert_eq!(plan(&tmp, &state, &wrong).fetch.len(), 1);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
