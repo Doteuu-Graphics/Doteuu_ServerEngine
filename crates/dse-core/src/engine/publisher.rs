@@ -755,6 +755,37 @@ mod tests {
         manifest::hex(ring::digest::digest(&ring::digest::SHA256, b).as_ref())
     }
 
+    /// Applies a real server manifest to an empty folder, downloads included:
+    /// `DOT_MANIFEST=<server-….json> DOT_OUT=<empty folder> cargo test -p dse-core --lib real_manifest -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn applies_a_real_manifest() {
+        let bytes = std::fs::read(std::env::var("DOT_MANIFEST").expect("DOT_MANIFEST")).unwrap();
+        let out = PathBuf::from(std::env::var("DOT_OUT").expect("DOT_OUT"));
+        let base = Url::parse("https://example.com/d/distribution.json").unwrap();
+        let m = manifest::parse_server_manifest(&bytes, &base, JavaSoftware::Fabric).unwrap();
+        let (server, cache) = (out.join("server"), out.join("cache"));
+        std::fs::create_dir_all(&server).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        let start = std::time::Instant::now();
+        let p = manifest::plan(&server, &State::default(), &m);
+        assert_eq!(p.fetch.len(), m.files.len());
+        println!("hosts to allow: {:?}", manifest::unknown_hosts(&p.fetch, &[]));
+        for a in &m.archives {
+            fetch_cached(&cache, &a.reference, &a.sources).await.unwrap();
+        }
+        for f in p.fetch.iter().filter(|f| f.direct) {
+            fetch_cached(&cache, &f.reference, &f.sources).await.unwrap();
+        }
+        let fetched = collect_fetched(&cache, &m.archives, p.fetch.clone()).unwrap();
+        let state_path = out.join("state.json");
+        let n = place(&server, &out.join("removed"), &state_path, State::default(), &m, &p, &fetched).unwrap();
+        println!("placed {n} in {:?}", start.elapsed());
+        let saved: State = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+        let again = manifest::plan(&server, &saved, &m);
+        assert!(again.fetch.is_empty() && again.remove.is_empty());
+    }
+
     #[test]
     fn places_files_and_moves_the_old_ones_aside() {
         let tmp = std::env::temp_dir().join(format!("dse-m7-place-{}", std::process::id()));
