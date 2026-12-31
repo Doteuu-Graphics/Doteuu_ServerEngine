@@ -10,7 +10,7 @@
 use std::{
     collections::HashSet,
     io,
-    net::{TcpListener, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, TcpListener, UdpSocket},
 };
 
 use serde::Serialize;
@@ -60,14 +60,20 @@ impl PortBlock {
     }
 }
 
+/// 시험 bind에 쓰는 주소. 실제 앱은 서버와 똑같이 모든 주소에서 확인한다.
+/// 테스트는 이 PC 안에서만 확인한다: 모든 주소에서 열면 Windows 방화벽이 새로 빌드한 테스트
+/// 프로그램마다 허용 창을 띄운다 (2027-01-01).
+const PROBE_V4: Ipv4Addr = if cfg!(feature = "loopback-probe") { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+const PROBE_V6: Ipv6Addr = if cfg!(feature = "loopback-probe") { Ipv6Addr::LOCALHOST } else { Ipv6Addr::UNSPECIFIED };
+
 /// IPv4 UDP 포트를 지금 열 수 있는지 (Windows 예약 포트도 실패로 본다)
 pub fn udp4_free(port: u16) -> bool {
-    UdpSocket::bind(("0.0.0.0", port)).is_ok()
+    UdpSocket::bind((PROBE_V4, port)).is_ok()
 }
 
 /// IPv6 UDP 포트를 지금 열 수 있는지. IPv6가 없는 환경은 사용 가능으로 본다.
 pub fn udp6_free(port: u16) -> bool {
-    match UdpSocket::bind(("::", port)) {
+    match UdpSocket::bind((PROBE_V6, port)) {
         Ok(_) => true,
         Err(e) => !matches!(
             e.kind(),
@@ -78,12 +84,12 @@ pub fn udp6_free(port: u16) -> bool {
 
 /// IPv4 TCP 포트를 지금 열 수 있는지
 pub fn tcp4_free(port: u16) -> bool {
-    TcpListener::bind(("0.0.0.0", port)).is_ok()
+    TcpListener::bind((PROBE_V4, port)).is_ok()
 }
 
 /// IPv6 TCP 포트를 지금 열 수 있는지. IPv6가 없는 환경은 사용 가능으로 본다.
 pub fn tcp6_free(port: u16) -> bool {
-    match TcpListener::bind(("::", port)) {
+    match TcpListener::bind((PROBE_V6, port)) {
         Ok(_) => true,
         Err(e) => !matches!(
             e.kind(),
@@ -327,7 +333,7 @@ mod tests {
 
     #[test]
     fn skips_ports_in_use() {
-        let _hold = UdpSocket::bind(("0.0.0.0", 41_132)).unwrap();
+        let _hold = UdpSocket::bind((PROBE_V4, 41_132)).unwrap();
         let (v4, _) = find_free_pair(block(41_132), &HashSet::new()).unwrap();
         assert_ne!(v4, 41_132);
     }
@@ -335,7 +341,7 @@ mod tests {
     #[test]
     fn skips_tcp_ports_in_use() {
         // nethernet은 게임 포트를 TCP로 연다
-        let _hold = TcpListener::bind(("::", 44_132)).unwrap();
+        let _hold = TcpListener::bind((PROBE_V6, 44_132)).unwrap();
         let (v4, _) = find_free_pair(block(44_132), &HashSet::new()).unwrap();
         assert_ne!(v4, 44_132);
     }
@@ -344,15 +350,15 @@ mod tests {
     #[test]
     fn os_table_sees_reuseaddr_sockets() {
         use socket2::{Domain, Protocol, Socket, Type};
-        use std::net::{Ipv6Addr, SocketAddr};
+        use std::net::SocketAddr;
 
         let tcp = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP)).unwrap();
         tcp.set_reuse_address(true).unwrap();
-        tcp.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, 46_132)).into()).unwrap();
+        tcp.bind(&SocketAddr::from((PROBE_V6, 46_132)).into()).unwrap();
         tcp.listen(1).unwrap();
         let udp = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
         udp.set_reuse_address(true).unwrap();
-        udp.bind(&SocketAddr::from(([0, 0, 0, 0], 46_134)).into()).unwrap();
+        udp.bind(&SocketAddr::from((PROBE_V4, 46_134)).into()).unwrap();
 
         let used = os_ports_in_use();
         assert!(used.contains(&46_132), "TCP listener not found");

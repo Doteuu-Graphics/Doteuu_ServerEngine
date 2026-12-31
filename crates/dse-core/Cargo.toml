@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Tests only: check free ports on 127.0.0.1/::1. Opening them on every address makes Windows
+# Firewall ask again for each rebuilt test program. Never turn this on for a real build.
+loopback-probe = []
+
 [dependencies]
 # Self-update from GitHub releases (Doteuu_Core, shared with the Publisher and Launcher)
 dot-update = { git = "https://github.com/Doteuu-Graphics/Doteuu_Core", tag = "v0.2.0" }
@@ -41,6 +46,7 @@ toml_edit = "0.25.21"
 saphyr-parser = "0.4.1"
 
 [dev-dependencies]
+dse-core = { path = ".", features = ["loopback-probe"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "test-util"] }

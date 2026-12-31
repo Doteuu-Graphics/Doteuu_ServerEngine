@@ -1075,6 +1075,7 @@ dependencies = [
  "dot-loader",
  "dot-manifest",
  "dot-update",
+ "dse-core",
  "flate2",
  "getrandom 0.4.3",
  "if-addrs",
