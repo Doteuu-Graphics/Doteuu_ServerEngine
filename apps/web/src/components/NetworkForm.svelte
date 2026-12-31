@@ -92,7 +92,7 @@
   {#if modded}
     <p class="muted small">
       모든 서버가 같은 게임·{backend.label.split(' ')[0]} 판으로 만들어지고, 프록시와 잇는 모드 <b>{backend.forwarding}</b>를 Modrinth에서 받아
-      해시를 확인한 뒤 넣어요{software === 'fabric' ? '(Fabric API 포함)' : ''}. 그 모드가 아직 없는 게임 버전이면 만들기 전에 알려 줘요.
+      해시를 확인한 뒤 넣어요{software === 'fabric' ? '(Fabric API 포함)' : ''}. 그 모드가 아직 없는 게임 버전이면 만들기 전에 알려 줘요.{software === 'forge' ? ' Forge 네트워크는 1.20.2 이상만 만들 수 있어요.' : ''}
       플레이어는 서버와 같은 모드를 깔아야 접속할 수 있어요(도트 런처는 배포로 맞춰 줘요).
     </p>
   {/if}

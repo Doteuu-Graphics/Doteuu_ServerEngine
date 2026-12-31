@@ -206,6 +206,12 @@ pub fn proxy_mod(software: JavaSoftware) -> Option<ProxyMod> {
     }
 }
 
+/// Forge 1.20.1까지는 전달 모드만으로 부족하다: 프록시에도 Ambassador 플러그인이 있어야 모드 클라이언트가
+/// 들어온다(Proxy Compatible Forge 안내). 엔진은 넣지 않으므로 이런 네트워크는 만들지 않는다.
+pub fn needs_proxy_plugin(software: JavaSoftware, game: &str) -> bool {
+    software == JavaSoftware::Forge && dot_loader::compare(game, "1.20.2").is_lt()
+}
+
 /// 모드 서버의 전달 모드 설정에 비밀값을 넣는다. 파일이 없거나 비어 있으면 새로 만든다. 다른 값·주석은 그대로.
 pub fn mod_velocity(software: JavaSoftware, text: &str, secret: &str) -> CoreResult<String> {
     let Some(m) = proxy_mod(software) else {
@@ -344,6 +350,12 @@ version = 1.0
         assert!(mod_velocity(JavaSoftware::Fabric, "", "").is_err());
         assert_eq!(proxy_mod(JavaSoftware::Forge).unwrap().loader, "forge");
         assert!(proxy_mod(JavaSoftware::Vanilla).is_none());
+
+        assert!(needs_proxy_plugin(JavaSoftware::Forge, "1.20.1"));
+        assert!(needs_proxy_plugin(JavaSoftware::Forge, "1.17.1"));
+        assert!(!needs_proxy_plugin(JavaSoftware::Forge, "1.20.2"));
+        assert!(!needs_proxy_plugin(JavaSoftware::Forge, "26.2"));
+        assert!(!needs_proxy_plugin(JavaSoftware::Fabric, "1.20.1"));
     }
 
     #[test]

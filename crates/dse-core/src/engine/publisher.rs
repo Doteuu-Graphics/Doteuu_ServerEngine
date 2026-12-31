@@ -602,6 +602,13 @@ fn place(
             };
             pack_versions.push(manifest::check_pack(pack, json.as_deref())?);
         }
+        // 팩을 켤 때 고칠 파일을 읽을 수 있는지도 미리 본다
+        let (_, world) = pack_world(server_dir)?;
+        if !b.packs.is_empty() || !state.packs.is_empty() {
+            for kind in [PackKind::Behavior, PackKind::Resource] {
+                super::collector::read_world_packs(&world.join(kind.world_file()))?;
+            }
+        }
     }
     for rel in &p.remove {
         move_aside(server_dir, removed_dir, rel)?;
@@ -663,13 +670,24 @@ fn zip_entry(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// `server.properties` 내용과 지금 월드 폴더. 파일이 없으면 기본 월드이고, 있는데 읽지 못하면 오류다
+/// (빈 내용으로 보면 다른 설정을 모두 지우고 엉뚱한 월드에 팩을 켠다).
+fn pack_world(server_dir: &Path) -> CoreResult<(String, PathBuf)> {
+    let props_path = server_dir.join("server.properties");
+    let text = match std::fs::read_to_string(&props_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(CoreError::io(&props_path, e)),
+    };
+    let level = settings::validate_level_name(properties::get(&text, "level-name").unwrap_or("Bedrock level"))?;
+    Ok((text, server_dir.join("worlds").join(level)))
+}
+
 /// 지금 월드(`level-name`)에서 명세의 팩을 켜고, 예전에 엔진이 켰는데 빠진 팩은 끈다. 다른 팩은 건드리지 않는다.
 /// `requireClientPacks`가 있으면 `texturepack-required`를 맞춘다 (§5.2).
 fn enable_packs(server_dir: &Path, state: &mut State, b: &BedrockSettings, versions: &[[u64; 3]]) -> CoreResult<()> {
     let props_path = server_dir.join("server.properties");
-    let text = std::fs::read_to_string(&props_path).unwrap_or_default();
-    let level = settings::validate_level_name(properties::get(&text, "level-name").unwrap_or("Bedrock level"))?;
-    let world = server_dir.join("worlds").join(&level);
+    let (text, world) = pack_world(server_dir)?;
     for kind in [PackKind::Behavior, PackKind::Resource] {
         let wanted: Vec<(&BedrockPack, &[u64; 3])> =
             b.packs.iter().zip(versions).filter(|(p, _)| p.kind == kind).collect();
@@ -863,6 +881,22 @@ mod tests {
         let (p3, fetched3) = fetch(&m3, &saved);
         assert!(place(&server, &tmp.join("removed3"), &state_path, saved, &m3, &p3, &fetched3).is_err());
         assert!(server.join("behavior_packs/dot_bp").is_dir(), "nothing moved");
+
+        // server.properties나 월드 팩 목록을 읽을 수 없으면 덮어쓰지 않고, 아무것도 바꾸기 전에 멈춘다
+        let props_path = server.join("server.properties");
+        let good = std::fs::read(&props_path).unwrap();
+        let bad: &[u8] = b"level-name=My World\nserver-name=\xb0\xa1\n";
+        std::fs::write(&props_path, bad).unwrap();
+        let saved = || serde_json::from_slice::<State>(&std::fs::read(&state_path).unwrap()).unwrap();
+        let (p4, fetched4) = fetch(&m, &saved());
+        assert!(!p4.fetch.is_empty());
+        assert!(place(&server, &tmp.join("removed4"), &state_path, saved(), &m, &p4, &fetched4).is_err());
+        assert_eq!(std::fs::read(&props_path).unwrap(), bad);
+        assert!(!server.join("resource_packs/dot_rp").exists(), "nothing placed");
+        std::fs::write(&props_path, good).unwrap();
+        std::fs::write(world.join("world_resource_packs.json"), "{broken").unwrap();
+        assert!(place(&server, &tmp.join("removed5"), &state_path, saved(), &m, &p4, &fetched4).is_err());
+        assert!(!server.join("resource_packs/dot_rp").exists(), "nothing placed");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

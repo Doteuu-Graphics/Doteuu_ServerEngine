@@ -291,6 +291,12 @@ impl Engine {
                     }
                 };
                 let release = mod_loader::resolve(client, backend, game.as_deref(), first.loader.as_deref()).await?;
+                if network::needs_proxy_plugin(backend, &release.version) {
+                    return Err(CoreError::InvalidInput(format!(
+                        "Forge networks need Minecraft 1.20.2 or later; {} also needs a proxy plugin the engine does not install",
+                        release.version
+                    )));
+                }
                 if super::plugin_store::mod_version(m.project, m.loader, &release.version).await?.is_none() {
                     return Err(CoreError::InvalidInput(format!(
                         "{} has no version for Minecraft {} yet; choose an older game version",
