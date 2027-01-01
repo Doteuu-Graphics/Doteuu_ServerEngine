@@ -14,6 +14,8 @@ export type ServerSection =
   | 'properties'
   | 'files'
   | 'network'
+  | 'maintenance'
+  | 'mail'
   | 'backup'
   | 'manage';
 export type SettingsSection = 'appearance' | 'network' | 'remote' | 'database' | 'services' | 'about';
@@ -21,9 +23,9 @@ export type SettingsSection = 'appearance' | 'network' | 'remote' | 'database' |
 /** 베드락 전용 화면 (자바는 M6-d 이후) */
 const BEDROCK_ONLY: ServerSection[] = ['world', 'tuning'];
 /** 자바 전용 화면 */
-const JAVA_ONLY: ServerSection[] = ['plugins'];
+const JAVA_ONLY: ServerSection[] = ['plugins', 'maintenance', 'mail'];
 /** 프록시(Velocity)에 없는 화면 */
-const NOT_FOR_PROXY: ServerSection[] = ['properties'];
+const NOT_FOR_PROXY: ServerSection[] = ['properties', 'mail'];
 
 /** 메뉴 이름 (모드 서버의 플러그인 화면은 "모드") */
 export function sectionLabel(section: ServerSection, instance: { software?: string } | null): string {
@@ -61,6 +63,8 @@ export const SERVER_MENU: { id: ServerSection; label: string; icon: string; pixe
   { id: 'properties', label: '서버 설정', icon: 'sliders', pixel: 'anvil' },
   { id: 'files', label: '설정 파일', icon: 'list', pixel: 'book' },
   { id: 'network', label: '외부 접속', icon: 'network', pixel: 'globe' },
+  { id: 'maintenance', label: '점검', icon: 'bell', pixel: 'clock' },
+  { id: 'mail', label: '메일', icon: 'list', pixel: 'scroll' },
   { id: 'backup', label: '백업', icon: 'archive', pixel: 'vault' },
   { id: 'manage', label: '관리', icon: 'wrench', pixel: 'chest' },
 ];

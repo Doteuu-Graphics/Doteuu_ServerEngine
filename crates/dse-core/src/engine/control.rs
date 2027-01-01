@@ -223,6 +223,8 @@ impl Engine {
 
     /// 인스턴스 종류에 맞는 실행 방법
     pub(super) fn launch_spec(&self, id: &InstanceId) -> CoreResult<LaunchSpec> {
+        // 점검 중이라 엔진이 대신 답하고 있었으면 서버가 쓸 포트를 비운다
+        self.step_aside(id);
         // 공유 DB에 연결한 플러그인 설정을 지금 값으로 맞춘다 (실패해도 서버는 시작한다)
         if let Err(e) = self.apply_database_links(id) {
             tracing::warn!("database settings for {id} were not applied: {e}");

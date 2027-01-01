@@ -971,6 +971,64 @@ export interface RestartScheduleView extends RestartSchedule {
   lastResult: 'ok' | 'skipped' | 'failed' | null;
 }
 
+export type MaintenanceKind = 'scheduled' | 'emergency';
+
+/** 정한 요일·시각마다 하는 점검 */
+export interface RegularMaintenance {
+  id: string;
+  enabled: boolean;
+  /** 0=월요일 … 6=일요일, 비어 있으면 매일 */
+  weekdays: number[];
+  atMinutes: number;
+  utcOffsetMinutes: number;
+  /** 점검 시간(분) */
+  minutes: number;
+  message: string;
+}
+
+export interface MaintenanceWindow {
+  id: string;
+  kind: MaintenanceKind;
+  startsAt: string;
+  /** 없으면 정해지지 않음 */
+  endsAt: string | null;
+  message: string;
+  active: boolean;
+  regular: boolean;
+}
+
+/** 서버 안의 도트 모드(점검·메일) 상태 */
+export interface AddonState {
+  installed: boolean;
+  version: string | null;
+  at: string | null;
+  error: string | null;
+}
+
+export interface MaintenanceSettings {
+  regular: RegularMaintenance[];
+  allowOps: boolean;
+  allowNames: string[];
+  standIn: boolean;
+}
+
+export interface MaintenanceView extends MaintenanceSettings {
+  windows: MaintenanceWindow[];
+  standingIn: boolean;
+  standInProblem: string | null;
+  addon: AddonState;
+}
+
+/** 점검 하나를 넣거나(id 없음) 바꾼다. 시각은 유닉스 초 */
+export interface PutMaintenance {
+  id?: string;
+  kind: MaintenanceKind;
+  inSecs?: number;
+  startsAt?: number;
+  endsAt?: number | null;
+  message: string;
+}
+
 /** 월드 주기 초기화 예약 (야생 서버) */
 export interface WorldResetSettings {
   schedule: 'off' | 'weekly' | 'monthly';
@@ -1373,6 +1431,11 @@ export const api = {
     request<{ version: string; text: string }>(
       `/instances/${id(i)}/files/history/content?path=${encodeURIComponent(path)}&version=${encodeURIComponent(version)}`,
     ),
+  maintenance: (i: string) => request<MaintenanceView>(`/instances/${id(i)}/maintenance`),
+  updateMaintenance: (i: string, body: MaintenanceSettings) => put<MaintenanceView>(`/instances/${id(i)}/maintenance`, body),
+  putMaintenance: (i: string, body: PutMaintenance) => post<MaintenanceView>(`/instances/${id(i)}/maintenance/windows`, body),
+  closeMaintenance: (i: string, window: string) =>
+    request<MaintenanceView>(`/instances/${id(i)}/maintenance/windows/${encodeURIComponent(window)}`, { method: 'DELETE' }),
   restartSchedule: (i: string) => request<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`),
   updateRestartSchedule: (i: string, body: RestartSchedule) => put<RestartScheduleView>(`/instances/${id(i)}/restart-schedule`, body),
   worldReset: (i: string) => request<WorldResetView>(`/instances/${id(i)}/world-reset`),

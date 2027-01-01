@@ -19,6 +19,7 @@ pub mod events;
 mod external;
 mod external_java;
 mod logs;
+mod maintenance;
 mod manage;
 mod player_actions;
 mod players;
@@ -75,6 +76,7 @@ pub use events::{
 pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
+pub use maintenance::{AddonState, MaintenanceView, PutMaintenance, UpdateMaintenance, WindowView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use app_update::{AppExit, AppUpdateView, UpdateAppUpdate};
 pub use private_files::{PrivateFilesView, UpdatePrivateFiles};
@@ -188,6 +190,8 @@ pub struct Engine {
     /// 예약 재시작 실행기를 깨운다
     restart_wake: Arc<tokio::sync::Notify>,
     restart_state: Mutex<restart_schedule::RestartState>,
+    /// 점검: 꺼진 서버 대신 답하는 포트와 실행기를 깨우는 것
+    maintenance: maintenance::MaintenanceState,
     /// 공유 데이터베이스(MariaDB) 프로세스
     database: tokio::sync::Mutex<database::DbProcess>,
     /// Google Drive 연결 (로그인 대기, 접근 토큰, 폴더)
@@ -325,6 +329,7 @@ impl Engine {
             reset_state: Mutex::default(),
             restart_wake: Arc::default(),
             restart_state: Mutex::default(),
+            maintenance: maintenance::MaintenanceState::default(),
             database: tokio::sync::Mutex::default(),
             google: cloud::GoogleState::default(),
             remote: remote::RemoteState::default(),

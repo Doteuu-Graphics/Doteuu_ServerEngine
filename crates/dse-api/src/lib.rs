@@ -18,7 +18,7 @@ use axum::{
     http::{StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{delete, get},
 };
 use axum::{
     extract::DefaultBodyLimit,
@@ -111,8 +111,8 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/engine", get(engine_info))
         .route("/engine/open-folder", post(open_data_folder))
         .route("/remote", get(remote_access).put(update_remote_access))
-        .route("/remote/sessions", axum::routing::delete(end_all_sessions))
-        .route("/remote/sessions/{session}", axum::routing::delete(end_session))
+        .route("/remote/sessions", delete(end_all_sessions))
+        .route("/remote/sessions/{session}", delete(end_session))
         .route("/instances", get(list_instances).post(create_instance))
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/start", post(start_instance))
@@ -155,6 +155,9 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/instances/{id}/world-reset", get(world_reset).put(update_world_reset))
         .route("/instances/{id}/world-reset/run", post(run_world_reset))
         .route("/instances/{id}/restart-schedule", get(restart_schedule).put(update_restart_schedule))
+        .route("/instances/{id}/maintenance", get(maintenance).put(update_maintenance))
+        .route("/instances/{id}/maintenance/windows", post(put_maintenance))
+        .route("/instances/{id}/maintenance/windows/{window}", delete(close_maintenance))
         .route("/instances/{id}/files", get(server_files))
         .route("/database", get(database_status))
         .route("/database/install", post(install_database))
@@ -162,7 +165,7 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/database/stop", post(stop_database))
         .route("/database/auto-start", put(database_auto_start))
         .route("/database/credentials", get(database_credentials))
-        .route("/database/db/{db}", axum::routing::delete(drop_database))
+        .route("/database/db/{db}", delete(drop_database))
         .route("/database/db/{db}/password", post(database_password))
         .route("/database/db/{db}/tables", get(database_tables))
         .route("/database/db/{db}/query", post(database_query))
@@ -183,7 +186,7 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/instances/{id}/files/siblings", get(server_file_siblings))
         .route("/instances/{id}/files/history", get(server_file_history))
         .route("/instances/{id}/files/history/content", get(server_file_version))
-        .route("/instances/{id}/backups/{name}", axum::routing::delete(delete_backup))
+        .route("/instances/{id}/backups/{name}", delete(delete_backup))
         .route("/instances/{id}/backups/{name}/restore", post(restore_backup))
         .route("/instances/{id}/players", get(players))
         .route("/instances/{id}/java/players", get(java_players))
@@ -226,7 +229,7 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/ui/preferences", get(ui_preferences).put(update_ui_preferences))
         .route("/app/update", get(app_update).put(update_app_update))
         .route("/runtimes/java", get(java_runtimes))
-        .route("/runtimes/java/{major}", axum::routing::delete(remove_java_runtime))
+        .route("/runtimes/java/{major}", delete(remove_java_runtime))
         .route("/app/update/check", post(check_app_update))
         .route("/app/update/install", post(install_app_update))
         .route("/tasks/{id}", get(get_task))
@@ -237,7 +240,7 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/cloud/google/login", post(start_google_login))
         .route("/cloud/google/login/finish", post(finish_google_login))
         .route("/instances/{id}/cloud/backups", get(list_cloud_backups))
-        .route("/instances/{id}/cloud/backups/{file}", axum::routing::delete(delete_cloud_backup))
+        .route("/instances/{id}/cloud/backups/{file}", delete(delete_cloud_backup))
         .route("/instances/{id}/cloud/backups/{file}/download", post(download_cloud_backup))
         .route("/instances/{id}/backups/{name}/upload", post(upload_backup))
         .route("/provision/bedrock/defaults", get(bedrock_defaults))
@@ -886,6 +889,44 @@ async fn update_world_reset(
 ) -> ApiResult<Json<WorldResetView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_world_reset(&who, &id, body)?))
+}
+
+async fn maintenance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::MaintenanceView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.maintenance(&who, &id)?))
+}
+
+async fn update_maintenance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<dse_core::UpdateMaintenance>,
+) -> ApiResult<Json<dse_core::MaintenanceView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.update_maintenance(&who, &id, body)?))
+}
+
+async fn put_maintenance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<dse_core::PutMaintenance>,
+) -> ApiResult<Json<dse_core::MaintenanceView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.put_maintenance(&who, &id, body)?))
+}
+
+async fn close_maintenance(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, window)): Path<(String, String)>,
+) -> ApiResult<Json<dse_core::MaintenanceView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.close_maintenance(&who, &id, &window)?))
 }
 
 async fn restart_schedule(

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CoreError, CoreResult,
+    maintenance::MaintenancePlan,
     util::{is_ulid, new_ulid, now_rfc3339, write_atomic},
 };
 
@@ -557,6 +558,9 @@ pub struct InstanceManifest {
     /// 예약 재시작
     #[serde(default, skip_serializing_if = "RestartSchedule::is_unused")]
     pub restart_schedule: RestartSchedule,
+    /// 점검 계획 (자바 서버)
+    #[serde(default, skip_serializing_if = "MaintenancePlan::is_unused")]
+    pub maintenance: MaintenancePlan,
     /// 공유 데이터베이스에 연결한 플러그인 (`luckperms` 등). 서버를 시작할 때마다 설정을 맞춘다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub database_links: Vec<String>,
@@ -626,6 +630,7 @@ impl InstanceManifest {
             backup: BackupPolicy::default(),
             world_reset: WorldResetPolicy::default(),
             restart_schedule: RestartSchedule::default(),
+            maintenance: MaintenancePlan::default(),
             database_links: Vec::new(),
             known_players: Vec::new(),
             collector: CollectorConfig::default(),

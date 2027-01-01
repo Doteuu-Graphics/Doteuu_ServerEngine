@@ -112,6 +112,10 @@ export const ADMIN: Record<string, string> = {
   'database.link': '데이터베이스 연결',
   'server.restartFail': '예약 재시작 실패',
   'server.restartSchedule': '예약 재시작 설정',
+  'maintenance.rules': '점검 설정',
+  'maintenance.start': '점검 시작·예약',
+  'maintenance.change': '점검 시간·안내 바꾸기',
+  'maintenance.end': '점검 끝내기',
   'world.resetFail': '월드 초기화 실패',
   'world.resetSchedule': '월드 초기화 예약 설정',
 };
