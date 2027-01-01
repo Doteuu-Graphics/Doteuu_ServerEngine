@@ -2,6 +2,7 @@
 
 pub mod allowlist;
 pub mod bedrock;
+pub mod config_keys;
 pub mod java;
 pub mod java_players;
 pub mod manifest;

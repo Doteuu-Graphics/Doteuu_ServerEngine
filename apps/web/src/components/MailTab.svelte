@@ -156,6 +156,13 @@
     });
     if (ok) await run(() => api.cancelMail(instance.id, m.id), '메일을 거뒀어요.');
   }
+
+  // 모드는 이유를 영어로 적는다. 엔진이 미리 걸러 실제로 생기는 것은 없는 아이템뿐이다
+  function failure(reason: string): string {
+    const item = reason.match(/^unknown item: (.+)$/)?.[1];
+    if (item) return `서버에 없는 아이템이 들어 있어요: ${item}`;
+    return reason ? `모드가 메일을 읽지 못했어요 (${reason})` : '이유를 알 수 없어요';
+  }
 </script>
 
 <div class="stack">
@@ -276,7 +283,7 @@
     {#if view.failed.length}
       <section class="panel">
         <h2>보내지 못한 메일</h2>
-        <ul>{#each view.failed as f (f.id)}<li><span class="grow">{f.reason || '이유를 알 수 없어요'}</span>{#if f.at}<span class="small muted">{when.format(new Date(f.at))}</span>{/if}</li>{/each}</ul>
+        <ul>{#each view.failed as f (f.id)}<li><span class="grow">{failure(f.reason)}</span>{#if f.at}<span class="small muted">{when.format(new Date(f.at))}</span>{/if}</li>{/each}</ul>
       </section>
     {/if}
 

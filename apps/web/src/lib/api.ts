@@ -868,7 +868,31 @@ export interface DatabaseLinks {
   database: string;
   ownerKind: 'network' | 'server';
   ownerName: string;
-  plugins: { id: string; name: string; servers: { instanceId: string; name: string; present: boolean; linked: boolean }[] }[];
+  plugins: { id: string; name: string; servers: DatabaseLinkServer[] }[];
+  /** 설정 파일을 훑어 찾은 것 */
+  found: FoundDatabaseLink[];
+  /** SQL을 쓰는 것 같지만 연결할 자리를 아직 찾지 못한 모드·플러그인 */
+  hints: { name: string; server: string }[];
+}
+
+export interface DatabaseLinkServer {
+  instanceId: string;
+  name: string;
+  /** 설정 파일이 있다 */
+  present: boolean;
+  installed: boolean;
+  linked: boolean;
+}
+
+export interface FoundDatabaseLink {
+  id: string;
+  name: string;
+  file: string;
+  /** 저장 방식까지 바꿀 수 있다. 아니면 접속 값만 채운다 */
+  complete: boolean;
+  /** 켜면 바뀌는 값. 비밀번호는 from·to가 null */
+  changes: { key: string; from: string | null; to: string | null }[];
+  servers: DatabaseLinkServer[];
 }
 
 /** 플러그인을 찾을 곳 */

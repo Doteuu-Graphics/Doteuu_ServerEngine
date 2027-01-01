@@ -11,7 +11,10 @@ use super::Engine;
 use crate::{
     CoreError, CoreResult, InstanceId,
     instance::JavaSoftware,
-    provision::network::{yaml_get, yaml_quote, yaml_set},
+    provision::{
+        config_keys,
+        network::{yaml_get, yaml_quote, yaml_set},
+    },
 };
 
 /// 화면에 보내는 비밀값 자리
@@ -29,18 +32,18 @@ pub enum GuardKind {
 
 #[derive(Debug, Clone)]
 pub struct Guard {
-    pub key: Vec<&'static str>,
+    pub key: Vec<String>,
     pub kind: GuardKind,
     /// 화면에 보여 줄 이유 (어디서 바꾸는지)
     pub why: &'static str,
 }
 
 impl Guard {
-    pub fn locked(key: &[&'static str], why: &'static str) -> Self {
-        Self { key: key.to_vec(), kind: GuardKind::Locked, why }
+    pub fn locked<S: AsRef<str>>(key: &[S], why: &'static str) -> Self {
+        Self { key: key.iter().map(|k| k.as_ref().to_owned()).collect(), kind: GuardKind::Locked, why }
     }
-    pub fn secret(key: &[&'static str], why: &'static str) -> Self {
-        Self { key: key.to_vec(), kind: GuardKind::Secret, why }
+    pub fn secret<S: AsRef<str>>(key: &[S], why: &'static str) -> Self {
+        Self { kind: GuardKind::Secret, ..Self::locked(key, why) }
     }
     fn is_secret(&self) -> bool {
         self.kind != GuardKind::Locked
@@ -74,26 +77,39 @@ fn is_toml(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".toml")
 }
 
+fn is_yaml(path: &str) -> bool {
+    config_keys::format_of(path) == Some(config_keys::Format::Yaml)
+}
+
+/// 글자 값 읽기·바꾸기 (yml은 지금까지처럼, 나머지는 형식에 맞춰)
+fn get(path: &str, text: &str, key: &[String]) -> Option<String> {
+    if is_yaml(path) { yaml_get(text, &key.iter().map(String::as_str).collect::<Vec<_>>()) } else { config_keys::get(path, text, key) }
+}
+
+fn set(path: &str, text: &str, key: &[String], value: &str) -> Option<String> {
+    if is_yaml(path) { yaml_set(text, &key.iter().map(String::as_str).collect::<Vec<_>>(), &yaml_quote(value), path).ok() } else { config_keys::set(path, text, key, value) }
+}
+
 /// 비교용 값 (없으면 None). toml은 값을 정규화한 글자로, yml은 따옴표를 뺀 스칼라로.
-fn value_of(path: &str, text: &str, key: &[&str]) -> Option<String> {
+fn value_of(path: &str, text: &str, key: &[String]) -> Option<String> {
     if is_toml(path) {
         let table: toml::Table = toml::from_str(text).ok()?;
         let (last, parents) = key.split_last()?;
         let mut t = &table;
         for p in parents {
-            t = t.get(*p)?.as_table()?;
+            t = t.get(p)?.as_table()?;
         }
-        return t.get(*last).map(ToString::to_string);
+        return t.get(last).map(ToString::to_string);
     }
-    yaml_get(text, key)
+    get(path, text, key)
 }
 
 /// 비밀값을 가린다 (화면·기록·비교용)
 pub fn mask(path: &str, text: &str, guards: &[Guard]) -> String {
     let mut out = text.to_owned();
     for g in guards.iter().filter(|g| g.is_secret()) {
-        if yaml_get(&out, &g.key).is_some()
-            && let Ok(t) = yaml_set(&out, &g.key, &yaml_quote(MASK), path)
+        if get(path, &out, &g.key).is_some()
+            && let Some(t) = set(path, &out, &g.key, MASK)
         {
             out = t;
         }
@@ -115,9 +131,9 @@ pub fn restore(path: &str, current: &str, edited: &str, guards: &[Guard]) -> Cor
             }
             continue;
         }
-        if after.as_deref() == Some(MASK) {
-            let real = yaml_get(current, &g.key).ok_or_else(|| refuse(g))?;
-            out = yaml_set(&out, &g.key, &yaml_quote(&real), path)?;
+        if get(path, edited, &g.key).as_deref() == Some(MASK) {
+            let real = get(path, current, &g.key).ok_or_else(|| refuse(g))?;
+            out = set(path, &out, &g.key, &real).ok_or_else(|| refuse(g))?;
         } else if g.kind == GuardKind::Secret && before != after {
             return Err(refuse(g));
         }
@@ -144,7 +160,7 @@ impl Engine {
                     out.push(Guard::secret(&secret, NETWORK));
                 } else {
                     out.push(Guard {
-                        key: secret.to_vec(),
+                        key: secret.map(str::to_owned).to_vec(),
                         kind: GuardKind::SecretReplaceable,
                         why: "Velocity 전달 비밀값 (가려 두었어요. 새 값을 넣으면 바뀌어요)",
                     });
@@ -204,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_replaceable_secret_takes_a_new_value() {
-        let g = vec![Guard { key: vec!["proxies", "velocity", "secret"], kind: GuardKind::SecretReplaceable, why: "s" }];
+        let g = vec![Guard { key: ["proxies", "velocity", "secret"].map(str::to_owned).to_vec(), kind: GuardKind::SecretReplaceable, why: "s" }];
         let shown = mask("config/paper-global.yml", PAPER, &g);
         let saved = restore("config/paper-global.yml", PAPER, &shown.replace(MASK, "fresh"), &g).unwrap();
         assert!(saved.contains("fresh") && !saved.contains("abc123"));

@@ -1136,7 +1136,9 @@ async fn database_links(
     Path(id): Path<String>,
 ) -> ApiResult<Json<DatabaseLinks>> {
     let id = InstanceId::parse(&id)?;
-    Ok(Json(state.engine.database_links(&who, &id)?))
+    // jar와 설정 파일을 모두 훑어 조금 걸린다
+    let engine = state.engine.clone();
+    Ok(Json(tokio::task::spawn_blocking(move || engine.database_links(&who, &id)).await.expect("scan does not panic")?))
 }
 
 async fn set_database_link(
@@ -1146,7 +1148,8 @@ async fn set_database_link(
     Json(body): Json<SetDatabaseLink>,
 ) -> ApiResult<Json<DatabaseLinks>> {
     let id = InstanceId::parse(&id)?;
-    Ok(Json(state.engine.set_database_link(&who, &id, body)?))
+    let engine = state.engine.clone();
+    Ok(Json(tokio::task::spawn_blocking(move || engine.set_database_link(&who, &id, body)).await.expect("scan does not panic")?))
 }
 
 #[derive(serde::Deserialize)]

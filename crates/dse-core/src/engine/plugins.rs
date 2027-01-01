@@ -57,8 +57,8 @@ pub struct PluginsView {
 
 /// jar의 플러그인 설명 (이름, 판, 설명, 만든 사람, 종류)
 #[derive(Debug, Default, PartialEq)]
-struct Descriptor {
-    name: Option<String>,
+pub(super) struct Descriptor {
+    pub(super) name: Option<String>,
     version: Option<String>,
     description: Option<String>,
     authors: Vec<String>,
@@ -159,7 +159,7 @@ fn manifest_version(text: &str) -> Option<String> {
 }
 
 /// jar 안의 설명 파일 (Paper → Bukkit → Velocity → Fabric → NeoForge → Forge 차례)
-fn describe_jar(path: &Path) -> Descriptor {
+pub(super) fn describe_jar(path: &Path) -> Descriptor {
     let Ok(file) = std::fs::File::open(path) else { return Descriptor::default() };
     let Ok(mut zip) = zip::ZipArchive::new(file) else { return Descriptor::default() };
     let mut read = |name: &str| -> Option<String> {
