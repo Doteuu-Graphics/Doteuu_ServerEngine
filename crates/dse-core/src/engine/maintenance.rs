@@ -240,6 +240,20 @@ impl Engine {
         write_json(&path, &plan.document(now))
     }
 
+    /// 복원한 폴더에는 백업 때의 점검 파일이 들어 있다: 지금 계획으로 다시 쓴다
+    pub(super) fn maintenance_after_restore(&self, id: &InstanceId) {
+        let written = self.maintenance_plan(id).and_then(|plan| self.write_maintenance(id, &plan, now_secs()));
+        if let Err(e) = written {
+            tracing::warn!("the maintenance plan of {id} was not written after the restore: {e}");
+        }
+        self.maintenance.wake.notify_one();
+    }
+
+    /// 켜지 못했다: 대신 답하던 자리로 돌아간다
+    pub(super) fn step_back(&self) {
+        self.maintenance.wake.notify_one();
+    }
+
     /// 정기 점검, 들어올 수 있는 사람
     pub fn update_maintenance(&self, who: &Principal, id: &InstanceId, req: UpdateMaintenance) -> CoreResult<MaintenanceView> {
         authorize(who, Access::Manage)?;
@@ -618,6 +632,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(last.contains("30분 뒤") && last.contains("곧 끝나요"), "{last}");
+
+        // 복원한 폴더의 옛 점검 파일은 지금 계획으로 바뀐다
+        let now = std::fs::read(&file).unwrap();
+        std::fs::write(&file, br#"{"windows":[]}"#).unwrap();
+        engine.maintenance_after_restore(&id);
+        let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(after["windows"], serde_json::from_slice::<Value>(&now).unwrap()["windows"]);
 
         // 서버를 켜기 직전에는 포트를 바로 놓는다
         engine.step_aside(&id);

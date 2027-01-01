@@ -256,21 +256,39 @@ impl Engine {
                 tokio::time::sleep(RELOAD_POLL).await;
             }
         } else {
-            self.write_datapack(id, entry, enabled)?;
+            let scan_dir = self.datapack_server(id)?;
+            let files = if enabled {
+                tokio::task::spawn_blocking(move || datapacks::find(&scan_dir, &datapacks::level_name(&scan_dir)))
+                    .await
+                    .map_err(|e| CoreError::Internal(e.to_string()))?
+            } else {
+                Vec::new()
+            };
+            // 팩을 훑는 사이에 시작했거나 백업·복원이 시작됐으면 `level.dat`을 건드리지 않는다
+            let busy = self.backups_running.lock().expect("backups lock");
+            if busy.contains_key(id) {
+                return Err(CoreError::Conflict("wait until the backup finishes".into()));
+            }
+            if runtime.lock_for_backup()? {
+                return Err(CoreError::Conflict("the server has just started; try again".into()));
+            }
+            let written = self.write_datapack(id, entry, enabled, &files);
+            runtime.unlock_after_backup();
+            drop(busy);
+            written?;
         }
         self.admin_log(who, id, "datapack.enabled", serde_json::json!({ "pack": pack, "enabled": enabled }));
         self.datapacks(who, id).await
     }
 
     /// 꺼진 서버: `level.dat`의 목록을 고친다
-    fn write_datapack(&self, id: &InstanceId, pack: &DatapackEntry, enabled: bool) -> CoreResult<()> {
+    fn write_datapack(&self, id: &InstanceId, pack: &DatapackEntry, enabled: bool, files: &[datapacks::PackFile]) -> CoreResult<()> {
         let dir = self.datapack_server(id)?;
         let path = datapacks::level_dat(&dir).ok_or_else(|| CoreError::Conflict("start the server once to create the world".into()))?;
         let bytes = std::fs::read(&path).map_err(|e| CoreError::io(&path, e))?;
         let unreadable = || CoreError::InvalidFile { path: path.clone(), message: "cannot read level.dat".into() };
         let mut next = datapacks::read_selection(&bytes).ok_or_else(unreadable)?;
         if enabled {
-            let files = datapacks::find(&dir, &datapacks::level_name(&dir));
             let prepared = pack.switch.as_ref().and_then(|f| files.iter().flat_map(|p| &p.switches).find(|s| s.function == *f));
             let list = prepared.map_or_else(|| vec![Enable { id: pack.id.clone(), spot: pack.spot.clone() }], |s| s.enables.clone());
             // 함수가 이미 없어진 팩을 적어 두었을 수도 있다

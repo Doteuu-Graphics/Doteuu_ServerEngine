@@ -248,6 +248,9 @@ impl Engine {
             manifest.created_at = now_rfc3339();
             // 웹훅 주소는 원래 서버에 묶인 비밀값이라 옮길 수 없다 (D-035)
             manifest.discord.clear();
+            // 백업 때 걸려 있던 점검은 그 서버의 것이다 (정기 점검 시각과 허용한 사람은 가져간다)
+            manifest.maintenance.once.clear();
+            manifest.maintenance.closed.clear();
             manifest.eula = Some(EulaConsent {
                 accepted: true,
                 accepted_at: now_rfc3339(),
@@ -294,6 +297,7 @@ impl Engine {
                 .insert(new_id.clone(), InstanceRecord { manifest });
             // 백업에 예약이 켜져 있었으면 새 서버도 예약을 따른다
             self.backup_wake.notify_one();
+            self.maintenance_after_restore(new_id);
             tracing::info!("restored {} as new server {new_id} ({} files)", path.display(), header.files.len());
             Ok(())
         }
@@ -341,6 +345,8 @@ impl Engine {
             manifest.id = id.clone();
             manifest.created_at = current.created_at.clone();
             manifest.discord = current.discord.clone();
+            // 점검은 지금의 결정이다: 백업 때의 점검이 되살아나거나, 걸어 둔 점검이 사라지면 안 된다
+            manifest.maintenance = current.maintenance.clone();
             manifest.eula = current.eula.clone().or(manifest.eula);
             if let (Some(java), Some(now)) = (manifest.java.as_mut(), current.java.as_ref()) {
                 java.port = now.port;
@@ -387,6 +393,7 @@ impl Engine {
             self.histories.forget(id);
             self.world_census.lock().expect("census lock").remove(id);
             self.backup_wake.notify_one();
+            self.maintenance_after_restore(id);
             Ok(())
         }
         .await;

@@ -304,11 +304,26 @@ fn unix(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<(String, u64)>) {
-    if depth > MAX_DEPTH || out.len() >= MAX_FILES {
+/// 설정 파일 찾기. `skip`은 들여다보지 않을 폴더 이름(소문자)
+struct Walk<'a> {
+    skip: &'a [&'a str],
+    found: Vec<(String, u64)>,
+    /// 너무 많거나 읽지 못한 폴더가 있어 못 본 파일이 있을 수 있다
+    partial: bool,
+}
+
+fn walk(root: &Path, rel: &str, depth: usize, out: &mut Walk) {
+    if depth > MAX_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(root.join(rel)) else { return };
+    if out.found.len() >= MAX_FILES {
+        out.partial = true;
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
+        out.partial = true;
+        return;
+    };
     let mut entries: Vec<_> = entries.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
@@ -319,6 +334,10 @@ fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<(String, u64)>) {
             continue;
         }
         if kind.is_dir() {
+            let name = path.rsplit('/').next().unwrap_or(&path).to_ascii_lowercase();
+            if out.skip.contains(&name.as_str()) {
+                continue;
+            }
             if settings_area(&path) {
                 walk(root, &path, depth + 1, out);
             } else if rel.is_empty() && root.join(&path).join("serverconfig").is_dir() {
@@ -328,16 +347,21 @@ fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<(String, u64)>) {
         } else if editable(&path)
             && let Ok(meta) = e.metadata()
         {
-            out.push((path, meta.len()));
+            out.found.push((path, meta.len()));
         }
     }
 }
 
 /// 서버 폴더의 설정 파일과 크기 (1MB가 넘는 것도 들어 있다)
 pub(super) fn settings(root: &Path) -> Vec<(String, u64)> {
-    let mut found = Vec::new();
-    walk(root, "", 0, &mut found);
-    found
+    settings_without(root, &[]).0
+}
+
+/// `skip` 폴더를 뺀 설정 파일과, 못 본 파일이 있을 수 있는지
+pub(super) fn settings_without(root: &Path, skip: &[&str]) -> (Vec<(String, u64)>, bool) {
+    let mut w = Walk { skip, found: Vec::new(), partial: false };
+    walk(root, "", 0, &mut w);
+    (w.found, w.partial)
 }
 
 /// `file-edits/` 아래 오래된 기록을 지운다 (이름이 시각이라 정렬하면 오래된 것이 앞)
@@ -705,8 +729,7 @@ mod tests {
             std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
             std::fs::write(root.join(path), text).unwrap();
         }
-        let mut found = Vec::new();
-        walk(root, "", 0, &mut found);
+        let found = settings(root);
         let paths: Vec<_> = found.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, ["config/sodium.json", "defaultconfigs/create-server.toml", "world/serverconfig/forge-server.toml"]);
     }

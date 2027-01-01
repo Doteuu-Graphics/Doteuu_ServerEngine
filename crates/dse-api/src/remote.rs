@@ -476,6 +476,17 @@ mod tests {
         let _ = tls.read_to_end(&mut out).await;
         assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 200"));
 
+        // 화면이 열어 둔 이벤트 연결
+        let LoginOutcome::Ok { token } = engine.remote_login("127.0.0.1".parse().unwrap(), PASSWORD.into(), "x", false).await.unwrap() else { panic!() };
+        let mut events = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        let open = format!(
+            "GET /api/v1/events HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-protocol: dse.v1, auth.{token}\r\n\r\n"
+        );
+        events.write_all(open.as_bytes()).await.unwrap();
+        let mut hello = [0u8; 12];
+        events.read_exact(&mut hello).await.unwrap();
+        assert_eq!(&hello, b"HTTP/1.1 101");
+
         // 끄면 열린 연결까지 끊긴다
         let mut idle = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
         idle.write_all(b"GET").await.unwrap();
@@ -484,6 +495,8 @@ mod tests {
         let mut b = [0u8; 1];
         let end = tokio::time::timeout(Duration::from_secs(3), idle.read(&mut b)).await.expect("closed");
         assert!(matches!(end, Ok(0) | Err(_)));
+        let mut rest = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(3), events.read_to_end(&mut rest)).await.expect("events closed");
         assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
     }
 

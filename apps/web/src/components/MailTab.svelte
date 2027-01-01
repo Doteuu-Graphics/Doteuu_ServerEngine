@@ -90,7 +90,7 @@
   });
   // 보낸 메일이 아직 전해지지 않았고 서버가 켜져 있을 때만 잠깐씩 다시 읽는다
   $effect(() => {
-    if (instance.status !== 'running' || !view?.mails.some((m) => m.waiting)) return;
+    if (instance.status !== 'running' || !view?.addon.installed || !view.mails.some((m) => m.waiting)) return;
     const timer = setInterval(load, 3000);
     return () => clearInterval(timer);
   });

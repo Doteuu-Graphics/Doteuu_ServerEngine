@@ -553,7 +553,7 @@ fn source_archives(v: &Value, base: &Url) -> CoreResult<Vec<SourceArchive>> {
 }
 
 /// 원본 ZIP에서 파일 하나를 꺼내 크기·해시를 확인한다 (§2.9)
-pub fn take_from_archive(zip: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, f: &FileEntry) -> CoreResult<Vec<u8>> {
+pub fn take_from_archive<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, f: &FileEntry) -> CoreResult<Vec<u8>> {
     use std::io::Read;
     let (id, name) = f.inside.as_ref().ok_or_else(|| bad(format!("{}: not inside an archive", f.path)))?;
     let entry = zip.by_name(name).map_err(|e| bad(format!("{}: {name} in {id}: {e}", f.path)))?;

@@ -110,6 +110,9 @@ impl Subscriptions {
 async fn session(mut socket: WebSocket, state: ApiState, who: Principal, token: String) {
     // 로그아웃하거나 기기를 내보내면 열려 있던 연결도 바로 끊는다
     let mut logouts = state.engine.remote_session_changes();
+    // 원격 접속을 끄거나 바꾸면 포트를 다시 연다: 원격 연결은 끊고, 아직 들어올 수 있으면 화면이 다시 잇는다
+    let mut settings = state.engine.remote_settings_changes();
+    let remote = matches!(who, Principal::RemoteUser { .. });
     let mut events = state.engine.subscribe();
     let mut subs = Subscriptions::default();
     let mut pending: Vec<Value> = vec![json!({ "type": "hello", "version": ENGINE_VERSION })];
@@ -133,6 +136,7 @@ async fn session(mut socket: WebSocket, state: ApiState, who: Principal, token: 
                     break;
                 }
             }
+            Ok(()) = settings.changed(), if remote => break,
             ev = events.recv() => match ev {
                 Ok(ev) => {
                     if subs.wants(&ev) {

@@ -22,13 +22,15 @@ use crate::{
         properties, settings,
     },
     task::{Progress, TaskInfo, TaskKind, TaskStep},
-    util::{now_rfc3339, write_atomic},
+    util::{BackgroundPriority, now_rfc3339, write_atomic},
 };
 
 const STATE_FILE: &str = "manifest-state.json";
 const REMOVED_DIR: &str = "manifest-removed";
 /// `manifest-removed` keeps the files of this many applies (the safety backup holds the rest)
 pub const KEEP_APPLIES: usize = 5;
+/// 이 배포가 쓰지 않는 받은 파일을 남겨 두는 기간
+const KEEP_DOWNLOADS: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 60 * 60);
 
 /// 연결 요청 (화면에서 고른 서버·대상·채널)
 #[derive(Debug, Clone, Deserialize)]
@@ -96,7 +98,8 @@ fn planned(f: &FileEntry) -> PlannedFile {
 
 /// 크기 한도 안에서 받는다 (넘으면 끊는다)
 async fn fetch_limited(url: &str, limit: u64, auth: Option<&PrivateRepo>) -> CoreResult<Vec<u8>> {
-    let net = |e: reqwest::Error| CoreError::Network(format!("{url}: {e}"));
+    // GitHub가 넘겨준 서명된 임시 주소가 기록에 남지 않게 주소는 우리가 아는 것만 적는다
+    let net = |e: reqwest::Error| CoreError::Network(format!("{url}: {}", e.without_url()));
     let mut resp = private_files::get(url, auth)?
         .send()
         .await
@@ -154,8 +157,9 @@ fn collect_fetched(cache: &Path, archives: &[SourceArchive], fetch: Vec<FileEntr
             if !open.contains_key(id) {
                 let a = archives.iter().find(|a| &a.id == id).ok_or_else(|| CoreError::InvalidInput(format!("unknown archive {id}")))?;
                 let zip_path = cache.join(manifest::cache_name(&a.reference));
-                let bytes = std::fs::read(&zip_path).map_err(|e| CoreError::io(&zip_path, e))?;
-                let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| CoreError::InvalidInput(format!("{id}: not a ZIP ({e})")))?;
+                // 수백 MB일 수 있어 통째로 메모리에 올리지 않는다
+                let file = std::fs::File::open(&zip_path).map_err(|e| CoreError::io(&zip_path, e))?;
+                let zip = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| CoreError::InvalidInput(format!("{id}: not a ZIP ({e})")))?;
                 open.insert(id.clone(), zip);
             }
             let bytes = manifest::take_from_archive(open.get_mut(id).expect("opened above"), &f)?;
@@ -164,6 +168,29 @@ fn collect_fetched(cache: &Path, archives: &[SourceArchive], fetch: Vec<FileEntr
         out.push((f, path));
     }
     Ok(out)
+}
+
+/// 무엇을 바꿀지 정한다. 모드 jar를 모두 읽어 해시를 내므로 낮은 우선순위의 따로 도는 스레드에서 한다
+async fn plan_low(server_dir: &Path, state: &State, m: &ServerManifest) -> CoreResult<Plan> {
+    let (dir, state, m) = (server_dir.to_owned(), state.clone(), m.clone());
+    tokio::task::spawn_blocking(move || {
+        let _low = BackgroundPriority::enter();
+        manifest::plan(&dir, &state, &m)
+    })
+    .await
+    .map_err(|e| CoreError::Internal(e.to_string()))
+}
+
+/// 이 배포가 쓰지 않고 오래된 받은 파일을 지운다 (다른 서버가 쓰면 다시 받는다)
+fn prune_downloads(cache: &Path, m: &ServerManifest, older_than: std::time::Duration) {
+    let used: std::collections::HashSet<String> =
+        m.files.iter().map(|f| &f.reference).chain(m.archives.iter().map(|a| &a.reference)).map(manifest::cache_name).collect();
+    for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= older_than));
+        if old && e.file_type().is_ok_and(|t| t.is_file()) && !e.file_name().to_str().is_some_and(|n| used.contains(n)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 fn check_https(url: &str) -> CoreResult<Url> {
@@ -338,7 +365,7 @@ impl Engine {
         let (software, version, build) = self.manifest_software(id)?;
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
         let state = self.read_state(id);
-        let p: Plan = manifest::plan(&server_dir, &state, &m);
+        let p = plan_low(&server_dir, &state, &m).await?;
         let key = r.key();
         let auth = self.private_repo();
         Ok(ManifestCheck {
@@ -442,7 +469,7 @@ impl Engine {
         let (link, m, r) = self.load_manifest(id).await?;
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
         let state = self.read_state(id);
-        let p = manifest::plan(&server_dir, &state, &m);
+        let p = plan_low(&server_dir, &state, &m).await?;
         let auth = self.private_repo();
         let private = private_files::missing(&p.fetch, auth.as_ref());
         if !private.is_empty() {
@@ -511,7 +538,10 @@ impl Engine {
         }
         // ZIP에서 꺼낸 것도 받은 파일처럼 해시 이름으로 캐시에 둔다 (모두 확인한 뒤에 바꾸기 시작)
         let (fetch, sources, dir) = (p.fetch.clone(), m.archives.clone(), cache.clone());
-        let fetched = tokio::task::spawn_blocking(move || collect_fetched(&dir, &sources, fetch))
+        let fetched = tokio::task::spawn_blocking(move || {
+            let _low = BackgroundPriority::enter();
+            collect_fetched(&dir, &sources, fetch)
+        })
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))??;
 
@@ -536,6 +566,7 @@ impl Engine {
         .await
         .map_err(|e| CoreError::Internal(e.to_string()))??;
         prune_removed(&removed_root, KEEP_APPLIES);
+        prune_downloads(&cache, &m, KEEP_DOWNLOADS);
 
         // 5. 기록 (허락한 호스트와 적용한 명세)
         self.tasks.set_step(task_id, TaskStep::Register);
@@ -766,6 +797,28 @@ mod tests {
 
     fn sha(b: &[u8]) -> String {
         manifest::hex(ring::digest::digest(&ring::digest::SHA256, b).as_ref())
+    }
+
+    #[test]
+    fn old_downloads_of_other_versions_are_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (used, unused) = (b"used".as_slice(), b"old version".as_slice());
+        let text = json!({
+            "format": "dot.server-manifest", "schemaVersion": 1, "id": "s", "version": "1",
+            "minecraft": { "edition": "java", "version": "1.21.1" },
+            "files": [{ "path": "config/a.txt", "size": used.len(), "hashes": { "sha256": sha(used) }, "sources": [{ "url": "https://example.com/a" }] }],
+        });
+        let base = Url::parse("https://example.com/m.json").unwrap();
+        let m = manifest::parse_server_manifest(text.to_string().as_bytes(), &base, JavaSoftware::Vanilla).unwrap();
+        for b in [used, unused] {
+            std::fs::write(tmp.path().join(format!("sha256-{}", sha(b))), b).unwrap();
+        }
+        let left = || std::fs::read_dir(tmp.path()).unwrap().count();
+        prune_downloads(tmp.path(), &m, KEEP_DOWNLOADS);
+        assert_eq!(left(), 2, "still new");
+        prune_downloads(tmp.path(), &m, std::time::Duration::ZERO);
+        assert_eq!(left(), 1);
+        assert!(tmp.path().join(manifest::cache_name(&m.files[0].reference)).is_file());
     }
 
     /// Applies a real server manifest to an empty folder, downloads included:

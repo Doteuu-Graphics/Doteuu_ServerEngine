@@ -24,7 +24,7 @@ use crate::{
         http_client,
         manifest::{self, FileEntry, SyncPolicy},
     },
-    util::{now_rfc3339, write_atomic},
+    util::{BackgroundPriority, now_rfc3339, write_atomic},
 };
 
 const SENT_FILE: &str = "configs-sent.json";
@@ -91,6 +91,20 @@ struct IndexFile {
     sha256: String,
 }
 
+/// 이번에 읽지 못한 것. 없어진 것이 아니므로 저장소의 것을 지우지 않는다
+#[derive(Debug, Default)]
+struct Unseen {
+    files: Vec<String>,
+    /// 폴더를 다 보지 못했다
+    partial: bool,
+}
+
+impl Unseen {
+    fn may_be(&self, path: &str) -> bool {
+        self.partial || self.files.iter().any(|f| f == path)
+    }
+}
+
 struct Config {
     path: String,
     sha256: String,
@@ -125,7 +139,9 @@ fn secret_pair(key: &str, value: &str, is_text: bool) -> bool {
         return true;
     }
     let key = plain(key);
-    if ["password", "passwd", "passphrase"].iter().any(|k| key.ends_with(k)) {
+    // `pass`로 끝나는 말은 많아서(battlepass, bypass) 접속 정보로 쓰는 이름만 본다
+    let short = ["dbpass", "databasepass", "sqlpass", "mariadbpass", "mongopass", "redispass", "userpass", "smtppass", "mailpass", "rconpass"];
+    if key == "pass" || ["password", "passwd", "passphrase", "pwd"].iter().chain(&short).any(|k| key.ends_with(k)) {
         // 숫자로만 된 비밀번호도 있다. 켜고 끄는 값은 아니다
         return !["true", "false"].contains(&value.trim().to_ascii_lowercase().as_str());
     }
@@ -179,16 +195,28 @@ fn has_secret(path: &str, text: &str) -> bool {
     if ext == "lang" {
         return false;
     }
-    text.lines().map(str::trim).filter(|l| !l.starts_with(['#', ';']) && !l.starts_with("//")).any(|line| {
-        line.split(['{', '}', ',']).any(|part| {
-            let Some(at) = part.find([':', '=']) else { return false };
-            let (key, value) = (&part[..at], part[at + 1..].trim());
-            let quoted = value.starts_with(['"', '\'']);
-            // 따옴표 밖의 설명은 값이 아니다
-            let value = if quoted { value[1..].split(['"', '\'']).next().unwrap_or("") } else { value.split(" #").next().unwrap_or("").trim() };
-            let text = quoted || !(value.parse::<f64>().is_ok() || ["true", "false"].contains(&value));
-            secret_pair(key, value, text)
-        })
+    let secret = |key: &str, value: &str| {
+        let value = value.trim();
+        let quoted = value.starts_with(['"', '\'']);
+        // 따옴표 밖의 설명은 값이 아니다
+        let value = if quoted { value[1..].split(['"', '\'']).next().unwrap_or("") } else { value.split(" #").next().unwrap_or("").trim() };
+        let text = quoted || !(value.parse::<f64>().is_ok() || ["true", "false"].contains(&value));
+        secret_pair(key, value, text)
+    };
+    // 여러 줄 목록(`tokens:` 아래 `- 값`, `tokens = [` 아래 값)은 이름이 앞줄에 있다
+    let (mut list, mut brackets) = ("", false);
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(['#', ';']) && !l.starts_with("//")).any(|line| {
+        let item = line.strip_prefix("- ").or((brackets && !line.starts_with(']')).then_some(line));
+        if let Some(item) = item {
+            if !list.is_empty() && secret(list, item.trim_end_matches([',', ']'])) {
+                return true;
+            }
+        } else {
+            brackets = line.ends_with('[');
+            let named = line.strip_suffix(if brackets { '[' } else { ':' }).unwrap_or("");
+            list = named.trim_end().trim_end_matches([':', '=']).trim();
+        }
+        line.split(['{', '}', ',']).any(|part| part.find([':', '=']).is_some_and(|at| secret(&part[..at], &part[at + 1..])))
     })
 }
 
@@ -314,10 +342,10 @@ struct Target {
 }
 
 /// 저장소의 내용을 `files`와 같게 만든다. (바뀐 수, 지운 수)
-async fn send(repo: &Repo<'_>, to: &Target, files: &[Config], left: &[LeftConfig], at: &str) -> CoreResult<(usize, usize)> {
+async fn send(repo: &Repo<'_>, to: &Target, files: &[Config], left: &[LeftConfig], unseen: &Unseen, at: &str) -> CoreResult<(usize, usize)> {
     let branch = repo.private_branch().await?;
     let folder = format!("configs/{}/{}", to.server, to.target);
-    let list: Vec<IndexFile> =
+    let seen: Vec<IndexFile> =
         files.iter().map(|f| IndexFile { path: f.path.clone(), size: f.text.len() as u64, sha256: f.sha256.clone() }).collect();
     // 퍼블리셔의 자동 저장과 겹치면 새 내용 위에 다시 만든다
     for _ in 0..4 {
@@ -330,7 +358,10 @@ async fn send(repo: &Repo<'_>, to: &Target, files: &[Config], left: &[LeftConfig
             .map(|f| (format!("{folder}/files/{}", f.path), Some(f.text.clone())))
             .collect();
         let changed = edits.len();
-        let gone = old.iter().filter(|o| !list.iter().any(|f| f.path == o.path));
+        let missing = old.iter().filter(|o| !seen.iter().any(|f| f.path == o.path));
+        let (kept, gone): (Vec<_>, Vec<_>) = missing.partition(|o| unseen.may_be(&o.path) && !left.iter().any(|l| l.path == o.path));
+        let list: Vec<&IndexFile> = seen.iter().chain(kept).collect();
+        let gone = gone.into_iter();
         edits.extend(gone.map(|o| (format!("{folder}/files/{}", o.path), None)));
         let removed = edits.len() - changed;
         if edits.is_empty() && !old.is_empty() {
@@ -390,11 +421,15 @@ impl Engine {
             .collect()
     }
 
-    /// 보낼 파일과 보내지 않을 파일
-    fn gather_configs(&self, id: &InstanceId, software: JavaSoftware) -> (Vec<Config>, Vec<LeftConfig>) {
+    /// 보낼 파일, 보내지 않을 파일, 이번에 보지 못한 것
+    fn gather_configs(&self, id: &InstanceId, software: JavaSoftware) -> (Vec<Config>, Vec<LeftConfig>, Unseen) {
+        let _low = BackgroundPriority::enter();
         let root = self.instance_dir(id).join(SERVER_DIR);
         let (mut files, mut left) = (Vec::new(), Vec::new());
-        for (path, size) in server_files::settings(&root) {
+        // 플레이어마다 파일이 생기는 폴더는 세지도 않는다 (파일 수 한도를 다 쓴다)
+        let (found, partial) = server_files::settings_without(&root, NOT_SETTINGS);
+        let mut unseen = Unseen { files: Vec::new(), partial };
+        for (path, size) in found {
             if manifest::check_path(&path, false).is_err() || manifest::reserved(&path, software).is_some() || a_record(&path) {
                 continue;
             }
@@ -408,7 +443,10 @@ impl Engine {
                 continue;
             }
             // 목록을 만든 뒤 없어졌거나 서버가 쓰는 중이면 다음에 보낸다
-            let Ok(bytes) = std::fs::read(root.join(&path)) else { continue };
+            let Ok(bytes) = std::fs::read(root.join(&path)) else {
+                unseen.files.push(path);
+                continue;
+            };
             let sha256 = sha256(&bytes);
             let Ok(text) = String::from_utf8(bytes) else {
                 leave("encoding");
@@ -420,7 +458,7 @@ impl Engine {
             }
             files.push(Config { path, sha256, text });
         }
-        (files, left)
+        (files, left, unseen)
     }
 
     /// 보내기 전에 무엇이 올라가는지 살펴본다. 아무것도 보내지 않는다.
@@ -428,14 +466,14 @@ impl Engine {
         authorize(who, Access::Admin)?;
         let software = self.java_software(id)?;
         let (engine, sid) = (std::sync::Arc::clone(self), id.clone());
-        let (files, left) = tokio::task::spawn_blocking(move || engine.gather_configs(&sid, software))
+        let (files, left, unseen) = tokio::task::spawn_blocking(move || engine.gather_configs(&sid, software))
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))?;
         let sent = self.sent(id).files;
         Ok(ConfigsPreview {
             files: files.len(),
             changed: files.iter().filter(|f| sent.get(&f.path) != Some(&f.sha256)).map(|f| f.path.clone()).collect(),
-            removed: sent.keys().filter(|p| !files.iter().any(|f| f.path == **p)).count(),
+            removed: sent.keys().filter(|p| !files.iter().any(|f| f.path == **p) && !unseen.may_be(p)).count(),
             left,
         })
     }
@@ -466,7 +504,7 @@ impl Engine {
         let PrivateRepo { repo, token } =
             self.private_repo().ok_or_else(|| CoreError::Conflict("save the private repository and its token in the settings first".into()))?;
         let (engine, sid) = (std::sync::Arc::clone(self), id.clone());
-        let (files, left) = tokio::task::spawn_blocking(move || engine.gather_configs(&sid, software))
+        let (files, left, unseen) = tokio::task::spawn_blocking(move || engine.gather_configs(&sid, software))
             .await
             .map_err(|e| CoreError::Internal(e.to_string()))?;
         if files.is_empty() {
@@ -474,8 +512,10 @@ impl Engine {
         }
         let at = now_rfc3339();
         let api = Repo { client: http_client()?, base: "https://api.github.com", name: &repo, token: &token };
-        let (changed, removed) = send(&api, &to, &files, &left, &at).await?;
-        let sent = Sent { at: at.clone(), files: files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect() };
+        let (changed, removed) = send(&api, &to, &files, &left, &unseen, &at).await?;
+        let mut sent = Sent { at: at.clone(), files: self.sent(id).files };
+        sent.files.retain(|path, _| unseen.may_be(path) && !left.iter().any(|l| l.path == *path));
+        sent.files.extend(files.iter().map(|f| (f.path.clone(), f.sha256.clone())));
         let path = self.sent_path(id);
         write_atomic(&path, &serde_json::to_vec_pretty(&sent).expect("plain json")).map_err(|e| CoreError::io(&path, e))?;
         self.admin_log(who, id, "files.send", json!({ "repo": repo, "files": files.len(), "changed": changed, "removed": removed }));
@@ -513,6 +553,11 @@ mod tests {
             ("config/a.json", r#"{"db":"jdbc:mysql://h/x?user=a&password=b"}"#),
             ("config/a.json", r#"{"mongoDBConnectionString":"mongodb://a:b@localhost:27017"}"#),
             ("config/a.conf", "client_secret: abcdefgh1234 # mine\n"),
+            ("config/a.yml", "mysql:\n  user: me\n  pass: hunter2\n"),
+            ("config/a.properties", "db.pwd=1234\ndb.user=me\n"),
+            ("config/a.toml", "db_pass = \"x1\"\n"),
+            ("config/a.yml", "tokens:\n  # the bot\n  - abcdefgh1234\n"),
+            ("config/a.toml", "tokens = [\n  \"abcdefgh1234\",\n]\n"),
         ] {
             assert!(has_secret(path, text), "{path} {text}");
         }
@@ -522,6 +567,8 @@ mod tests {
             ("config/a.json", r#"{"token":"","secretBase":true,"password":null,"url":"https://example.com/a:b@c"}"#),
             ("config/ko_kr.lang", "gui.password=비밀번호를 입력하세요요요\n"),
             ("config/a.json", r#"{"mongoDBConnectionString":"mongodb://localhost:27017","db":"jdbc:h2:./x?password="}"#),
+            ("config/a.yml", "battle-pass: season_one\nbypass: everyone\ntokens:\n  - minecraft:paper\nworlds:\n  - abcdefgh1234\n"),
+            ("config/a.toml", "tokens = [\n]\nworlds = [\n  \"abcdefgh1234\",\n]\nname = \"abcdefgh1234\"\n"),
             ("config/a.json5", "{ \"tokenItem\": \"minecraft:paper\", url: 'https://example.com' }"),
         ] {
             assert!(!has_secret(path, text), "{path} {text}");
@@ -558,7 +605,15 @@ mod tests {
         write("config/big.json", &vec![b' '; server_files::MAX_FILE_BYTES as usize + 1]);
         write("config/mod/playerdata/a.json", b"{}");
         let engine = Engine::open(root).unwrap();
-        let (files, left) = engine.gather_configs(&m.id, JavaSoftware::Fabric);
+        let (files, left, unseen) = engine.gather_configs(&m.id, JavaSoftware::Fabric);
+        assert!(!unseen.partial && unseen.files.is_empty());
+        // 플레이어 기록이 아무리 많아도 뒤의 설정을 밀어내지 않는다
+        for i in 0..2100 {
+            write(&format!("config/a/userdata/{i}.json"), b"{}");
+        }
+        let many = engine.gather_configs(&m.id, JavaSoftware::Fabric);
+        assert!(many.0.len() == 1 && !many.2.partial);
+        std::fs::remove_dir_all(server.join("config/a")).unwrap();
         assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["config/mod.json"]);
         let mut why: Vec<_> = left.iter().map(|l| (l.path.as_str(), l.reason)).collect();
         why.sort();
@@ -704,7 +759,7 @@ mod tests {
         let left = [LeftConfig { path: "config/hook.json".into(), reason: "secret" }];
         // 다른 커밋이 끼어들면 다시 한다
         fake.lock().unwrap().busy = 1;
-        assert_eq!(send(&repo, &to, &all, &left, "t1").await.unwrap(), (3, 0));
+        assert_eq!(send(&repo, &to, &all, &left, &Unseen::default(), "t1").await.unwrap(), (3, 0));
         let (files, commits) = now(&fake);
         assert_eq!(files["configs/survival/server/files/config/한글.yml"], "b: 2\n");
         assert!(files.contains_key("work/dot/snapshot.json"), "other files stay");
@@ -713,15 +768,26 @@ mod tests {
         assert_eq!((index["files"].as_array().unwrap().len(), &index["left"][0]["reason"]), (3, &json!("secret")));
 
         // 같은 내용이면 커밋하지 않는다
-        assert_eq!(send(&repo, &to, &all, &left, "t2").await.unwrap(), (0, 0));
+        assert_eq!(send(&repo, &to, &all, &left, &Unseen::default(), "t2").await.unwrap(), (0, 0));
         assert_eq!(now(&fake).1, commits);
         // 바뀐 것과 없어진 것만
-        assert_eq!(send(&repo, &to, &[config("config/a.toml", "a = 2\n"), config("config/big.txt", &big)], &[], "t3").await.unwrap(), (1, 1));
+        assert_eq!(send(&repo, &to, &[config("config/a.toml", "a = 2\n"), config("config/big.txt", &big)], &[], &Unseen::default(), "t3").await.unwrap(), (1, 1));
         let (files, _) = now(&fake);
         assert_eq!(files["configs/survival/server/files/config/a.toml"], "a = 2\n");
         assert!(!files.contains_key("configs/survival/server/files/config/한글.yml"));
 
+        // 이번에 읽지 못한 파일은 없어진 것이 아니다: 내용과 목록에 그대로 남는다
+        let unseen = Unseen { files: vec!["config/big.txt".into()], partial: false };
+        assert_eq!(send(&repo, &to, &[config("config/a.toml", "a = 3\n")], &[], &unseen, "t4").await.unwrap(), (1, 0));
+        let (files, _) = now(&fake);
+        let index: Value = serde_json::from_str(&files["configs/survival/server/index.json"]).unwrap();
+        assert!(files.contains_key("configs/survival/server/files/config/big.txt") && index["files"].as_array().unwrap().len() == 2);
+        // 비밀값이 생긴 파일은 폴더를 다 못 봤어도 지운다
+        let partial = Unseen { files: Vec::new(), partial: true };
+        let hidden = [LeftConfig { path: "config/big.txt".into(), reason: "secret" }];
+        assert_eq!(send(&repo, &to, &[config("config/a.toml", "a = 3\n")], &hidden, &partial, "t5").await.unwrap(), (0, 1));
+
         fake.lock().unwrap().public = true;
-        assert!(matches!(send(&repo, &to, &all, &[], "t4").await, Err(CoreError::InvalidInput(_))));
+        assert!(matches!(send(&repo, &to, &all, &[], &Unseen::default(), "t4").await, Err(CoreError::InvalidInput(_))));
     }
 }

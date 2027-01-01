@@ -29,8 +29,11 @@ impl Engine {
 
     pub fn start_instance(&self, who: &Principal, id: &InstanceId) -> CoreResult<InstanceSummary> {
         authorize(who, Access::Operate)?;
-        let spec = self.launch_spec(id)?;
-        self.runtime(id).start(&spec)?;
+        let started = self.launch_spec(id).and_then(|spec| self.runtime(id).start(&spec));
+        if started.is_err() {
+            self.step_back();
+        }
+        started?;
         self.admin_log(who, id, "server.start", Value::Null);
         self.get_instance(who, id)
     }
