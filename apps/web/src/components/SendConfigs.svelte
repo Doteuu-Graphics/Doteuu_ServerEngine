@@ -9,6 +9,7 @@
   let repo = $state<string | null>(null);
   let sentAt = $state<string | null>(null);
   let loaded = $state(false);
+  let setup = $state(false);
   let sending = $state(false);
   let result = $state<SentConfigs | null>(null);
   let error = $state<string | null>(null);
@@ -38,6 +39,7 @@
   $effect(() => {
     const id = instance.id;
     loaded = false;
+    setup = false;
     result = null;
     error = null;
     void load(id);
@@ -66,7 +68,9 @@
   <p class="desc small">
     모드·플러그인이 서버에 만든 설정 파일을 비공개 저장소에 올려요. 퍼블리셔의 "서버 설정"에서 읽고 고쳐 게시하면, 여기서 새 배포로 적용해요.
   </p>
-  {#if loaded && !repo}
+  {#if loaded && !repo && !setup}
+    <button class="small-btn" onclick={() => (setup = true)}>보낼 저장소 정하기</button>
+  {:else if loaded && !repo}
     <PrivateFilesPanel onsaved={() => load(instance.id)} />
   {:else if loaded}
     <div class="row">
