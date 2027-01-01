@@ -31,6 +31,7 @@ pub mod util;
 pub mod world;
 
 pub use engine::{
+    FailedMail, GameItem, MailEntry, MailItem, MailTo, MailView, SendMail,
     AddonState, MaintenanceView, PutMaintenance, UpdateMaintenance, WindowView,
     ConfigsState, LeftConfig, SentConfigs, LinkRequest, ManifestCheck, PlannedFile, PrivateFilesView, UpdatePrivateFiles,
     AddDiscordWebhook, UpdateCheck, UpdateInstance, CloudBackup, DownloadCloudBackup, FinishGoogleLogin, GoogleLogin, GoogleStatus, BackupEncryptionStatus, SetBackupPassword, BackupEntry, BackupList, BackupScheduleView, UpdateBackupSchedule, RunWorldReset, UpdateWorldReset, WorldResetView, RestartScheduleView, UpdateRestartSchedule, AppExit, AppUpdateView, UpdateAppUpdate, InstalledRuntime, SaveServerFile, ServerFile, ServerFileEntry, CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SiblingSave, SyntaxProblem, InstallPlugin, InstalledPlugin, PluginSearch, PluginSource, PluginVersion, CreateBackup, RestoreBackup, RestoreTarget, BanInfo, BanPlayer, BedrockDefaults, DiscordTestResult, DiscordWebhookView,

@@ -155,6 +155,9 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/instances/{id}/world-reset", get(world_reset).put(update_world_reset))
         .route("/instances/{id}/world-reset/run", post(run_world_reset))
         .route("/instances/{id}/restart-schedule", get(restart_schedule).put(update_restart_schedule))
+        .route("/instances/{id}/mail", get(mail).post(send_mail))
+        .route("/instances/{id}/mail/items", get(mail_items))
+        .route("/instances/{id}/mail/sent/{mail}", delete(cancel_mail))
         .route("/instances/{id}/maintenance", get(maintenance).put(update_maintenance))
         .route("/instances/{id}/maintenance/windows", post(put_maintenance))
         .route("/instances/{id}/maintenance/windows/{window}", delete(close_maintenance))
@@ -889,6 +892,43 @@ async fn update_world_reset(
 ) -> ApiResult<Json<WorldResetView>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.update_world_reset(&who, &id, body)?))
+}
+
+async fn mail(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::MailView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.mail(&who, &id)?))
+}
+
+async fn mail_items(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<dse_core::GameItem>>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.mail_items(&who, &id)?))
+}
+
+async fn send_mail(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<dse_core::SendMail>,
+) -> ApiResult<Json<dse_core::MailView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.send_mail(&who, &id, body)?))
+}
+
+async fn cancel_mail(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path((id, mail)): Path<(String, String)>,
+) -> ApiResult<Json<dse_core::MailView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.cancel_mail(&who, &id, &mail)?))
 }
 
 async fn maintenance(

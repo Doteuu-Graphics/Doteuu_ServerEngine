@@ -1005,6 +1005,52 @@ export interface AddonState {
   error: string | null;
 }
 
+export interface MailItem {
+  id: string;
+  count: number;
+}
+
+export interface MailEntry {
+  id: string;
+  title: string;
+  from: string;
+  body: string;
+  to: { all: boolean; names: string[] };
+  items: MailItem[];
+  sentAt: string | null;
+  expiresAt: string | null;
+  read: number;
+  claimed: number;
+  cancelled: boolean;
+  /** 서버가 아직 가져가지 않았다 */
+  waiting: boolean;
+}
+
+export interface MailView {
+  addon: AddonState;
+  mails: MailEntry[];
+  failed: { id: string; reason: string; at: string | null }[];
+  hasItems: boolean;
+}
+
+/** 이 서버에 있는 아이템 (게임과 설치된 모드) */
+export interface GameItem {
+  id: string;
+  name: string;
+  nameEn: string;
+  source: string;
+  maxCount: number;
+}
+
+export interface SendMail {
+  from: string;
+  title: string;
+  body: string;
+  to: { all: boolean; names: string[] };
+  items: MailItem[];
+  expiresDays: number | null;
+}
+
 export interface MaintenanceSettings {
   regular: RegularMaintenance[];
   allowOps: boolean;
@@ -1431,6 +1477,11 @@ export const api = {
     request<{ version: string; text: string }>(
       `/instances/${id(i)}/files/history/content?path=${encodeURIComponent(path)}&version=${encodeURIComponent(version)}`,
     ),
+  mail: (i: string) => request<MailView>(`/instances/${id(i)}/mail`),
+  mailItems: (i: string) => request<GameItem[]>(`/instances/${id(i)}/mail/items`),
+  sendMail: (i: string, body: SendMail) => post<MailView>(`/instances/${id(i)}/mail`, body),
+  cancelMail: (i: string, mail: string) =>
+    request<MailView>(`/instances/${id(i)}/mail/sent/${encodeURIComponent(mail)}`, { method: 'DELETE' }),
   maintenance: (i: string) => request<MaintenanceView>(`/instances/${id(i)}/maintenance`),
   updateMaintenance: (i: string, body: MaintenanceSettings) => put<MaintenanceView>(`/instances/${id(i)}/maintenance`, body),
   putMaintenance: (i: string, body: PutMaintenance) => post<MaintenanceView>(`/instances/${id(i)}/maintenance/windows`, body),

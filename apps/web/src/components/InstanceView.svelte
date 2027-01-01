@@ -11,6 +11,7 @@
   import BackupTab from './BackupTab.svelte';
   import ExternalAccessCard from './ExternalAccessCard.svelte';
   import FilesTab from './FilesTab.svelte';
+  import MailTab from './MailTab.svelte';
   import MaintenanceTab from './MaintenanceTab.svelte';
   import ManageTab from './ManageTab.svelte';
   import OverviewTab from './OverviewTab.svelte';
@@ -133,6 +134,8 @@
       <TuningTab {instance} />
     {:else if section === 'properties'}
       <ServerSettings {instance} />
+    {:else if section === 'mail'}
+      <MailTab {instance} />
     {:else if section === 'maintenance'}
       <MaintenanceTab {instance} />
     {:else if section === 'backup'}

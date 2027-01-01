@@ -116,6 +116,8 @@ export const ADMIN: Record<string, string> = {
   'maintenance.start': '점검 시작·예약',
   'maintenance.change': '점검 시간·안내 바꾸기',
   'maintenance.end': '점검 끝내기',
+  'mail.send': '메일 보내기',
+  'mail.cancel': '메일 거두기',
   'world.resetFail': '월드 초기화 실패',
   'world.resetSchedule': '월드 초기화 예약 설정',
 };

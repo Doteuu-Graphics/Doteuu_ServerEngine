@@ -292,7 +292,7 @@
             <h2>{kindName(current.kind)} 중이에요</h2>
             <p class="big">{current.endsAt ? `${left(current.endsAt)} 남았어요` : '끝나는 시각을 아직 정하지 않았어요'}</p>
             <p class="small muted">
-              {when.format(new Date(current.startsAt))} 시작{#if current.endsAt} · {when.format(new Date(current.endsAt))} 끝{/if}
+              {when.format(new Date(current.startsAt))} 시작{#if current.endsAt}{' · '}{when.format(new Date(current.endsAt))} 끝{/if}
             </p>
           </div>
         </div>

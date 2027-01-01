@@ -19,6 +19,7 @@ pub mod events;
 mod external;
 mod external_java;
 mod logs;
+mod mail;
 mod maintenance;
 mod manage;
 mod player_actions;
@@ -76,6 +77,7 @@ pub use events::{
 pub use update::{UpdateCheck, UpdateInstance};
 pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
+pub use mail::{FailedMail, GameItem, MailEntry, MailItem, MailTo, MailView, SendMail};
 pub use maintenance::{AddonState, MaintenanceView, PutMaintenance, UpdateMaintenance, WindowView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use app_update::{AppExit, AppUpdateView, UpdateAppUpdate};
