@@ -299,7 +299,7 @@
                 <b>{m.title}</b>
                 <span class="small muted line">
                   {toText(m)}{#if m.sentAt}{' · '}{when.format(new Date(m.sentAt))}{/if}
-                  {#if m.cancelled}{' · '}거둠{:else if m.waiting}{' · '}서버가 켜지면 전해져요{:else}{' · '}{m.read}명 읽음{#if m.items.length}{' · '}{m.claimed}명 받음{/if}{#if over(m)}{' · '}기간 끝남{/if}{/if}
+                  {#if m.cancelled}{' · '}거둠{:else if m.waiting}{' · '}{instance.status === 'running' ? '전하는 중이에요' : '서버가 켜지면 전해져요'}{:else}{' · '}{m.read}명 읽음{#if m.items.length}{' · '}{m.claimed}명 받음{/if}{#if over(m)}{' · '}기간 끝남{/if}{/if}
                 </span>
                 {#if m.items.length}<span class="small muted line">{itemText(m)}</span>{/if}
               </span>

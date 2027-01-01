@@ -65,6 +65,18 @@ pub struct ConfigsState {
     pub sent_at: Option<String>,
 }
 
+/// 지금 보내면 올라갈 것 (이 PC에서만 살펴본 것)
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigsPreview {
+    pub files: usize,
+    /// 마지막으로 보낸 뒤 새로 생기거나 바뀐 것
+    pub changed: Vec<String>,
+    /// 마지막으로 보낸 뒤 없어진 것
+    pub removed: usize,
+    pub left: Vec<LeftConfig>,
+}
+
 /// 마지막으로 보낸 내용 (`instances/<id>/configs-sent.json`, 공개 계약 아님)
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Sent {
@@ -411,6 +423,23 @@ impl Engine {
         (files, left)
     }
 
+    /// 보내기 전에 무엇이 올라가는지 살펴본다. 아무것도 보내지 않는다.
+    pub async fn preview_configs(self: &std::sync::Arc<Self>, who: &Principal, id: &InstanceId) -> CoreResult<ConfigsPreview> {
+        authorize(who, Access::Admin)?;
+        let software = self.java_software(id)?;
+        let (engine, sid) = (std::sync::Arc::clone(self), id.clone());
+        let (files, left) = tokio::task::spawn_blocking(move || engine.gather_configs(&sid, software))
+            .await
+            .map_err(|e| CoreError::Internal(e.to_string()))?;
+        let sent = self.sent(id).files;
+        Ok(ConfigsPreview {
+            files: files.len(),
+            changed: files.iter().filter(|f| sent.get(&f.path) != Some(&f.sha256)).map(|f| f.path.clone()).collect(),
+            removed: sent.keys().filter(|p| !files.iter().any(|f| f.path == **p)).count(),
+            left,
+        })
+    }
+
     /// 이 서버의 설정 파일을 비공개 저장소에 보낸다. 사람만.
     pub async fn send_configs(self: &std::sync::Arc<Self>, who: &Principal, id: &InstanceId) -> CoreResult<SentConfigs> {
         authorize(who, Access::Admin)?;
@@ -501,8 +530,8 @@ mod tests {
         assert!(!a_record("config/players.json"));
     }
 
-    #[test]
-    fn gathers_settings_and_notices_later_changes() {
+    #[tokio::test]
+    async fn gathers_settings_and_notices_later_changes() {
         use crate::{
             DataRoot, DataRootMode,
             instance::{INSTANCE_FILE, InstanceManifest, Source, SourceType},
@@ -535,9 +564,14 @@ mod tests {
         why.sort();
         assert_eq!(why, [("config/big.json", "large"), ("config/hook.yml", "secret"), ("config/old.txt", "encoding")]);
         assert_eq!(engine.configs_state(&Principal::LocalUi, &m.id).unwrap().sent_at, None);
+        let engine = std::sync::Arc::new(engine);
+        let look = engine.preview_configs(&Principal::LocalUi, &m.id).await.unwrap();
+        assert_eq!((look.files, look.changed.len(), look.removed, look.left.len()), (1, 1, 0, 3));
 
         let sent = Sent { at: "t".into(), files: files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect() };
         std::fs::write(engine.sent_path(&m.id), serde_json::to_vec(&sent).unwrap()).unwrap();
+        let look = engine.preview_configs(&Principal::LocalUi, &m.id).await.unwrap();
+        assert!(look.changed.is_empty() && look.removed == 0);
         let new = b"{\"a\":2}";
         let entry = FileEntry {
             path: "config/mod.json".into(),

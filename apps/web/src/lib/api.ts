@@ -270,6 +270,15 @@ export interface ManifestCheck {
 }
 
 /** 비공개 저장소에 보낸 설정 파일 (Core H-008) */
+/** 지금 보내면 올라갈 것 */
+export interface ConfigsPreview {
+  files: number;
+  /** 마지막으로 보낸 뒤 새로 생기거나 바뀐 것 */
+  changed: string[];
+  removed: number;
+  left: SentConfigs['left'];
+}
+
 export interface SentConfigs {
   repo: string;
   sentAt: string;
@@ -1620,6 +1629,7 @@ export const api = {
   checkPublisher: (i: string) => request<ManifestCheck>(`/instances/${id(i)}/publisher/check`),
   applyPublisher: (i: string, allowHosts: string[]) => post<TaskInfo>(`/instances/${id(i)}/publisher/apply`, { allowHosts }),
   configsState: (i: string) => request<{ repo: string | null; sentAt: string | null }>(`/instances/${id(i)}/publisher/configs`),
+  previewConfigs: (i: string) => request<ConfigsPreview>(`/instances/${id(i)}/publisher/configs/preview`),
   sendConfigs: (i: string) => post<SentConfigs>(`/instances/${id(i)}/publisher/configs`),
   startNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/start`),
   stopNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/stop`),

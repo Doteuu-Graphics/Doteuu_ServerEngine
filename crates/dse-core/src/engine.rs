@@ -83,7 +83,7 @@ pub use maintenance::{AddonState, MaintenanceView, PutMaintenance, UpdateMainten
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use app_update::{AppExit, AppUpdateView, UpdateAppUpdate};
 pub use private_files::{PrivateFilesView, UpdatePrivateFiles};
-pub use server_configs::{ConfigsState, LeftConfig, SentConfigs};
+pub use server_configs::{ConfigsPreview, ConfigsState, LeftConfig, SentConfigs};
 pub use runtimes::InstalledRuntime;
 pub use server_files::{
     CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SaveServerFile, ServerFile, ServerFileEntry, SiblingSave,

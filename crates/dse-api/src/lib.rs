@@ -148,6 +148,7 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/instances/{id}/publisher/check", get(check_publisher))
         .route("/instances/{id}/publisher/apply", post(apply_publisher))
         .route("/instances/{id}/publisher/configs", get(configs_state).post(send_configs))
+        .route("/instances/{id}/publisher/configs/preview", get(preview_configs))
         .route("/distribution/inspect", post(inspect_distribution))
         .route("/instances/{id}/backups", get(list_backups).post(create_backup))
         .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
@@ -718,6 +719,16 @@ async fn configs_state(
 ) -> ApiResult<Json<dse_core::ConfigsState>> {
     let id = InstanceId::parse(&id)?;
     Ok(Json(state.engine.configs_state(&who, &id)?))
+}
+
+/// 지금 보내면 올라갈 설정 파일 (보내지 않고 살펴보기만)
+async fn preview_configs(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::ConfigsPreview>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.preview_configs(&who, &id).await?))
 }
 
 /// 설정 파일을 비공개 저장소에 보내기 (사람만)
