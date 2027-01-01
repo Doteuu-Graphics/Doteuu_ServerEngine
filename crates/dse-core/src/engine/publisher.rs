@@ -11,14 +11,13 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Engine, backup::CreateBackup, logs::actor};
+use super::{Engine, backup::CreateBackup, logs::actor, private_files::{self, PrivateRepo}};
 use crate::{
     CoreError, CoreResult, InstanceId, Principal,
     authz::{Access, authorize},
     backup::BackupReason,
     instance::{AppliedManifest, INSTANCE_FILE, JavaSoftware, PublisherLink, SERVER_DIR, ServerKind},
     provision::{
-        http_client,
         manifest::{self, BedrockPack, BedrockSettings, DistServer, FileEntry, PackKind, Plan, Reference, ServerManifest, SourceArchive, State, Target},
         properties, settings,
     },
@@ -63,6 +62,8 @@ pub struct ManifestCheck {
     pub kept_applies: usize,
     pub unknown_hosts: Vec<String>,
     pub warnings: Vec<String>,
+    /// 읽기 전용 토큰을 넣어야 받을 수 있는 비공개 저장소
+    pub private_repos: Vec<String>,
     /// Bedrock: 지금 월드에서 켤 팩 (§5.2)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub packs: Vec<BedrockPack>,
@@ -92,10 +93,9 @@ fn planned(f: &FileEntry) -> PlannedFile {
 }
 
 /// 크기 한도 안에서 받는다 (넘으면 끊는다)
-async fn fetch_limited(url: &str, limit: u64) -> CoreResult<Vec<u8>> {
+async fn fetch_limited(url: &str, limit: u64, auth: Option<&PrivateRepo>) -> CoreResult<Vec<u8>> {
     let net = |e: reqwest::Error| CoreError::Network(format!("{url}: {e}"));
-    let mut resp = http_client()?
-        .get(url)
+    let mut resp = private_files::get(url, auth)?
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -114,8 +114,8 @@ async fn fetch_limited(url: &str, limit: u64) -> CoreResult<Vec<u8>> {
 }
 
 /// 참조를 받아 크기·해시를 확인한다
-async fn fetch_ref(r: &Reference) -> CoreResult<Vec<u8>> {
-    let bytes = fetch_limited(&r.url, r.size).await?;
+async fn fetch_ref(r: &Reference, auth: Option<&PrivateRepo>) -> CoreResult<Vec<u8>> {
+    let bytes = fetch_limited(&r.url, r.size, auth).await?;
     if !r.matches(&bytes) {
         return Err(CoreError::Network(format!(
             "{}: size or hash does not match",
@@ -126,14 +126,14 @@ async fn fetch_ref(r: &Reference) -> CoreResult<Vec<u8>> {
 }
 
 /// 받은 파일의 캐시 자리에 크기·해시가 맞는 파일이 있게 한다 (받을 곳을 차례로)
-async fn fetch_cached(cache: &Path, r: &Reference, sources: &[String]) -> CoreResult<()> {
+async fn fetch_cached(cache: &Path, r: &Reference, sources: &[String], auth: Option<&PrivateRepo>) -> CoreResult<()> {
     let path = cache.join(manifest::cache_name(r));
     if tokio::fs::read(&path).await.is_ok_and(|b| r.matches(&b)) {
         return Ok(());
     }
     let mut last = None;
     for url in sources {
-        match fetch_ref(&Reference { url: url.clone(), ..r.clone() }).await {
+        match fetch_ref(&Reference { url: url.clone(), ..r.clone() }, auth).await {
             Ok(bytes) => return tokio::fs::write(&path, &bytes).await.map_err(|e| CoreError::io(&path, e)),
             Err(e) => last = Some(e),
         }
@@ -224,7 +224,7 @@ impl Engine {
     ) -> CoreResult<Vec<DistServer>> {
         authorize(who, Access::Admin)?;
         let base = check_https(url)?;
-        let bytes = fetch_limited(url, manifest::MAX_DISTRIBUTION).await?;
+        let bytes = fetch_limited(url, manifest::MAX_DISTRIBUTION, None).await?;
         manifest::parse_distribution(&bytes, &base)
     }
 
@@ -292,7 +292,7 @@ impl Engine {
         let link = self.publisher_link(id)?;
         let (software, _, _) = self.manifest_software(id)?;
         let base = check_https(&link.distribution)?;
-        let dist = fetch_limited(&link.distribution, manifest::MAX_DISTRIBUTION).await?;
+        let dist = fetch_limited(&link.distribution, manifest::MAX_DISTRIBUTION, None).await?;
         let servers = manifest::parse_distribution(&dist, &base)?;
         let r = manifest::find_server_manifest(
             &servers,
@@ -305,7 +305,7 @@ impl Engine {
                 "server manifest is too large".into(),
             ));
         }
-        let bytes = fetch_ref(&r).await?;
+        let bytes = fetch_ref(&r, None).await?;
         let m = manifest::parse_server_manifest(&bytes, &check_https(&r.url)?, software)?;
         Ok((link, m, r))
     }
@@ -338,11 +338,13 @@ impl Engine {
         let state = self.read_state(id);
         let p: Plan = manifest::plan(&server_dir, &state, &m);
         let key = r.key();
+        let auth = self.private_repo();
         Ok(ManifestCheck {
             up_to_date: link.applied.as_ref().is_some_and(|a| a.key == key)
                 && p.fetch.is_empty()
                 && p.remove.is_empty(),
-            unknown_hosts: manifest::unknown_hosts(&p.fetch, &link.trusted_hosts),
+            unknown_hosts: manifest::unknown_hosts(&p.fetch, &private_files::trusted(&link.trusted_hosts, auth.as_ref())),
+            private_repos: private_files::missing(&p.fetch, auth.as_ref()),
             warnings: manifest::warnings(&m, version.as_deref(), build.as_deref(), software),
             packs: m.bedrock.as_ref().map(|b| b.packs.clone()).unwrap_or_default(),
             require_client_packs: m.bedrock.as_ref().and_then(|b| b.require_client_packs),
@@ -438,7 +440,15 @@ impl Engine {
         let server_dir = self.instance_dir(id).join(SERVER_DIR);
         let state = self.read_state(id);
         let p = manifest::plan(&server_dir, &state, &m);
-        let unknown = manifest::unknown_hosts(&p.fetch, &link.trusted_hosts);
+        let auth = self.private_repo();
+        let private = private_files::missing(&p.fetch, auth.as_ref());
+        if !private.is_empty() {
+            return Err(CoreError::Conflict(format!(
+                "files from the private repository {} need its read-only token",
+                private.join(", ")
+            )));
+        }
+        let unknown = manifest::unknown_hosts(&p.fetch, &private_files::trusted(&link.trusted_hosts, auth.as_ref()));
         let refused: Vec<&String> = unknown
             .iter()
             .filter(|h| !allow_hosts.iter().any(|a| a.eq_ignore_ascii_case(h)))
@@ -487,11 +497,11 @@ impl Engine {
             self.tasks.update(task_id, |t| t.progress = Some(Progress { done, total: Some(total) }));
         };
         for a in archives {
-            fetch_cached(&cache, &a.reference, &a.sources).await?;
+            fetch_cached(&cache, &a.reference, &a.sources, auth.as_ref()).await?;
             step(a.reference.size);
         }
         for f in p.fetch.iter().filter(|f| f.direct) {
-            match fetch_cached(&cache, &f.reference, &f.sources).await {
+            match fetch_cached(&cache, &f.reference, &f.sources, auth.as_ref()).await {
                 Err(e) if f.inside.is_none() => return Err(e),
                 _ => step(f.reference.size),
             }
@@ -772,10 +782,10 @@ mod tests {
         assert_eq!(p.fetch.len(), m.files.len());
         println!("hosts to allow: {:?}", manifest::unknown_hosts(&p.fetch, &[]));
         for a in &m.archives {
-            fetch_cached(&cache, &a.reference, &a.sources).await.unwrap();
+            fetch_cached(&cache, &a.reference, &a.sources, None).await.unwrap();
         }
         for f in p.fetch.iter().filter(|f| f.direct) {
-            fetch_cached(&cache, &f.reference, &f.sources).await.unwrap();
+            fetch_cached(&cache, &f.reference, &f.sources, None).await.unwrap();
         }
         let fetched = collect_fetched(&cache, &m.archives, p.fetch.clone()).unwrap();
         let state_path = out.join("state.json");

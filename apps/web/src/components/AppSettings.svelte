@@ -6,6 +6,7 @@
   import { SETTINGS_MENU, type SettingsSection } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import ExternalServices from './ExternalServices.svelte';
+  import PrivateFilesPanel from './PrivateFilesPanel.svelte';
   import BackupEncryptionPanel from './BackupEncryptionPanel.svelte';
   import GoogleDrivePanel from './GoogleDrivePanel.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
@@ -118,6 +119,11 @@
     <DatabaseSettings />
   {:else if section === 'services'}
     <ExternalServices />
+    <section class="panel">
+      <h2>비공개 배포 파일</h2>
+      <p class="desc">퍼블리셔가 비공개 저장소에 올린 서버 파일(유료 플러그인 등)을 받을 때 써요.</p>
+      <PrivateFilesPanel />
+    </section>
     <GoogleDrivePanel />
     <BackupEncryptionPanel />
   {:else if store.info}

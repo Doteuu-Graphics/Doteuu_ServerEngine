@@ -187,6 +187,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/players/skin/model", put(set_player_skin_model))
         .route("/instances/{id}/players/skins/sync", post(sync_player_skins))
         .route("/skins/settings", get(skin_settings).put(update_skin_settings))
+        .route("/distribution/private", get(private_files).put(update_private_files))
         .route(
             "/provision/bedrock/archive",
             post(upload_bedrock_archive).layer(DefaultBodyLimit::max(MAX_ARCHIVE_BYTES)),
@@ -1586,6 +1587,22 @@ async fn sync_player_skins(
     let id = InstanceId::parse(&id)?;
     let started = state.engine.sync_player_skins(&who, &id)?;
     Ok(Json(json!({ "started": started })))
+}
+
+/// 비공개 배포 파일을 받는 저장소 (토큰 값은 보내지 않는다)
+async fn private_files(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<dse_core::PrivateFilesView>> {
+    Ok(Json(state.engine.private_files(&who)?))
+}
+
+async fn update_private_files(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<dse_core::UpdatePrivateFiles>,
+) -> ApiResult<Json<dse_core::PrivateFilesView>> {
+    Ok(Json(state.engine.update_private_files(&who, body).await?))
 }
 
 async fn skin_settings(

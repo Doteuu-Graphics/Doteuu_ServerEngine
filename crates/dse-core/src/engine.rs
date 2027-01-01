@@ -24,6 +24,7 @@ mod players;
 mod plugins;
 mod preferences;
 mod properties;
+mod private_files;
 mod publisher;
 mod recovery;
 mod restore;
@@ -73,6 +74,7 @@ pub use world::{WorldGuard, WorldView};
 pub use world_reset::{RunWorldReset, UpdateWorldReset, WorldResetView};
 pub use restart_schedule::{RestartScheduleView, UpdateRestartSchedule};
 pub use app_update::{AppExit, AppUpdateView, UpdateAppUpdate};
+pub use private_files::{PrivateFilesView, UpdatePrivateFiles};
 pub use runtimes::InstalledRuntime;
 pub use server_files::{
     CheckServerFile, FileSibling, FileVersion, FileVersionText, NewServerFile, SaveServerFile, ServerFile, ServerFileEntry, SiblingSave,

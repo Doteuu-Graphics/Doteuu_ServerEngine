@@ -175,6 +175,8 @@ export interface ManifestCheck {
   /** 치운 파일을 보관하는 적용 횟수 */
   keptApplies: number;
   unknownHosts: string[];
+  /** 읽기 전용 토큰을 넣어야 받을 수 있는 비공개 저장소 */
+  privateRepos: string[];
   warnings: string[];
   /** Bedrock: 지금 월드에서 켤 팩 (MANIFEST_V1 §5.2) */
   packs?: { kind: 'behavior' | 'resource'; uuid: string; version?: [number, number, number]; path: string }[];
@@ -1355,6 +1357,8 @@ export const api = {
   inspectDistribution: (url: string) => post<DistServer[]>('/distribution/inspect', { url }),
   setPublisher: (i: string, link: { distribution: string; server: string; target?: string; channel?: string } | null) =>
     put<void>(`/instances/${id(i)}/publisher`, link),
+  privateFiles: () => request<{ repo: string | null }>('/distribution/private'),
+  setPrivateFiles: (repo: string, token = '') => put<{ repo: string | null }>('/distribution/private', { repo, token }),
   checkPublisher: (i: string) => request<ManifestCheck>(`/instances/${id(i)}/publisher/check`),
   applyPublisher: (i: string, allowHosts: string[]) => post<TaskInfo>(`/instances/${id(i)}/publisher/apply`, { allowHosts }),
   startNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/start`),

@@ -2,6 +2,7 @@
   import { eul } from '../lib/josa';
   // 배포 연결 (M7): 도트 퍼블리셔(또는 아무) 배포의 서버 명세로 플러그인·설정 파일을 맞춘다.
   // 명세: docs/specs/M7_MANIFEST.md
+  import PrivateFilesPanel from './PrivateFilesPanel.svelte';
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, formatBytes, type DistServer, type InstanceSummary, type ManifestCheck } from '../lib/api';
   import { friendlyError } from '../lib/labels';
@@ -252,6 +253,12 @@
         <p class="muted small">배포에서 빠졌지만 직접 고친 파일이라 그대로 둘 것: {check.leftChanged.join(', ')}</p>
       {/if}
       <p class="muted small">그대로인 파일 {check.keep}개</p>
+      {#if check.privateRepos.length > 0}
+        <div class="hosts">
+          <p class="warn small">비공개 저장소에 있는 파일이 있어요. 그 저장소를 읽을 수 있는 토큰을 넣으면 적용할 수 있어요.</p>
+          <PrivateFilesPanel want={check.privateRepos[0]} onsaved={runCheck} />
+        </div>
+      {/if}
       {#if check.unknownHosts.length > 0}
         <div class="hosts">
           <p class="small">처음 보는 곳에서 파일을 받아요. 믿을 수 있는 곳만 허락하세요.</p>
@@ -265,7 +272,7 @@
         <button
           class="primary small-btn"
           onclick={apply}
-          disabled={busy || running || !stopped || check.unknownHosts.some((h) => !allow[h])}
+          disabled={busy || running || !stopped || check.privateRepos.length > 0 || check.unknownHosts.some((h) => !allow[h])}
         >적용</button>
       {/if}
     </div>
