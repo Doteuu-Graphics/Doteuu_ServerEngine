@@ -309,7 +309,8 @@ impl Engine {
         write_json(&self.outbox(id).join(format!("{mail}.cancel.json")), &json!({ "schemaVersion": 1, "id": mail, "action": "cancel" }))?;
         if entry.waiting {
             let path = self.outbox(id).join(format!("{mail}.json"));
-            if std::fs::remove_file(&path).is_ok() && !path.exists() {
+            // 켜진 서버는 지우기 직전에 이미 읽었을 수 있다. 그때는 거두기 요청을 남겨 모드가 치우게 한다
+            if std::fs::remove_file(&path).is_ok() && !path.exists() && !self.runtime(id).is_active() {
                 let _ = std::fs::remove_file(self.outbox(id).join(format!("{mail}.cancel.json")));
             }
         }
