@@ -36,6 +36,7 @@ use crate::{
     logstore::LogSink,
     provision::properties,
     util::{format_rfc3339_utc, now_rfc3339},
+    world::datapacks,
 };
 use console::{ConsoleBuffer, ConsolePage, ConsoleStream};
 use players::{OnlinePlayer, PlayerEvent, PlayerRoster};
@@ -228,6 +229,8 @@ struct RunState {
     auto_restart_blocked: bool,
     /// 이번 실행에서 바꾼 월드 스폰 (`level.dat`은 저장될 때까지 옛 값이다)
     live_spawn: Option<[i32; 3]>,
+    /// 이번 실행이 시작될 때 꺼져 있던 데이터팩 (자바). 그 뒤 켠 팩이 다시 시작을 기다리는지 안다.
+    packs_off_at_start: Vec<String>,
 }
 
 /// 인스턴스 하나의 실행 상태
@@ -388,6 +391,13 @@ impl InstanceRuntime {
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
             .map(|bytes| properties::revision(&bytes));
+        let packs_off_at_start = (!spec.ascii_only_input)
+            .then(|| datapacks::level_dat(&spec.working_dir))
+            .flatten()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| datapacks::read_selection(&bytes))
+            .map(|s| s.disabled)
+            .unwrap_or_default();
         let spawned = process::spawn(spec).map_err(|e| CoreError::io(&spec.program, e))?;
 
         let recovery_cleared = state.recovery.take().is_some();
@@ -409,6 +419,7 @@ impl InstanceRuntime {
         });
         state.last_spec = Some(spec.clone());
         state.live_spawn = None;
+        state.packs_off_at_start = packs_off_at_start;
         *self.nudge_replies.lock().expect("nudge replies") = 0;
         state.running_since = None;
         state.run_first_seq = self.console.lock().expect("console").page(None, 0).last_seq;
@@ -737,6 +748,11 @@ impl InstanceRuntime {
         let current = pending.take().expect("checked above");
         let _ = current.tx.send(reply);
         current.quiet
+    }
+
+    /// 이번 실행이 시작될 때 꺼져 있던 데이터팩
+    pub fn packs_off_at_start(&self) -> Vec<String> {
+        self.state.lock().expect("run state").packs_off_at_start.clone()
     }
 
     pub fn live_spawn(&self) -> Option<[i32; 3]> {

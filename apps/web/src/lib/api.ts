@@ -1,7 +1,10 @@
 // 엔진 API 클라이언트. 데스크톱 창과 원격 브라우저가 똑같이 사용한다.
 
 const TOKEN_KEY = 'dse.token';
+/** 다른 기기에서 로그인한 세션. "로그인 유지"면 localStorage, 아니면 이 탭에만 둔다 */
+const SESSION_KEY = 'dse.session';
 let token: string | null = null;
+let session = false;
 
 /**
  * 엔진이 URL 조각(#token=...)으로 넘겨준 로컬 토큰을 읽어 보관하고 주소창에서 지운다.
@@ -22,6 +25,10 @@ export function captureTokenFromUrl(): void {
   }
   try {
     token = sessionStorage.getItem(TOKEN_KEY);
+    if (!token) {
+      token = sessionStorage.getItem(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY);
+      session = token !== null;
+    }
   } catch {
     token = null;
   }
@@ -30,11 +37,56 @@ export function captureTokenFromUrl(): void {
 // 이 모듈을 처음 불러올 때 바로 토큰을 읽는다. (다른 모듈이 import 시점에 연결을 시작해도 토큰이 준비돼 있도록)
 captureTokenFromUrl();
 
+/** 로그인 화면을 보여야 하는지: 원격 입구인데 아직 로그인하지 않았을 때 */
+export async function needsLogin(): Promise<boolean> {
+  if (token) return false;
+  try {
+    const res = await fetch('/api/v1/health');
+    return ((await res.json()) as { login?: boolean }).login === true;
+  } catch {
+    return false;
+  }
+}
+
+function forgetSession() {
+  token = null;
+  session = false;
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* 저장소를 못 쓰면 지울 것도 없다 */
+  }
+}
+
+/** 비밀번호로 로그인한다. 성공하면 화면을 새로 연다. */
+export async function login(password: string, remember: boolean): Promise<void> {
+  const res = await fetch('/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password, remember }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { token?: string; error?: string; message?: string; retryAfterSecs?: number };
+  if (!res.ok || !body.token) {
+    throw new ApiError(res.status, body.error ?? null, body.message ?? `${res.status}`, body.retryAfterSecs ?? null);
+  }
+  (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, body.token);
+  location.reload();
+}
+
+export async function logout(): Promise<void> {
+  await request<void>('/auth/logout', { method: 'POST' }).catch(() => undefined);
+  forgetSession();
+  location.reload();
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string | null,
     message: string,
+    /** 로그인을 여러 번 틀렸을 때 기다릴 시간 (초) */
+    readonly retryAfterSecs: number | null = null,
   ) {
     super(message);
   }
@@ -53,6 +105,11 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(`/api/v1${path}`, { ...init, headers });
+  // 로그인이 끝났거나 이 기기를 내보냈다: 로그인 화면으로
+  if (res.status === 401 && session) {
+    forgetSession();
+    location.reload();
+  }
   if (!res.ok) {
     let code: string | null = null;
     let message = `${res.status} ${res.statusText}`;
@@ -100,6 +157,32 @@ export interface EngineInfo {
   dataRootMode: 'portable' | 'installed' | 'custom';
   instanceCount: number;
   canOpenFolder: boolean;
+  /** 다른 기기에서 로그인해 보고 있는지 */
+  remoteUser: boolean;
+  /** 다른 기기의 접속을 허용해 두었는지 */
+  remoteEnabled: boolean;
+}
+
+export interface RemoteSession {
+  id: string;
+  device: string;
+  createdAt: string;
+  lastUsedAt: string;
+  current: boolean;
+}
+
+export interface RemoteAccess {
+  enabled: boolean;
+  port: number;
+  internet: boolean;
+  passwordSet: boolean;
+  listening: boolean;
+  error: string | null;
+  addresses: { url: string; kind: 'lan' | 'tailscale' }[];
+  sessions: RemoteSession[];
+  /** 이 기기의 화면에서만 바꿀 수 있다 */
+  canChange: boolean;
+  minPasswordChars: number;
 }
 
 export interface RenamedInstance {
@@ -211,6 +294,30 @@ export interface PluginEntry {
   /** 클라이언트 전용 모드 (서버에서는 쓸모없거나 시작을 막는다) */
   clientOnly: boolean;
 }
+export interface DatapackEntry {
+  id: string;
+  name: string;
+  description: string | null;
+  size: number;
+  /** 파일로 있는 자리. 모드 안에 든 팩이면 없다 */
+  place: 'world' | 'global' | null;
+  enabled: boolean;
+  required: boolean;
+  needsRestart: boolean;
+  restartPending: boolean;
+  together: string[];
+  switch: string | null;
+  unlockedBy: string[];
+}
+
+export interface DatapacksView {
+  packs: DatapackEntry[];
+  running: boolean;
+  busy: boolean;
+  noWorld: boolean;
+  restartPending: boolean;
+}
+
 export interface PluginsView {
   plugins: PluginEntry[];
   running: boolean;
@@ -1387,6 +1494,14 @@ export const api = {
     put<JavaPlayersView>(`/instances/${id(i)}/java/whitelist`, { name, allowed }),
   setJavaWhitelistEnabled: (i: string, enabled: boolean) =>
     put<JavaPlayersView>(`/instances/${id(i)}/java/whitelist/enabled`, { enabled }),
+  remoteAccess: () => request<RemoteAccess>('/remote'),
+  updateRemoteAccess: (body: { enabled?: boolean; port?: number; internet?: boolean; password?: string }) =>
+    put<RemoteAccess>('/remote', body),
+  endRemoteSession: (session: string) => request<RemoteAccess>(`/remote/sessions/${id(session)}`, { method: 'DELETE' }),
+  endRemoteSessions: () => request<RemoteAccess>('/remote/sessions', { method: 'DELETE' }),
+  datapacks: (i: string) => request<DatapacksView>(`/instances/${id(i)}/java/datapacks`),
+  setDatapack: (i: string, pack: string, enabled: boolean) =>
+    put<DatapacksView>(`/instances/${id(i)}/java/datapacks`, { pack, enabled }),
   javaPlugins: (i: string) => request<PluginsView>(`/instances/${id(i)}/java/plugins`),
   setPluginEnabled: (i: string, file: string, enabled: boolean) =>
     put<PluginsView>(`/instances/${id(i)}/java/plugins/${encodeURIComponent(file)}`, { enabled }),
@@ -1494,6 +1609,8 @@ export function connectEvents(
     ws.onclose = () => {
       onConnection?.(false);
       if (closed) return;
+      // 내보낸 기기면 여기서 401을 받아 로그인 화면으로 간다
+      if (session) void request('/engine').catch(() => undefined);
       const delay = Math.min(10_000, 500 * 2 ** retry++);
       timer = setTimeout(open, delay);
     };

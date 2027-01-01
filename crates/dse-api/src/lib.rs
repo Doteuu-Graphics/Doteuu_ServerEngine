@@ -5,6 +5,7 @@
 
 mod auth;
 mod error;
+mod remote;
 mod ui;
 mod ws;
 
@@ -48,6 +49,7 @@ use serde_json::json;
 use tokio::net::TcpListener;
 
 pub use auth::generate_token;
+pub use remote::run_remote;
 use error::ApiResult;
 
 /// 엔진 API 기본 포트. (마인크래프트 25565 근처, Windows Hyper-V/WSL 예약 포트 범위에 자주 걸리는 8xxx대 회피)
@@ -69,7 +71,16 @@ pub fn bind_error_hint(err: &std::io::Error) -> Option<&'static str> {
 #[derive(Clone)]
 pub struct ApiState {
     engine: Arc<Engine>,
-    local_token: Arc<str>,
+    entrance: Entrance,
+}
+
+/// 어느 입구로 들어왔는지. 입구마다 받는 인증이 다르다.
+#[derive(Clone)]
+enum Entrance {
+    /// 이 기기의 화면 (실행할 때 만든 토큰)
+    Local(Arc<str>),
+    /// 다른 기기의 브라우저 (로그인 세션, `remote.rs`)
+    Remote,
 }
 
 impl ApiState {
@@ -77,16 +88,31 @@ impl ApiState {
     pub fn new(engine: Arc<Engine>, local_token: impl Into<Arc<str>>) -> Self {
         Self {
             engine,
-            local_token: local_token.into(),
+            entrance: Entrance::Local(local_token.into()),
         }
+    }
+
+    fn remote(engine: Arc<Engine>) -> Self {
+        Self { engine, entrance: Entrance::Remote }
     }
 }
 
 /// 전체 라우터: `/api/v1/*` + 그 외 경로는 내장 웹 UI
 pub fn router(state: ApiState) -> Router {
-    let api = Router::new()
+    Router::new()
+        .nest("/api/v1", api_routes(state.clone()))
+        .fallback(ui::static_handler)
+        .with_state(state)
+}
+
+/// 두 입구가 함께 쓰는 API 경로
+fn api_routes(state: ApiState) -> Router<ApiState> {
+    Router::new()
         .route("/engine", get(engine_info))
         .route("/engine/open-folder", post(open_data_folder))
+        .route("/remote", get(remote_access).put(update_remote_access))
+        .route("/remote/sessions", axum::routing::delete(end_all_sessions))
+        .route("/remote/sessions/{session}", axum::routing::delete(end_session))
         .route("/instances", get(list_instances).post(create_instance))
         .route("/instances/{id}", get(get_instance))
         .route("/instances/{id}/start", post(start_instance))
@@ -166,6 +192,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/networks/{id}/stop", post(stop_network))
         .route("/instances/{id}/java/whitelist", put(set_java_whitelisted))
         .route("/instances/{id}/java/whitelist/enabled", put(set_java_whitelist_enabled))
+        .route("/instances/{id}/java/datapacks", get(datapacks).put(set_datapack))
         .route("/instances/{id}/java/plugins", get(java_plugins))
         .route("/instances/{id}/java/plugins/{file}", put(set_plugin_enabled))
         .route("/instances/{id}/java/plugins/{file}/remove", post(remove_plugin))
@@ -221,20 +248,15 @@ pub fn router(state: ApiState) -> Router {
         .route("/provision/java/loaders", get(java_loaders))
         // 위 경로들은 인증 필요. 아래에 추가하는 경로는 인증 없이 접근 가능.
         .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            auth::require_local_token,
+            state,
+            auth::require_token,
         ))
         .route("/health", get(health))
         // 로그 내보내기: 한 번만 쓰는 표가 권한이다 (브라우저 내려받기는 헤더를 못 붙인다)
         .route("/downloads/{ticket}", get(download))
         // WebSocket은 헤더 대신 하위 프로토콜로 토큰을 받으므로 자체 인증 (ws.rs)
         .route("/events", get(ws::events))
-        .fallback(api_not_found);
-
-    Router::new()
-        .nest("/api/v1", api)
-        .fallback(ui::static_handler)
-        .with_state(state)
+        .fallback(api_not_found)
 }
 
 /// 리스너에서 API·웹 UI 서빙 (종료될 때까지 대기)
@@ -242,8 +264,39 @@ pub async fn serve(listener: TcpListener, state: ApiState) -> std::io::Result<()
     axum::serve(listener, router(state)).await
 }
 
-async fn health() -> impl IntoResponse {
-    Json(json!({ "status": "ok" }))
+/// `login`이면 로그인 화면을 보여 준다
+async fn health(State(state): State<ApiState>) -> impl IntoResponse {
+    Json(json!({ "status": "ok", "login": matches!(state.entrance, Entrance::Remote) }))
+}
+
+async fn remote_access(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<dse_core::RemoteAccessView>> {
+    Ok(Json(state.engine.remote_access(&who)?))
+}
+
+async fn update_remote_access(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Json(body): Json<dse_core::UpdateRemoteAccess>,
+) -> ApiResult<Json<dse_core::RemoteAccessView>> {
+    Ok(Json(state.engine.update_remote_access(&who, body).await?))
+}
+
+async fn end_all_sessions(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+) -> ApiResult<Json<dse_core::RemoteAccessView>> {
+    Ok(Json(state.engine.end_remote_sessions(&who, None)?))
+}
+
+async fn end_session(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(session): Path<String>,
+) -> ApiResult<Json<dse_core::RemoteAccessView>> {
+    Ok(Json(state.engine.end_remote_sessions(&who, Some(&session))?))
 }
 
 async fn engine_info(
@@ -1234,6 +1287,31 @@ async fn set_java_whitelisted(
 #[derive(serde::Deserialize)]
 struct WhitelistEnabled {
     enabled: bool,
+}
+
+async fn datapacks(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::DatapacksView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.datapacks(&who, &id).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct SetDatapack {
+    pack: String,
+    enabled: bool,
+}
+
+async fn set_datapack(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+    Json(body): Json<SetDatapack>,
+) -> ApiResult<Json<dse_core::DatapacksView>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.set_datapack(&who, &id, &body.pack, body.enabled).await?))
 }
 
 async fn java_plugins(

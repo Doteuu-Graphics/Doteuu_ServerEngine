@@ -12,10 +12,16 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 dse-core.workspace = true
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.3"
+# Remote access (M4): own accept loop for HTTPS, connection limits and header timeouts. All but rcgen were already built for reqwest and axum.
+hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio", "service"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+rustls-pki-types = { version = "1.16.0", features = ["std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["net", "rt-multi-thread", "macros"] }
+tokio = { version = "1.54.1", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
 tracing = "0.1.44"
 
 [dev-dependencies]

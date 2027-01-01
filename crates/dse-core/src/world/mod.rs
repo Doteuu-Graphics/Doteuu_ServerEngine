@@ -2,6 +2,7 @@
 //!
 //! 모두 읽기 전용이다. 청크 집계는 서버가 꺼져 있을 때만 한다 ([`leveldb`]).
 
+pub mod datapacks;
 pub mod leveldb;
 
 use std::{

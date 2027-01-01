@@ -14,6 +14,12 @@ repository = "https://github.com/Doteuu-Graphics/Doteuu_ServerEngine"
 dse-core = { path = "crates/dse-core" }
 dse-api = { path = "crates/dse-api" }
 
+# 비밀번호 확인(Argon2id)은 최적화 없이 몇 초씩 걸려 시험이 느려진다
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
 # 배포 빌드: 작고 빠르게 (ARCHITECTURE.md §11, D-017)
 # 엔진은 대부분 I/O 대기라 기본은 크기 우선("s"), 계산이 무거운 라이브러리만 속도 우선(3).
 [profile.release]

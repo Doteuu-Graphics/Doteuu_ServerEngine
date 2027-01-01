@@ -46,9 +46,9 @@ fn parse_args() -> Result<Args, String> {
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    // 원격 인증(M4) 전까지는 루프백만 허용
+    // 이 입구는 이 기기용이다. 다른 기기는 설정의 원격 접속(로그인)으로 들어온다.
     if !args.bind.is_loopback() {
-        return Err("binding to non-loopback addresses requires remote auth (milestone M4)".into());
+        return Err("--bind is for this computer only; turn on remote access in Settings to use other devices".into());
     }
     Ok(args)
 }
@@ -102,6 +102,8 @@ fn main() -> ExitCode {
         let state = ApiState::new(Arc::clone(&engine), token.clone());
         // 자동 백업 예약 (예약이 없으면 깨울 때까지 잠들어 있다)
         tokio::spawn(Arc::clone(&engine).run_backup_scheduler());
+        // 다른 기기의 브라우저 접속 (켰을 때만 포트를 연다, M4)
+        tokio::spawn(dse_api::run_remote(Arc::clone(&engine)));
         // 새 판 확인만 (헤드리스는 스스로 설치하지 않고 릴리스 페이지를 안내한다)
         tokio::spawn(Arc::clone(&engine).run_update_checker());
 

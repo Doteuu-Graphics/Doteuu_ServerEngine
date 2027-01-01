@@ -48,11 +48,12 @@ pub async fn events(
                 .map(str::trim)
                 .find_map(|p| p.strip_prefix(AUTH_PREFIX))
         });
-    let Some(who) = token.and_then(|t| auth::principal_for(&state, t)) else {
+    let Some((token, who)) = token.and_then(|t| Some((t.to_owned(), auth::principal_for(&state, t)?))) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ws.protocols([PROTOCOL])
-        .on_upgrade(move |socket| session(socket, state, who))
+        .max_message_size(64 * 1024)
+        .on_upgrade(move |socket| session(socket, state, who, token))
 }
 
 #[derive(Deserialize)]
@@ -106,7 +107,9 @@ impl Subscriptions {
     }
 }
 
-async fn session(mut socket: WebSocket, state: ApiState, who: Principal) {
+async fn session(mut socket: WebSocket, state: ApiState, who: Principal, token: String) {
+    // 로그아웃하거나 기기를 내보내면 열려 있던 연결도 바로 끊는다
+    let mut logouts = state.engine.remote_session_changes();
     let mut events = state.engine.subscribe();
     let mut subs = Subscriptions::default();
     let mut pending: Vec<Value> = vec![json!({ "type": "hello", "version": ENGINE_VERSION })];
@@ -125,6 +128,11 @@ async fn session(mut socket: WebSocket, state: ApiState, who: Principal) {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => {}
             },
+            Ok(()) = logouts.changed() => {
+                if auth::principal_for(&state, &token).is_none() {
+                    break;
+                }
+            }
             ev = events.recv() => match ev {
                 Ok(ev) => {
                     if subs.wants(&ev) {

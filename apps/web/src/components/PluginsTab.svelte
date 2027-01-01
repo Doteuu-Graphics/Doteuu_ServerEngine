@@ -5,6 +5,7 @@
   import { askConfirm } from '../lib/confirm.svelte';
   import { friendlyError } from '../lib/labels';
   import { href } from '../lib/router.svelte';
+  import DatapacksPanel from './DatapacksPanel.svelte';
   import PluginStore from './PluginStore.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
@@ -59,7 +60,7 @@
     if (p.managed && !on) {
       const ok = await askConfirm({
         title: `${eul(label(p))} 끌까요?`,
-        message: `배포 연결로 들어온 ${word}이에요. 다음에 배포를 적용하면 다시 켜져요. 계속 빼려면 퍼블리셔에서 빼세요.`,
+        message: `배포 연결로 들어온 ${word}${mods ? '예요' : '이에요'}. 다음에 배포를 적용하면 다시 켜져요. 계속 빼려면 퍼블리셔에서 빼세요.`,
         confirmLabel: '끄기',
       });
       if (!ok) return;
@@ -71,7 +72,7 @@
     const ok = await askConfirm({
       title: `${eul(label(p))} 치울까요?`,
       message: `지우지 않고 서버 옆 ${folder}-removed 폴더로 옮겨요. ${word}의 설정은 그대로 둬요.`
-        + (p.managed ? ` 배포 연결로 들어온 ${word}이라 다음 배포 적용 때 다시 놓여요.` : ''),
+        + (p.managed ? ` 배포 연결로 들어온 ${word}${mods ? '라' : '이라'} 다음 배포 적용 때 다시 놓여요.` : ''),
       confirmLabel: '치우기',
       danger: true,
     });
@@ -101,7 +102,7 @@
 
   {#if view && view.plugins.length === 0}
     <p class="muted small">
-      아직 {word}이 없어요. 아래에서 찾아 넣거나, 도트 퍼블리셔에서 정해 게시한 뒤 <a href={href.server(instance.id, 'manage')}>관리 → 배포 연결</a>로 받거나,
+      아직 {word}{mods ? '가' : '이'} 없어요. 아래에서 찾아 넣거나, 도트 퍼블리셔에서 정해 게시한 뒤 <a href={href.server(instance.id, 'manage')}>관리 → 배포 연결</a>로 받거나,
       서버 폴더의 <code>{folder}</code>에 jar 파일을 넣고 다시 시작하세요.
     </p>
   {/if}
@@ -139,6 +140,10 @@
   {#if notice}<p class="ok small" role="status">{notice}</p>{/if}
   {#if error}<p class="danger-text small" role="alert">{error}</p>{/if}
 </section>
+
+{#if instance.software !== 'velocity'}
+  <DatapacksPanel {instance} />
+{/if}
 
 {#if instance.software !== 'vanilla'}
   <PluginStore {instance} oninstalled={load} />

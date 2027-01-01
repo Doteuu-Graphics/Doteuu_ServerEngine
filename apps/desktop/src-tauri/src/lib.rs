@@ -114,6 +114,8 @@ pub fn run() {
             engine.set_app_exit(Box::new(move || handle.exit(0)));
             // 자동 백업 예약 (예약이 없으면 깨울 때까지 잠들어 있다)
             tauri::async_runtime::spawn(Arc::clone(&engine).run_backup_scheduler());
+            // 다른 기기의 브라우저 접속 (켰을 때만 포트를 연다, M4)
+            tauri::async_runtime::spawn(dse_api::run_remote(Arc::clone(&engine)));
             // 새 판 확인: 1분 뒤 한 번, 그 뒤 12시간마다 (설정에서 끌 수 있음)
             tauri::async_runtime::spawn(Arc::clone(&engine).run_update_checker());
             watch_server_status(app.handle().clone(), engine);
@@ -133,7 +135,8 @@ pub fn run() {
                     .unwrap_or_default();
                 let stay = match action {
                     CloseAction::Tray => true,
-                    CloseAction::WhenRunning => running_servers(app) > 0,
+                    // 다른 기기에서 들어올 수 있게 켜 두었으면 창을 닫아도 남는다
+                    CloseAction::WhenRunning => running_servers(app) > 0 || remote_on(app),
                     // 끝낸다: 아래 Exit에서 실행 중인 서버를 저장·정상 종료한다
                     CloseAction::Quit => false,
                 };
@@ -253,6 +256,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
 }
 
 /// 실행 중(시작 중·종료 중 포함)인 서버 수
+fn remote_on(app: &AppHandle) -> bool {
+    app.try_state::<Shell>().is_some_and(|s| s.engine.remote_listen_plan().is_some())
+}
+
 fn running_servers(app: &AppHandle) -> usize {
     app.try_state::<Shell>()
         .and_then(|s| s.engine.list_instances(&Principal::LocalUi).ok())

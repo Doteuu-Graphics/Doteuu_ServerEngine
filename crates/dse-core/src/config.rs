@@ -13,6 +13,8 @@ use crate::{
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 /// 엔진 관리 API 기본 포트. 인터넷에 공개하면 안 된다.
 pub const DEFAULT_API_PORT: u16 = 25580;
+/// 다른 기기의 브라우저가 접속하는 포트 (원격 접속을 켰을 때만 연다)
+pub const DEFAULT_REMOTE_PORT: u16 = 25581;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineConfig {
@@ -28,6 +30,30 @@ pub struct EngineConfig {
     pub skins: SkinConfig,
     #[serde(default)]
     pub update: UpdateConfig,
+    #[serde(default)]
+    pub remote: RemoteConfig,
+}
+
+/// 다른 기기의 브라우저로 관리하기 (M4). 기본은 꺼짐.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_remote_port")]
+    pub port: u16,
+    /// 같은 네트워크·Tailscale뿐 아니라 인터넷에서 온 접속도 받는다 (HTTPS만)
+    #[serde(default)]
+    pub internet: bool,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        Self { enabled: false, port: DEFAULT_REMOTE_PORT, internet: false }
+    }
+}
+
+fn default_remote_port() -> u16 {
+    DEFAULT_REMOTE_PORT
 }
 
 /// 엔진 자체 업데이트 (GitHub 릴리스)
@@ -191,6 +217,7 @@ impl Default for EngineConfig {
             ui: UiPreferences::default(),
             skins: SkinConfig::default(),
             update: UpdateConfig::default(),
+            remote: RemoteConfig::default(),
         }
     }
 }

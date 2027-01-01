@@ -1,0 +1,10 @@
+{
+  "name": "도트 서버 엔진",
+  "short_name": "서버 엔진",
+  "lang": "ko",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111316",
+  "theme_color": "#111316",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }]
+}

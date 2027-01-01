@@ -9,6 +9,7 @@ mod create;
 mod create_java;
 mod database;
 mod database_links;
+mod datapacks;
 mod file_guards;
 mod java_players;
 mod network;
@@ -27,6 +28,7 @@ mod properties;
 mod private_files;
 mod publisher;
 mod recovery;
+mod remote;
 mod restore;
 mod skins;
 mod tuning;
@@ -88,6 +90,8 @@ pub use manage::{
     DeleteInstance, DeletedInstance, OpenFolder, RenameInstance, RenamedInstance, WorldCopy,
 };
 pub use player_actions::{EffectKind, PlayerAction, PlayerActionRequest, PlayerActionResult};
+pub use remote::{LoginOutcome, RemoteAccessView, RemoteAddress, RemoteListen, RemoteSession, UpdateRemoteAccess, is_public};
+pub use datapacks::{DatapackEntry, DatapacksView};
 pub use plugins::{PluginEntry, PluginsView};
 pub use players::{PlayerEntry, PlayerRef, PlayersView, SetAllowlisted, SetPlayerPermission};
 pub use preferences::UpdateUiPreferences;
@@ -188,6 +192,8 @@ pub struct Engine {
     database: tokio::sync::Mutex<database::DbProcess>,
     /// Google Drive 연결 (로그인 대기, 접근 토큰, 폴더)
     google: cloud::GoogleState,
+    /// 다른 기기의 브라우저 접속 (M4)
+    remote: remote::RemoteState,
 }
 
 #[derive(Debug, Clone)]
@@ -209,6 +215,10 @@ pub struct EngineInfo {
     pub instance_count: usize,
     /// 이 호출자가 서버 폴더를 열 수 있는지 (데스크톱 앱의 로컬 사용자만)
     pub can_open_folder: bool,
+    /// 다른 기기에서 로그인해 보고 있는지
+    pub remote_user: bool,
+    /// 다른 기기의 접속을 허용해 두었는지
+    pub remote_enabled: bool,
 }
 
 /// 서버 실행 상태 (runtime 모듈이 갱신)
@@ -317,6 +327,7 @@ impl Engine {
             restart_state: Mutex::default(),
             database: tokio::sync::Mutex::default(),
             google: cloud::GoogleState::default(),
+            remote: remote::RemoteState::default(),
             event_watchers: Arc::default(),
             log_watchers: Arc::default(),
             log_exports: Mutex::default(),
@@ -367,6 +378,8 @@ impl Engine {
             data_root_mode: self.data_root.mode(),
             instance_count: self.instances.read().expect("instances lock").len(),
             can_open_folder: self.can_open_folder(who),
+            remote_user: matches!(who, Principal::RemoteUser { .. }),
+            remote_enabled: self.config.read().expect("config lock").remote.enabled,
         })
     }
 

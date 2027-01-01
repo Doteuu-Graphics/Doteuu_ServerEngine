@@ -11,6 +11,7 @@
   import GoogleDrivePanel from './GoogleDrivePanel.svelte';
   import NetworkSettings from './NetworkSettings.svelte';
   import JavaRuntimesPanel from './JavaRuntimesPanel.svelte';
+  import RemoteAccess from './RemoteAccess.svelte';
   import DatabaseSettings from './DatabaseSettings.svelte';
 
   let { section }: { section: SettingsSection } = $props();
@@ -22,7 +23,7 @@
   ];
 
   const CLOSE: { value: CloseAction; label: string; help: string }[] = [
-    { value: 'whenRunning', label: '서버가 켜져 있을 때만 트레이에 남기', help: '서버가 모두 꺼져 있으면 앱을 끝내요.' },
+    { value: 'whenRunning', label: '서버가 켜져 있을 때만 트레이에 남기', help: '서버가 모두 꺼져 있으면 앱을 끝내요. 원격 접속을 켜 두었으면 남아요.' },
     { value: 'tray', label: '항상 트레이에 남기', help: '창을 닫아도 앱이 계속 돌아 예약 백업도 계속돼요.' },
     { value: 'quit', label: '앱 끝내기', help: '실행 중인 서버는 저장한 뒤 정상 종료해요.' },
   ];
@@ -115,6 +116,8 @@
     {/if}
   {:else if section === 'network'}
     <NetworkSettings />
+  {:else if section === 'remote'}
+    <RemoteAccess />
   {:else if section === 'database'}
     <DatabaseSettings />
   {:else if section === 'services'}

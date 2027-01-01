@@ -2,6 +2,7 @@
   // 위쪽 막대 (도트 런처 패밀리 룩): 왼쪽 위 로고, 오른쪽 위 설정·계정과 창 버튼.
   // 데스크톱 앱에서는 막대 빈 곳을 끌어 창을 옮기고, 두 번 누르면 최대화한다.
   import { onMount } from 'svelte';
+  import { logout } from '../lib/api';
   import { desktop, inDesktop } from '../lib/desktop';
   import { href, router, type Route } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
@@ -36,6 +37,11 @@
   <div class="spacer" data-tauri-drag-region></div>
 
   <div class="right" data-tauri-drag-region>
+    {#if store.info?.remoteUser}
+      <button class="out" title="이 기기에서 로그아웃" onclick={logout}>로그아웃</button>
+    {:else if store.info?.remoteEnabled}
+      <a class="out" href={href.settings('remote')} title="다른 기기의 브라우저에서 접속할 수 있어요">원격 켜짐</a>
+    {/if}
     <span class="live" class:on={store.live} title={liveLabel} role="img" aria-label={liveLabel}></span>
     {#if version}
       <button class="ver" class:has={newer} aria-label={versionTip} onclick={() => (store.appUpdateOpen = true)}>
@@ -168,6 +174,23 @@
   .ver:focus-visible .tip {
     opacity: 1;
   }
+  .out {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    min-height: 0;
+    padding: 0 11px;
+    border: none;
+    border-radius: 999px;
+    background: var(--glass);
+    color: var(--muted);
+    font-size: 0.78rem;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .out:hover {
+    color: var(--text);
+  }
   .live {
     width: 8px;
     height: 8px;
@@ -253,11 +276,20 @@
       height: 20px;
       width: auto;
     }
+    /* 좁은 화면에서는 새 판이 있을 때만 판을 보이고, 계정은 설정 안의 외부 서비스로 들어간다 */
+    .ver:not(.has) {
+      display: none;
+    }
     .account span:last-child {
       display: none;
     }
     .account {
       padding: 5px;
+    }
+  }
+  @media (max-width: 480px) {
+    .account {
+      display: none;
     }
   }
 </style>

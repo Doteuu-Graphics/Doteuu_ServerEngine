@@ -46,11 +46,11 @@
         <p class="value">{crashed}</p>
       </div>
       <div class="tile">
-        <p class="muted small label"><PixelIcon name="chip" size={16} />이 기기 CPU</p>
+        <p class="muted small label"><PixelIcon name="chip" size={16} />{store.info?.remoteUser ? '서버 PC' : '이 기기'} CPU</p>
         <p class="value">{store.host ? `${store.host.cpuPercent.toFixed(0)}%` : '측정 중'}</p>
       </div>
       <div class="tile">
-        <p class="muted small label"><PixelIcon name="chest" size={16} />이 기기 메모리</p>
+        <p class="muted small label"><PixelIcon name="chest" size={16} />{store.info?.remoteUser ? '서버 PC' : '이 기기'} 메모리</p>
         <p class="value">
           {#if store.host}
             {formatBytes(store.host.memoryUsedBytes)}<span class="muted unit"> / {formatBytes(store.host.memoryTotalBytes)}</span>
