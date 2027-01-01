@@ -178,10 +178,23 @@ export interface ManifestCheck {
   /** 읽기 전용 토큰을 넣어야 받을 수 있는 비공개 저장소 */
   privateRepos: string[];
   warnings: string[];
+  /** 퍼블리셔로 보낸 뒤 서버에서 바뀌었는데 이번 적용이 덮을 설정 파일 */
+  changedAfterSending: string[];
   /** Bedrock: 지금 월드에서 켤 팩 (MANIFEST_V1 §5.2) */
   packs?: { kind: 'behavior' | 'resource'; uuid: string; version?: [number, number, number]; path: string }[];
   /** Bedrock: server.properties `texturepack-required`로 둘 값 */
   requireClientPacks?: boolean;
+}
+
+/** 비공개 저장소에 보낸 설정 파일 (Core H-008) */
+export interface SentConfigs {
+  repo: string;
+  sentAt: string;
+  files: number;
+  changed: number;
+  removed: number;
+  /** 보내지 않은 파일과 이유: secret, engine, encoding, large */
+  left: { path: string; reason: string }[];
 }
 
 export interface PluginEntry {
@@ -1361,6 +1374,8 @@ export const api = {
   setPrivateFiles: (repo: string, token = '') => put<{ repo: string | null }>('/distribution/private', { repo, token }),
   checkPublisher: (i: string) => request<ManifestCheck>(`/instances/${id(i)}/publisher/check`),
   applyPublisher: (i: string, allowHosts: string[]) => post<TaskInfo>(`/instances/${id(i)}/publisher/apply`, { allowHosts }),
+  configsState: (i: string) => request<{ repo: string | null; sentAt: string | null }>(`/instances/${id(i)}/publisher/configs`),
+  sendConfigs: (i: string) => post<SentConfigs>(`/instances/${id(i)}/publisher/configs`),
   startNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/start`),
   stopNetwork: (n: string) => post<NetworkView>(`/networks/${id(n)}/stop`),
   javaRuntime: (i: string) => request<JavaRuntimeStatus>(`/instances/${id(i)}/java/runtime`),

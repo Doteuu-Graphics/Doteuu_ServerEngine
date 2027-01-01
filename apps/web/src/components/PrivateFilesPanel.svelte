@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 비공개 배포 파일: 퍼블리셔가 비공개 GitHub 저장소에 올린 서버 파일을 읽기 전용 토큰으로 받는다
+  // 비공개 배포 파일: 퍼블리셔가 비공개 GitHub 저장소에 올린 서버 파일을 토큰으로 받고, 설정 파일을 보낸다
   import { onMount } from 'svelte';
   import { api, ApiError } from '../lib/api';
   import { askConfirm } from '../lib/confirm.svelte';
@@ -68,12 +68,12 @@
         <input bind:value={repo} placeholder="계정/저장소" autocomplete="off" disabled={busy} />
       </label>
       <label>
-        <span class="small">읽기 전용 토큰</span>
+        <span class="small">토큰</span>
         <input type="password" bind:value={token} placeholder="github_pat_…" autocomplete="off" disabled={busy} />
       </label>
       <p class="muted small">
         GitHub의 Settings › Developer settings › Fine-grained tokens에서 만들어요. Repository access는 이 저장소 하나만, 권한은 Contents를 Read-only로
-        고르세요. 토큰은 이 PC에 암호화해 두고 GitHub로만 보내요.
+        고르세요. 서버의 설정 파일을 퍼블리셔로 보내려면 Read and write로 고르세요. 토큰은 이 PC에 암호화해 두고 GitHub로만 보내요.
       </p>
       <div class="row">
         <button class="primary small-btn" disabled={busy || !loaded || !repo.trim() || !token.trim()}>{busy ? '확인하는 중…' : '확인하고 저장'}</button>

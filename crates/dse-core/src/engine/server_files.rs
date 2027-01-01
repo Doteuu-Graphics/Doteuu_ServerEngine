@@ -45,7 +45,7 @@ const OTHER_SCREENS: &[&str] = &[
     "banned-ips.json",
     "usercache.json",
 ];
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 2000;
 const MAX_DEPTH: usize = 6;
 const HISTORY_DIR: &str = "file-edits";
@@ -327,11 +327,17 @@ fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<(String, u64)>) {
             }
         } else if editable(&path)
             && let Ok(meta) = e.metadata()
-            && meta.len() <= MAX_FILE_BYTES
         {
             out.push((path, meta.len()));
         }
     }
+}
+
+/// 서버 폴더의 설정 파일과 크기 (1MB가 넘는 것도 들어 있다)
+pub(super) fn settings(root: &Path) -> Vec<(String, u64)> {
+    let mut found = Vec::new();
+    walk(root, "", 0, &mut found);
+    found
 }
 
 /// `file-edits/` 아래 오래된 기록을 지운다 (이름이 시각이라 정렬하면 오래된 것이 앞)
@@ -395,11 +401,10 @@ impl Engine {
         authorize(who, Access::Admin)?;
         self.ensure_exists(id)?;
         let root = self.instance_dir(id).join(SERVER_DIR);
-        let mut found = Vec::new();
-        walk(&root, "", 0, &mut found);
         let managed = self.managed_paths(id);
-        Ok(found
+        Ok(settings(&root)
             .into_iter()
+            .filter(|(_, size)| *size <= MAX_FILE_BYTES)
             .map(|(path, size)| ServerFileEntry { managed: managed.contains(&path), path, size })
             .collect())
     }

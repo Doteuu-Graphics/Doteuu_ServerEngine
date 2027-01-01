@@ -22,8 +22,8 @@ const HOST: &str = "api.github.com";
 /// 토큰과 그 토큰을 쓸 저장소 하나 (`owner/repo`)
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct PrivateRepo {
-    repo: String,
-    token: String,
+    pub(super) repo: String,
+    pub(super) token: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

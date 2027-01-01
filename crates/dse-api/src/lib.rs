@@ -121,6 +121,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/instances/{id}/publisher", axum::routing::put(set_publisher))
         .route("/instances/{id}/publisher/check", get(check_publisher))
         .route("/instances/{id}/publisher/apply", post(apply_publisher))
+        .route("/instances/{id}/publisher/configs", get(configs_state).post(send_configs))
         .route("/distribution/inspect", post(inspect_distribution))
         .route("/instances/{id}/backups", get(list_backups).post(create_backup))
         .route("/instances/{id}/backups/open-folder", post(open_backup_folder))
@@ -648,6 +649,26 @@ async fn apply_publisher(
 ) -> ApiResult<(StatusCode, Json<TaskInfo>)> {
     let id = InstanceId::parse(&id)?;
     Ok((StatusCode::ACCEPTED, Json(state.engine.apply_publisher(&who, &id, body.allow_hosts)?)))
+}
+
+/// 설정 파일을 보낼 비공개 저장소와 마지막으로 보낸 시각 (H-008)
+async fn configs_state(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::ConfigsState>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.configs_state(&who, &id)?))
+}
+
+/// 설정 파일을 비공개 저장소에 보내기 (사람만)
+async fn send_configs(
+    State(state): State<ApiState>,
+    Extension(who): Extension<Principal>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<dse_core::SentConfigs>> {
+    let id = InstanceId::parse(&id)?;
+    Ok(Json(state.engine.send_configs(&who, &id).await?))
 }
 
 /// 공식 최신 버전 확인 (네트워크, 사용자가 요청할 때만)

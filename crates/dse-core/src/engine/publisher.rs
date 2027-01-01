@@ -62,6 +62,8 @@ pub struct ManifestCheck {
     pub kept_applies: usize,
     pub unknown_hosts: Vec<String>,
     pub warnings: Vec<String>,
+    /// 퍼블리셔로 보낸 뒤 서버에서 바뀌었는데 이번 적용이 덮을 설정 파일 (H-008)
+    pub changed_after_sending: Vec<String>,
     /// 읽기 전용 토큰을 넣어야 받을 수 있는 비공개 저장소
     pub private_repos: Vec<String>,
     /// Bedrock: 지금 월드에서 켤 팩 (§5.2)
@@ -346,6 +348,7 @@ impl Engine {
             unknown_hosts: manifest::unknown_hosts(&p.fetch, &private_files::trusted(&link.trusted_hosts, auth.as_ref())),
             private_repos: private_files::missing(&p.fetch, auth.as_ref()),
             warnings: manifest::warnings(&m, version.as_deref(), build.as_deref(), software),
+            changed_after_sending: self.changed_after_sending(id, &server_dir, &state, &p.fetch),
             packs: m.bedrock.as_ref().map(|b| b.packs.clone()).unwrap_or_default(),
             require_client_packs: m.bedrock.as_ref().and_then(|b| b.require_client_packs),
             fetch: p.fetch.iter().map(planned).collect(),

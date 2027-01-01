@@ -3,6 +3,7 @@
   // 배포 연결 (M7): 도트 퍼블리셔(또는 아무) 배포의 서버 명세로 플러그인·설정 파일을 맞춘다.
   // 명세: docs/specs/M7_MANIFEST.md
   import PrivateFilesPanel from './PrivateFilesPanel.svelte';
+  import SendConfigs from './SendConfigs.svelte';
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, formatBytes, type DistServer, type InstanceSummary, type ManifestCheck } from '../lib/api';
   import { friendlyError } from '../lib/labels';
@@ -169,6 +170,7 @@
       <button class="small-btn" onclick={startEdit} disabled={busy || running}>바꾸기</button>
       <button class="small-btn" onclick={unlink} disabled={busy || running}>연결 끊기</button>
     </div>
+    {#if instance.kind === 'java'}<SendConfigs {instance} />{/if}
   {:else if !editing}
     <button class="small-btn" onclick={startEdit}>배포 연결하기</button>
   {/if}
@@ -241,6 +243,12 @@
           </ul>
         {/if}
       {/each}
+      {#if check.changedAfterSending.length > 0}
+        <div class="warn small" role="alert">
+          퍼블리셔로 보낸 뒤 서버에서 바뀐 설정 파일이 있어요. 적용하면 배포의 내용으로 덮어써요. 서버의 내용을 살리려면 적용하지 말고 설정을 다시 보낸 뒤 퍼블리셔에서 맞추세요.
+          <ul>{#each check.changedAfterSending as p (p)}<li><code>{p}</code></li>{/each}</ul>
+        </div>
+      {/if}
       {#if check.fetch.length > 0}
         <p class="muted small">받을 크기 {formatBytes(check.fetch.reduce((n, f) => n + f.size, 0))}</p>
       {/if}
