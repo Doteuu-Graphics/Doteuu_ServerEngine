@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "doteuu-server-engine"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dse-api",
  "dse-core",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "dse-api"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "axum",
  "dse-core",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "dse-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "argon2",
  "axum",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "dse-headless"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dse-api",
  "dse-core",
