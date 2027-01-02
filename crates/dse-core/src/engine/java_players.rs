@@ -118,10 +118,10 @@ impl Engine {
             e.op_level = Some(p.level);
             e.uuid = Some(p.uuid.clone());
         }
-        // 접속 기록 (기록에만 있는 사람도 보여 준다. 기록의 이름은 소문자다)
+        // 접속 기록 (기록에만 있는 사람도 보여 준다. 기록의 이름은 소문자라, 게임이 아는 이름이 있으면 그것을 쓴다)
         for (key, stats) in history {
             let Some(name) = key.strip_prefix("name:") else { continue };
-            let e = merged.entry(name.to_owned()).or_insert_with(|| new_entry(name));
+            let e = merged.entry(name.to_owned()).or_insert_with(|| new_entry(cache.get(name).map_or(name, |p| &p.name)));
             e.first_seen = Some(stats.first_seen);
             e.last_seen = Some(stats.last_seen);
             e.online_since = stats.online_since;
@@ -132,7 +132,7 @@ impl Engine {
             .into_iter()
             .map(|(key, mut e)| {
                 if e.uuid.is_none() {
-                    e.uuid = cache.get(&key).cloned();
+                    e.uuid = cache.get(&key).map(|p| p.uuid.clone());
                 }
                 e
             })
@@ -249,8 +249,8 @@ impl Engine {
     /// 꺼진 서버용: 접속 기록에서, 없으면 Mojang에서 UUID를 찾는다
     async fn resolve_player(&self, id: &InstanceId, name: &str) -> CoreResult<ListedPlayer> {
         let cache = java_players::read_usercache(&self.instance_dir(id).join(SERVER_DIR).join("usercache.json"));
-        if let Some(uuid) = cache.get(&name.to_lowercase()) {
-            return Ok(ListedPlayer { uuid: uuid.clone(), name: name.to_owned() });
+        if let Some(known) = cache.get(&name.to_lowercase()) {
+            return Ok(known.clone());
         }
         java_players::lookup_uuid(http_client()?, name).await
     }

@@ -7,6 +7,7 @@
   // 개요의 배포 카드: 도트 퍼블리셔 배포 연결 상태와 새 배포가 있는지 (자세한 미리 보기·적용은 관리 탭)
   import { api, ApiError, type InstanceSummary } from '../lib/api';
   import { friendlyError } from '../lib/labels';
+  import { formatDate } from '../lib/playerLabels';
   import { href } from '../lib/router.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
@@ -58,7 +59,7 @@
       {#if link}
         <p class="small">
           <span class="muted">적용한 버전</span>
-          {link.applied ? `${link.applied.version} · ${link.applied.at.slice(0, 16).replace('T', ' ')}` : '아직 없음'}
+          {link.applied ? `${link.applied.version} · ${formatDate(link.applied.at)}` : '아직 없음'}
         </p>
         {#if busy}
           <p class="muted small">새 배포를 확인하는 중…</p>

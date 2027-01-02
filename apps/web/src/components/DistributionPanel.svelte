@@ -7,6 +7,7 @@
   import { askConfirm } from '../lib/confirm.svelte';
   import { api, ApiError, formatBytes, type DistServer, type InstanceSummary, type ManifestCheck } from '../lib/api';
   import { friendlyError } from '../lib/labels';
+  import { formatDate } from '../lib/playerLabels';
   import { store } from '../lib/store.svelte';
 
   let { instance }: { instance: InstanceSummary } = $props();
@@ -163,7 +164,7 @@
       <dt>서버</dt>
       <dd>{link.server}{link.target ? ` · ${link.target}` : ''}{link.channel ? ` · 채널 ${link.channel}` : ''}</dd>
       <dt>적용한 버전</dt>
-      <dd>{link.applied ? `${link.applied.version} (${link.applied.at.slice(0, 16).replace('T', ' ')})` : '아직 없음'}</dd>
+      <dd>{link.applied ? `${link.applied.version} (${formatDate(link.applied.at)})` : '아직 없음'}</dd>
     </dl>
     <div class="row">
       <button class="primary small-btn" onclick={runCheck} disabled={busy || running}>{busy ? '확인하는 중…' : '새 배포 확인'}</button>

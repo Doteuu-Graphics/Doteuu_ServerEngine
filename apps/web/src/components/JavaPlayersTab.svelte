@@ -363,6 +363,7 @@
     padding: 2px 10px;
     border-radius: 999px;
     font-size: 0.8rem;
+    white-space: nowrap;
   }
 
   .chip.on {

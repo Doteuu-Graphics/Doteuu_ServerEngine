@@ -76,14 +76,14 @@ pub fn read_ops(path: &Path) -> Vec<OpEntry> {
         .collect()
 }
 
-/// `usercache.json`: 접속했던 사람의 이름(소문자) → UUID
-pub fn read_usercache(path: &Path) -> HashMap<String, String> {
+/// `usercache.json`: 접속했던 사람의 이름(소문자) → 게임이 아는 이름과 UUID
+pub fn read_usercache(path: &Path) -> HashMap<String, ListedPlayer> {
     read_array(path)
         .into_iter()
         .filter_map(|v| {
-            let name = v["name"].as_str()?.to_lowercase();
+            let name = v["name"].as_str()?;
             let uuid = dashed_uuid(v["uuid"].as_str()?)?;
-            Some((name, uuid))
+            Some((name.to_lowercase(), ListedPlayer { uuid, name: name.to_owned() }))
         })
         .collect()
 }
@@ -197,7 +197,8 @@ mod tests {
         let p = dir.path().join("usercache.json");
         fs::write(&p, r#"[{"name":"Steve","uuid":"01234567-89ab-4def-8123-456789abcdef","expiresOn":"x"},{"bad":1}]"#).unwrap();
         let cache = read_usercache(&p);
-        assert_eq!(cache.get("steve").map(String::as_str), Some("01234567-89ab-4def-8123-456789abcdef"));
+        let steve = &cache["steve"];
+        assert_eq!((steve.name.as_str(), steve.uuid.as_str()), ("Steve", "01234567-89ab-4def-8123-456789abcdef"));
         assert_eq!(cache.len(), 1);
     }
 }
