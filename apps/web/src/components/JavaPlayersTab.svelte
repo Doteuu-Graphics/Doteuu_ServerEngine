@@ -168,7 +168,7 @@
       <p class="notice small" role="status">{notice}</p>
     {/if}
 
-    <section class="panel">
+    <section class="panel list">
       {#if view.players.length === 0}
         <p class="muted">아직 접속한 사람도, 목록에 있는 사람도 없어요.</p>
       {:else}
@@ -298,6 +298,10 @@
     min-height: 36px;
   }
 
+  .list {
+    container-type: inline-size;
+  }
+
   table {
     width: 100%;
     border-collapse: collapse;
@@ -372,9 +376,22 @@
     border-color: transparent;
   }
 
-  @media (max-width: 640px) {
+  /* 좁으면 뒤쪽 칸부터 뺀다: 접속 시간, 마지막 접속 */
+  @container (max-width: 540px) {
+    th:nth-child(6),
+    td:nth-child(6) {
+      display: none;
+    }
+  }
+
+  @container (max-width: 440px) {
     table {
       font-size: 0.82rem;
+    }
+
+    th,
+    td {
+      padding-inline: 4px;
     }
 
     th:nth-child(5),
