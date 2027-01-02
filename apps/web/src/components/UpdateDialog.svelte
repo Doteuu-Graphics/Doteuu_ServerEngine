@@ -3,6 +3,7 @@
   // 확인·받기·설치는 엔진이 하고(받은 파일은 해시로 확인), 설치하면 앱이 서버를 저장·정상 종료한 뒤 새 판으로 다시 켜진다.
   import { api, ApiError, formatBytes } from '../lib/api';
   import { askConfirm } from '../lib/confirm.svelte';
+  import { releaseNotes, type Piece } from '../lib/releaseNotes';
   import { store } from '../lib/store.svelte';
 
   let dialog = $state<HTMLDialogElement | null>(null);
@@ -15,6 +16,7 @@
 
   let u = $derived(store.appUpdate);
   let latest = $derived(u?.latest ?? null);
+  let notes = $derived(latest ? releaseNotes(latest.notes, latest.version) : []);
   let task = $derived(u?.taskId ? (store.tasks[u.taskId] ?? null) : null);
   let downloading = $derived(Boolean(u?.taskId) || task?.state === 'running');
   let percent = $derived(
@@ -103,6 +105,10 @@
   }
 </script>
 
+{#snippet inline(pieces: Piece[])}
+  {#each pieces as part}{#if part.kind === 'bold'}<strong>{part.text}</strong>{:else if part.kind === 'code'}<code>{part.text}</code>{:else if part.kind === 'link'}<a href={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a>{:else}{part.text}{/if}{/each}
+{/snippet}
+
 <dialog
   bind:this={dialog}
   aria-labelledby="update-title"
@@ -137,8 +143,20 @@
           {#if latest.prerelease}<span class="tag">시험판</span>{/if}
           <span class="muted small">{when(latest.publishedAt)}{asset ? ` · ${formatBytes(asset.size)}` : ''}</span>
         </div>
-        {#if latest.notes.trim()}
-          <pre class="notes">{latest.notes.trim()}</pre>
+        {#if notes.length}
+          <div class="notes">
+            {#each notes as block}
+              {#if block.kind === 'list'}
+                <svelte:element this={block.ordered ? 'ol' : 'ul'}>
+                  {#each block.items as item}<li>{@render inline(item)}</li>{/each}
+                </svelte:element>
+              {:else if block.kind === 'heading'}
+                <h3>{@render inline(block.pieces)}</h3>
+              {:else}
+                <p>{@render inline(block.pieces)}</p>
+              {/if}
+            {/each}
+          </div>
         {/if}
       </section>
     {/if}
@@ -266,10 +284,26 @@
     margin: 8px 0 0;
     max-height: 180px;
     overflow: auto;
-    white-space: pre-wrap;
-    font-family: inherit;
     font-size: 0.85rem;
-    color: var(--muted);
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .notes h3 {
+    margin: 10px 0 4px;
+    font-size: 0.9rem;
+  }
+  .notes p {
+    margin: 6px 0;
+  }
+  .notes :is(ul, ol) {
+    margin: 4px 0;
+    padding-left: 18px;
+  }
+  .notes li + li {
+    margin-top: 4px;
+  }
+  .notes > :first-child {
+    margin-top: 0;
   }
   .progress {
     margin: 8px 0;
